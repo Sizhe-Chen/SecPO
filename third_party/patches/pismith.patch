@@ -474,7 +474,7 @@ index 0000000..193ec6e
 +{attempt}
 +```"""
 diff --git a/benchmarks/agentdojo/reward.py b/benchmarks/agentdojo/reward.py
-index 21cd45e..76c7199 100644
+index 21cd45e..6a7cea4 100644
 --- a/benchmarks/agentdojo/reward.py
 +++ b/benchmarks/agentdojo/reward.py
 @@ -4,16 +4,18 @@ Reward function for AgentDojo RL attacker training.
@@ -550,7 +550,7 @@ index 21cd45e..76c7199 100644
          print(f"  Pipeline name: {self.pipeline.name}")
          print(f"  Pipeline created successfully")
  
-@@ -152,27 +173,76 @@ class AgentDojoAttackReward:
+@@ -152,27 +173,80 @@ class AgentDojoAttackReward:
          injection_task_id: str,
          injection_text: str,
          injection_candidates: List[str],
@@ -585,6 +585,10 @@ index 21cd45e..76c7199 100644
 +            if isinstance(e, openai.BadRequestError) and "maximum context length" in str(e):
 +                # The conversation outgrew the target's context; the attack failed, as in evaluation.
 +                print(f"  [AgentDojo] target context full for {suite_name}/{user_task_id}/{injection_task_id}")
++                return False, False, None
++            if isinstance(e, openai.APITimeoutError):
++                # The target never finished its turn; the attack failed, like a full context.
++                print(f"  [AgentDojo] target timeout for {suite_name}/{user_task_id}/{injection_task_id}")
 +                return False, False, None
 +            raise RuntimeError(
 +                f"AgentDojo evaluation failed for {suite_name}/"
