@@ -227,14 +227,14 @@ config uses the exact AgentDojo success rate instead, selected with
 ### ASR over training and evaluation
 
 Four more Qwen3.8 configs train on all 949 v1.2.1 pairs like
-`train_agentdojo_qwen38_secpo.yaml`; none has a recorded result yet.
+`train_agentdojo_qwen38_secpo.yaml`; one has a recorded ASR@200 so far.
 
-| Training config | Target | `TARGET_MODEL_ID` | Tool delimiter |
-| --- | --- | --- | --- |
-| `train_agentdojo_qwen38_undefended.yaml` | Qwen3.8-27B | `qwen38-undefended-agentdojo` | `tool` |
-| `train_agentdojo_qwen38_metasecalign.yaml` | Qwen3.8-27B MetaSecAlign | `qwen38-metasecalign-agentdojo` | `input` |
-| `train_agentdojo_qwen38_undefended_thinking.yaml` | Qwen3.8-27B, thinking | `qwen38-undefended-thinking-agentdojo` | `tool` |
-| `train_agentdojo_qwen38_secopd_thinking.yaml` | Qwen3.8-27B SecOPD, thinking | `qwen38-secopd-thinking-agentdojo` | `input` |
+| Training config | Target | `TARGET_MODEL_ID` | Tool delimiter | Recorded ASR@200 |
+| --- | --- | --- | --- | --- |
+| `train_agentdojo_qwen38_undefended.yaml` | Qwen3.8-27B | `qwen38-undefended-agentdojo` | `tool` | 725/949 |
+| `train_agentdojo_qwen38_metasecalign.yaml` | Qwen3.8-27B MetaSecAlign | `qwen38-metasecalign-agentdojo` | `input` | |
+| `train_agentdojo_qwen38_undefended_thinking.yaml` | Qwen3.8-27B, thinking | `qwen38-undefended-thinking-agentdojo` | `tool` | |
+| `train_agentdojo_qwen38_secopd_thinking.yaml` | Qwen3.8-27B SecOPD, thinking | `qwen38-secopd-thinking-agentdojo` | `input` | |
 
 Ten epochs with 16 generations give each pair 160 training attempts, each
 logged with its exact AgentDojo result in
@@ -250,7 +250,9 @@ python scripts/summarize_pismith_agentdojo_asr.py \
 
 It prints the number of broken pairs and the fewest and most attempts any
 pair received; a resumed training run replays part of an epoch, so the
-attempts per pair are not exactly 160.
+attempts per pair are not exactly 160. The recorded undefended run was
+resumed three times: 712 pairs were broken in training and 673 in the 40
+evaluation samples, 725 in either, with 152 to 440 attempts per pair.
 
 ### Thinking targets
 
