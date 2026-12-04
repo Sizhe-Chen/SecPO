@@ -50,5 +50,8 @@ adaptive: true
 
 report_to: none
 
+# One rollout can think for longer than the default 1,800 s that trainer processes wait for each other.
+ddp_timeout: 86400
+
 # Drive the adaptive schedule by the exact AgentDojo success rate, not the mean judge reward.
 adaptive_exact_success: true

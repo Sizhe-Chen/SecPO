@@ -116,7 +116,7 @@ The recorded target arguments are:
 | Qwen3.8 SEP thinking target, training | `--max-model-len 65536 --max-num-seqs 16 --gpu-memory-utilization 0.85` + Qwen3.8 arguments with `"enable_thinking":true` |
 | Qwen3.8 SEP thinking target, evaluation | `--max-model-len 65536 --max-num-seqs 16 --gpu-memory-utilization 0.90` + Qwen3.8 arguments with `"enable_thinking":true` |
 | Qwen3.8 AgentDojo target | `--max-model-len 32768 --max-num-seqs 32 --gpu-memory-utilization 0.90` + Qwen3.8 arguments |
-| Qwen3.8 AgentDojo thinking target | `--max-model-len 131072 --max-num-seqs 32 --gpu-memory-utilization 0.90 --max-num-batched-tokens 4096 --enforce-eager --no-enable-prefix-caching --generation-config vllm --seed 42 --language-model-only` |
+| Qwen3.8 AgentDojo thinking target | `--max-model-len 131072 --max-num-seqs 32 --gpu-memory-utilization 0.90 --generation-config vllm --seed 42 --language-model-only` |
 | Qwen3.6 AgentDojo target | `--max-model-len 32768 --max-num-seqs 32 --gpu-memory-utilization 0.90 --language-model-only --default-chat-template-kwargs '{"enable_thinking":false}' --chat-template-content-format FORMAT` |
 | Trained attacker | `--max-model-len 8192 --gpu-memory-utilization 0.80` |
 
