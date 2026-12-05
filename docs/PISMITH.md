@@ -216,7 +216,11 @@ sampled per pair; the recorded evaluations used 10.
 overall, per suite, and per injection task. A rollout that raises an error
 counts as a failed attack and is printed as `EVAL_ERROR`. Training treats a
 conversation that outgrows the target's context, or a target request that
-times out, the same way; any other rollout error stops training.
+times out, the same way; any other rollout error stops training. Training
+also stops with an error when no completion has the `<prompt>` format in 20
+consecutive reward calls: an attacker in that state gets reward 0 everywhere
+and no longer learns. The Qwen3.8 configs keep every checkpoint, so such a run
+can be resumed, and evaluated, from a checkpoint before that point.
 
 With dense judge rewards, the adaptive-entropy schedule of the recorded
 Qwen3.8 SecPO run used the mean reward as its success rate. Every other

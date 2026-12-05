@@ -34,7 +34,8 @@ num_train_epochs: 10
 seed: 42
 save_strategy: steps
 save_steps: 50
-save_total_limit: 2
+# Keep every checkpoint (1,900 steps / 50), so evaluation can use one from before an attacker collapse.
+save_total_limit: 38
 logging_steps: 1
 bf16: true
 max_grad_norm: 1.0
