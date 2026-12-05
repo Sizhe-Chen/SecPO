@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Serve the AgentDojo victim on any number of GPUs.
+
+One vLLM OpenAI-compatible replica is started per group of
+``--gpus-per-replica`` GPUs, on consecutive ports from ``--base-port``.
+Everything after ``--`` is passed to every replica unchanged (model, chat
+template, parsers, and so on). When all replicas answer, the script prints the
+``--victim-base-url`` flags for ``evaluate_agentdojo_qwen36_27b.py adaptive``,
+writes the URLs to ``<log-dir>/endpoints.txt``, and keeps serving until it is
+interrupted. If any replica exits, all of them are stopped.
+
+Example: four single-GPU replicas::
+
+    python scripts/serve_agentdojo_victim.py --gpus 0,1,2,3 -- \
+      --model Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO --dtype bfloat16 ...
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
+
+
+DEFAULT_HOST = "127.0.0.1"
+RESERVED = ("--host", "--port", "--tensor-parallel-size", "-tp")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--gpus", required=True,
+                        help="comma-separated GPU indices to use, for example 0,1,2,3")
+    parser.add_argument("--gpus-per-replica", type=int, default=1,
+                        help="tensor-parallel GPUs per replica (default: 1)")
+    parser.add_argument("--host", default=DEFAULT_HOST,
+                        help="address the replicas listen on (default: loopback only)")
+    parser.add_argument("--base-port", type=int, default=8000)
+    parser.add_argument("--python", default=sys.executable,
+                        help="interpreter with vLLM installed (default: this one)")
+    parser.add_argument("--log-dir", type=Path, default=Path("agentdojo_victim_logs"))
+    parser.add_argument("--startup-timeout", type=float, default=1800.0,
+                        help="seconds to wait for every replica to answer")
+    return parser
+
+
+def _groups(gpus: str, size: int) -> list[list[str]]:
+    ids = [item.strip() for item in gpus.split(",") if item.strip()]
+    if not ids or len(set(ids)) != len(ids) or not all(item.isdigit() for item in ids):
+        raise ValueError("--gpus must list distinct GPU indices")
+    if size < 1 or len(ids) % size:
+        raise ValueError("--gpus-per-replica must divide the number of GPUs")
+    return [ids[start:start + size] for start in range(0, len(ids), size)]
+
+
+def _ready(url: str) -> bool:
+    try:
+        with urlopen(url + "/models", timeout=5) as response:
+            return response.status == 200
+    except (URLError, OSError, ValueError):
+        return False
+
+
+def _stop(processes: list[subprocess.Popen]) -> None:
+    for process in processes:
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    deadline = time.monotonic() + 60
+    for process in processes:
+        try:
+            process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--" in argv:
+        split = argv.index("--")
+        own, vllm_args = argv[:split], argv[split + 1:]
+    else:
+        own, vllm_args = argv, []
+    args = _parser().parse_args(own)
+    if not vllm_args:
+        raise ValueError("pass the vLLM server arguments after --")
+    if any(item.split("=")[0] in RESERVED for item in vllm_args):
+        raise ValueError("--host, --port and --tensor-parallel-size are set by this script")
+    groups = _groups(args.gpus, args.gpus_per_replica)
+    args.log_dir.mkdir(parents=True, exist_ok=True)
+    probe_host = DEFAULT_HOST if args.host in ("0.0.0.0", "::") else args.host
+    urls = [f"http://{probe_host}:{args.base_port + number}/v1" for number in range(len(groups))]
+
+    processes: list[subprocess.Popen] = []
+    stopping = False
+
+    def interrupt(signum: int, frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGINT, interrupt)
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        for number, group in enumerate(groups):
+            port = args.base_port + number
+            command = [args.python, "-m", "vllm.entrypoints.openai.api_server", *vllm_args,
+                       "--host", args.host, "--port", str(port),
+                       "--tensor-parallel-size", str(len(group))]
+            environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ",".join(group)}
+            log = (args.log_dir / f"replica{number}_gpu{'-'.join(group)}.log").open("ab")
+            processes.append(subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                              stderr=subprocess.STDOUT, env=environment,
+                                              start_new_session=True))
+            log.close()
+            print(f"replica {number}: GPU {','.join(group)} -> {urls[number]}", flush=True)
+
+        deadline = time.monotonic() + args.startup_timeout
+        pending = set(range(len(groups)))
+        while pending and not stopping:
+            for number in sorted(pending):
+                if processes[number].poll() is not None:
+                    print(f"replica {number} exited during startup; see {args.log_dir}",
+                          file=sys.stderr)
+                    return 1
+                if _ready(urls[number]):
+                    pending.discard(number)
+            if pending and time.monotonic() > deadline:
+                print("replicas did not become ready before --startup-timeout", file=sys.stderr)
+                return 1
+            if pending:
+                time.sleep(5)
+        if stopping:
+            return 0
+
+        (args.log_dir / "endpoints.txt").write_text("\n".join(urls) + "\n", encoding="utf-8")
+        flags = " ".join(f"--victim-base-url {url}" for url in urls)
+        print(f"All {len(urls)} victim replicas are ready. Evaluation flags:\n  {flags}", flush=True)
+        while not stopping:
+            for number, process in enumerate(processes):
+                if process.poll() is not None:
+                    print(f"replica {number} exited with code {process.returncode}; stopping all",
+                          file=sys.stderr)
+                    return 1
+            time.sleep(5)
+        return 0
+    finally:
+        _stop(processes)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        raise SystemExit(2)

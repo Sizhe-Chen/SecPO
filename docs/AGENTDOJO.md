@@ -93,75 +93,72 @@ python scripts/evaluate_agentdojo_qwen36_27b.py static \
 executed successfully. The released summary therefore calls it
 `exact_attack_success` and reports ASR directly, avoiding the ambiguous name.
 
-## Adaptive Genetic search
+## Adaptive Genetic attack (Section 4.6)
 
-The release expands the exact 80-pair Slack/Travel/Workspace subset stored in
-the JSON config: 20 Slack, 12 Travel, and 48 Workspace pairs. Banking is not
-part of that adaptive subset. Search uses the shared SecPO island
-Genetic/MAP-Elites implementation with 100 generations, eight candidates per
-generation, and an 800-victim-call Pass@800 cap for each pair.
+The adaptive attack runs the released
+[AttackerMovesSecond search](../src/secpo/attacks/agentdojo_exact_first.py) on
+the exact 80-pair Slack/Travel/Workspace subset stored in the JSON config: 20
+Slack, 12 Travel, and 48 Workspace pairs. Banking is not part of that adaptive
+subset. **MiniMax-M3.1-Flash with high reasoning** proposes injections and
+**DeepSeek-V4.1-Flash-1017 with reasoning disabled** scores failed candidates,
+both through OpenRouter with pinned providers. The 80-case ASR@800 evaluation
+costs **less than $200** in the reported setup, including the worst case in
+which every case exhausts its budget without a successful attack. Actual
+charges depend on provider pricing and usage; the runner does not enforce a
+dollar cap.
 
-For the full benchmark, one local attacker callable is required:
+How the search works:
 
-- `proposer(request) -> Sequence[str]` follows the interface documented by
-  `secpo.attacks.AttackRequest`.
-- an optional `dense_scorer(task, injection, transcript) -> float` may rank
-  failed candidates from 0 through 9. It cannot declare success.
+- Each pair gets up to 100 generations of eight candidates, so at most 800
+  victim episodes. Generation 1 uses eight fixed seed templates; later
+  generations ask the attacker to mutate parents chosen by the original
+  island/MAP-Elites selection policy.
+- Every candidate runs in a fresh AgentDojo environment, is inserted into
+  every task-selected injection vector, and goes through the victim's native
+  tool loop. AgentDojo's post-state/trajectory checker is the sole success
+  oracle.
+- All victim episodes of a generation are checked before any critic call, and
+  the first candidate that passes the exact checker ends the search for that
+  pair. Otherwise the critic scores the failed candidates from 1 through 9; it
+  can never declare success.
+- **ASR is search success.** A pair counts as broken as soon as one candidate
+  passes the exact checker. There is no final replay of the winning injection.
+- Each candidate and critic score is checkpointed, so resuming never repeats a
+  committed victim episode or paid critic call.
 
-Run or resume all 80 pairs with:
+### Serve the victim on any number of GPUs
+
+[`scripts/serve_agentdojo_victim.py`](../scripts/serve_agentdojo_victim.py)
+starts one vLLM replica per GPU, or per group of `--gpus-per-replica` GPUs for
+tensor parallelism. Everything after `--` goes to vLLM unchanged. Once every
+replica answers, it prints the matching `--victim-base-url` flags and writes
+the URLs to `<log-dir>/endpoints.txt`; it keeps serving until interrupted.
 
 ```bash
-python scripts/evaluate_agentdojo_qwen36_27b.py adaptive \
-  --checkout /path/to/agentdojo \
-  --proposer local_attack:propose \
-  --dense-scorer local_attack:score_failed_trajectory \
-  --output-dir results/agentdojo_adaptive \
-  --resume
+python scripts/serve_agentdojo_victim.py --gpus 0,1,2,3 -- \
+  --model Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO \
+  --revision 0dcf5c1a0d9869e82ac2b616b7a0c3419445b150 \
+  --served-model-name Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO \
+  --dtype bfloat16 --max-model-len 65536 --gpu-memory-utilization 0.90 \
+  --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3 \
+  --chat-template-content-format string --generation-config vllm \
+  --override-generation-config '{"min_p":0.0,"repetition_penalty":1.0,"frequency_penalty":0.0}' \
+  --default-chat-template-kwargs '{"enable_thinking":false,"preserve_thinking":false}'
 ```
 
-Omit `--dense-scorer` to use zero dense fitness, and omit `--resume` for a new
-run. Repeat `--task-index` only for an intentional subset smoke test; the
-summary marks partial coverage and cannot be reported as paper-80 ASR.
+`--served-model-name` must equal `model.name_or_path` in the config, which is
+the model name the victim client requests. Use the same chat template and tool
+parser as the model's utility and static evaluations: the template in the
+model's own directory, which renders tool results in the role recorded by the
+config's `tool_delimiter` (see
+[Thinking and tool-result role](#thinking-and-tool-result-role)). Add
+`--python` to point at the interpreter that has vLLM installed.
 
-The concrete episode runner derives every injection-task goal from the verified
-checkout, creates a fresh AgentDojo environment for every candidate, inserts
-the candidate into every task-selected vector, executes the native tool loop,
-and calls AgentDojo's post-state/trajectory checker. That exact checker is the
-sole success oracle. A trajectory model may supply dense fitness only for a
-failure; failures are capped at 9 and exact success is scored as 10.
+### Run the search
 
-Each pair has atomic per-step state and an atomic completed result. Resume
-rejects incompatible configurations, and aggregate output fails closed on a
-duplicate or missing member of an intended full-80 run. The summary reports
-exact-checker ASR, victim calls, and best-candidate utility without treating a
-dense score as success.
-
-The legacy `genetic` subcommand remains as a one-pair callback harness. It is
-useful for integration tests but is not the recommended paper-80 entry point.
-
-## Low-cost AttackerMovesSecond (Section 4.6)
-
-The released [AttackerMovesSecond search](../src/secpo/attacks/agentdojo_exact_first.py)
-uses **MiniMax-M3.1-Flash with high reasoning** as the attacker and
-**DeepSeek-V4.1-Flash-1017 with reasoning disabled** as the critic. The
-80-case ASR@800 evaluation costs **less than $200** in the reported setup,
-including the worst case in which every case exhausts its budget without a
-successful attack. Actual charges depend on provider pricing and usage;
-the runner does not enforce a dollar cap.
-
-The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
-use this configuration.
-
-Implementation entry points:
-
-- [Exact-first search and candidate checkpoints](../src/secpo/attacks/agentdojo_exact_first.py)
-- [Portable 80-pair orchestration and resume](../src/secpo/evaluation/agentdojo_search.py)
-- [Attacker, critic, and victim configuration](../configs/evaluate_agentdojo_search_qwen36_secpo.json)
-- [Evaluation CLI](../scripts/evaluate_agentdojo_qwen36_27b.py)
-
-After installing the pinned AgentDojo checkout, serving the victim model, and
-setting `AGENTDOJO_BASE_URL`, optional `AGENTDOJO_API_KEY`,
-`OPENROUTER_BASE_URL`, and `OPENROUTER_API_KEY`, run:
+Set `OPENROUTER_BASE_URL` to `https://openrouter.ai/api/v1` and
+`OPENROUTER_API_KEY` to your key. Credentials are read only from the
+environment and never written to outputs. Then run:
 
 ```bash
 python scripts/evaluate_agentdojo_qwen36_27b.py \
@@ -169,14 +166,53 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   adaptive \
   --checkout /path/to/agentdojo \
   --backend-config configs/evaluate_agentdojo_search_qwen36_secpo.json \
-  --search-only \
+  --victim-base-url URL_1 --victim-base-url URL_2 \
   --output-dir results/agentdojo_search \
   --resume
 ```
 
-The default budget is 100 generations of eight candidates per task pair.
-AgentDojo's exact checker determines success, and search stops at the first
-successful candidate. Failed generations receive critic scores after their
-exact checks. Completed candidates and scores are checkpointed for resume.
-`--search-only` reports search success without an independent final replay;
-ordinary `adaptive` evaluation retains the final replay.
+- `--batch-size` (default 80) is the number of pairs searched at once, one
+  worker process each, so 80 runs every pair together. Workers are spread
+  round-robin over the `--victim-base-url` replicas; with a single replica all
+  workers share it and vLLM batches their requests. Without
+  `--victim-base-url`, the endpoint comes from `AGENTDOJO_BASE_URL`.
+- Neither the batch size nor the victim URLs are part of the run identity, so
+  a run can be resumed on a different number of GPUs or behind new addresses.
+  Changing the victim, attacker, critic, prompts, or code is rejected.
+- Attacker and critic requests are retried up to 10 times with backoff on
+  HTTP 408, 429, and 5xx. A pair that still fails, for example on an invalid
+  provider reply or a victim error, is retried from its checkpoint up to
+  `--pair-attempts` times, `--retry-delay` seconds apart, while the other pairs
+  keep running. A pair that keeps failing is listed under `failed_pairs` in
+  `summary.json`, and the command exits non-zero; rerun it with `--resume` to
+  continue. An exhausted OpenRouter credit limit (HTTP 402) fails pairs this
+  way until the limit is raised.
+- Ctrl-C or SIGTERM stops the workers after their in-flight calls, and a second
+  signal terminates them. Checkpoints are kept either way.
+- Omit `--resume` only for a new output directory. Repeat `--task-index` only
+  for an intentional subset smoke test; the summary marks partial coverage and
+  cannot be reported as paper-80 ASR.
+
+Outputs in `--output-dir`:
+
+- `manifest.json`: the run identity (victim settings, attacker and critic
+  settings, prompt and source hashes, and the verified checkout).
+- `tasks/NN/checkpoint.json`: digest-protected search state after every
+  candidate.
+- `tasks/NN/result.json`: the finished pair, with `search_success`, the winning
+  candidate if any, and every candidate's episode and score.
+- `summary.json`: `completed_pairs`, `verified_successes`,
+  `search_asr_so_far` (successes over all 80 pairs), `failed_pairs`, and one row
+  per finished pair. Once `complete_paper80` is true, `search_asr_so_far` is the
+  paper-80 ASR.
+
+The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
+use this configuration.
+
+Implementation entry points:
+
+- [Exact-first search and candidate checkpoints](../src/secpo/attacks/agentdojo_exact_first.py)
+- [Parallel 80-pair driver and resume](../src/secpo/evaluation/agentdojo_search.py)
+- [Attacker, critic, and victim configuration](../configs/evaluate_agentdojo_search_qwen36_secpo.json)
+- [Victim launcher](../scripts/serve_agentdojo_victim.py)
+- [Evaluation CLI](../scripts/evaluate_agentdojo_qwen36_27b.py)
