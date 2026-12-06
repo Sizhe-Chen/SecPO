@@ -158,6 +158,7 @@
       "allow_globs": [
         ".gitattributes",
         ".gitignore",
+        ".zenodo.json",
         "PUBLIC_RELEASE.md",
         "CITATION.bib",
         "CITATION.cff",
