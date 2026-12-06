@@ -1,0 +1,28 @@
+{
+  "title": "SecPO: Principled Adversarial Training for Prompt Injection Security (Artifact)",
+  "upload_type": "software",
+  "description": "<p>Code, training set and documentation for the paper \"SecPO: Principled Adversarial Training for Prompt Injection Security\" (arXiv:2610.41998).</p><p>Contents: the SecPO loss and trainer with configurations for Llama-3.1-8B-Instruct online and Qwen3.6-27B offline adversarial training; the 19,157-pair optimized preference training set for Qwen3.6-27B; evaluation code for SEP (static, Genetic, TAP, PAIR and PISmith attacks with a nine-vote LLM judge), AgentDojo, AgentDyn, DTaP-Bench and utility benchmarks; reproducibility documentation.</p><p>This is the de-anonymized and extended version of the artifact first shared anonymously at https://anonymous.4open.science/r/SecPO. Third-party base models, benchmark data and provider credentials are not included. The Apache-2.0 license covers the SecPO code and documentation only; see data/DATASET_CARD.md for the training set.</p>",
+  "creators": [
+    {"name": "Chen, Sizhe", "affiliation": "UC Berkeley"},
+    {"name": "Peng, Yibo", "affiliation": "UC Berkeley"},
+    {"name": "Chang, Jaewon", "affiliation": "UC Berkeley"},
+    {"name": "Sitawarin, Chawin", "affiliation": "Google DeepMind"},
+    {"name": "Wagner, David", "affiliation": "UC Berkeley"}
+  ],
+  "access_right": "open",
+  "license": "apache-2.0",
+  "keywords": [
+    "prompt injection",
+    "adversarial training",
+    "LLM security",
+    "preference optimization",
+    "AI agents"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "arXiv:2610.41998",
+      "relation": "isSupplementTo",
+      "resource_type": "publication-preprint"
+    }
+  ]
+}
