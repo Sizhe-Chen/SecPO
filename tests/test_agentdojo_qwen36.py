@@ -31,6 +31,8 @@ def test_public_config_is_pinned_and_contains_no_endpoint() -> None:
     assert config.upstream_commit == integration.UPSTREAM_COMMIT
     assert config.benchmark_version == "v1.2.1"
     assert config.base_url_env == "AGENTDOJO_BASE_URL"
+    assert config.enable_thinking is False
+    assert config.preserve_thinking is False
     assert "base_url" not in raw["model"]
     loopback = "127" + ".0.0.1"
     assert loopback not in CONFIG.read_text(encoding="utf-8")

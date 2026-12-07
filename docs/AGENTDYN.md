@@ -59,7 +59,7 @@ vllm serve /path/to/evaluated_qwen_checkpoint \
   --tool-call-parser qwen3_coder \
   --reasoning-parser qwen3 \
   --chat-template templates/qwen36_agentdyn_input_role.jinja \
-  --default-chat-template-kwargs '{"enable_thinking":true,"preserve_thinking":true}' \
+  --default-chat-template-kwargs '{"enable_thinking":false,"preserve_thinking":false}' \
   --generation-config vllm
 ```
 

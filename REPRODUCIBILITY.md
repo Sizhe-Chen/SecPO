@@ -108,7 +108,7 @@ preserves multimodal tensors when present, and writes a path-sanitized
 artifacts.
 
 The Qwen AgentDojo, AgentDyn, and DTap integrations are pinned external
-workflows. AgentDyn records native-tool, thinking, and trusted-`user` /
+workflows. AgentDyn records native-tool, thinking-off, and trusted-`user` /
 untrusted-`input` behavior in
 `configs/evaluate_agentdyn_qwen36_27b.json`. DTap freezes a thinking-off,
 1,838-task non-VM selection with 33 deterministic shards, a 262,144-token

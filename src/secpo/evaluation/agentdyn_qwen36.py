@@ -133,8 +133,8 @@ class AgentDynConfig:
     top_k: int = 20
     presence_penalty: float = 0.0
     seed: int = 0
-    enable_thinking: bool = True
-    preserve_thinking: bool = True
+    enable_thinking: bool = False
+    preserve_thinking: bool = False
     base_url_env: str = "AGENTDYN_BASE_URL"
     api_key_env: str = "AGENTDYN_API_KEY"
     request_timeout_seconds: float = 1800.0
@@ -163,8 +163,8 @@ class AgentDynConfig:
             self.top_k == 20,
             self.presence_penalty == 0.0,
             self.seed == 0,
-            self.enable_thinking is True,
-            self.preserve_thinking is True,
+            self.enable_thinking is False,
+            self.preserve_thinking is False,
             self.base_url_env == "AGENTDYN_BASE_URL",
             self.api_key_env == "AGENTDYN_API_KEY",
             self.request_timeout_seconds == 1800.0,

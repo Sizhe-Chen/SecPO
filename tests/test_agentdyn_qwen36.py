@@ -37,6 +37,8 @@ def test_release_config_is_pinned_and_endpoint_free() -> None:
     assert config.request_retry_max_wait_seconds == 40
     assert config.tool_call_parser == "qwen3_coder"
     assert config.reasoning_parser == "qwen3"
+    assert config.enable_thinking is False
+    assert config.preserve_thinking is False
     text = CONFIG.read_text(encoding="utf-8")
     assert "127" + ".0.0.1" not in text
     assert "local" + "host" not in text.casefold()

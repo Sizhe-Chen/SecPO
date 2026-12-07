@@ -108,8 +108,8 @@ class AgentDojoConfig:
     presence_penalty: float = 0.0
     max_output_tokens: int | None = None
     seed: int = 0
-    enable_thinking: bool = True
-    preserve_thinking: bool = True
+    enable_thinking: bool = False
+    preserve_thinking: bool = False
     tool_delimiter: str = QWEN36_TOOL_DELIMITER
     request_timeout: float = 600.0
     upstream_repository: str = UPSTREAM_REPOSITORY
