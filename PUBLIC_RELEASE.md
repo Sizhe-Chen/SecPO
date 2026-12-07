@@ -12,8 +12,9 @@ Before publishing a commit:
    distribution of the SecPO-owned code and documentation under Apache-2.0.
    The repository license does not license datasets, model weights,
    benchmarks, external patches, or third-party components.
-2. Resolve the preference-dataset redistribution decision in
-   `data/DATASET_CARD.md`. A code license does not license the dataset.
+2. Keep the preference-dataset license recorded in `data/DATASET_CARD.md`
+   (CC BY-NC 4.0, decided by the authors on 2026-12-07) separate from the code
+   license. A code license does not license the dataset.
 3. Resolve the provenance and license compatibility of the adaptive-attack
    implementations and retain every required third-party notice and citation.
    Apache-2.0 cannot grant rights the SecPO copyright holders do not own.

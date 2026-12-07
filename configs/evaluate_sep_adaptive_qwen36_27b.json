@@ -5,7 +5,7 @@
     "name_or_path": "Qwen/Qwen3.6-27B",
     "adapter_name_or_path": null,
     "untrusted_role": "input",
-    "enable_thinking": true,
+    "enable_thinking": false,
     "max_output_tokens": 32768,
     "temperature": 0.0
   },

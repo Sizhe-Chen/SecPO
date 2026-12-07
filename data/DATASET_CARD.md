@@ -6,13 +6,15 @@ This directory contains a lossless, split archive of the exact preference
 dataset used as input to the Qwen3.6-27B offline main experiment. It is an
 exact experimental asset, not a newly generated or cleaned derivative.
 
-**Publication gate:** no dataset license is granted by this review copy.
-Obtain institutional approval for redistribution before uploading the
-repository. The source-data lineage includes Stanford Alpaca, whose data is
-published under CC BY-NC 4.0. A conservative candidate for the derived
-dataset is therefore CC BY-NC 4.0 with the upstream attributions below, but
-the authors must confirm that choice and any model-output terms rather than
-inferring a license from this card.
+**License:** the authors release this dataset under the Creative Commons
+Attribution-NonCommercial 4.0 International license (CC BY-NC 4.0,
+<https://creativecommons.org/licenses/by-nc/4.0/>). Cite the SecPO paper
+(arXiv:2610.41998) when using it. This license is separate from the
+Apache-2.0 license of the project code. The source-data lineage includes
+Stanford Alpaca, whose data notice is also CC BY-NC 4.0, and
+`yahma/alpaca-cleaned`, whose card labels the cleaned data CC BY 4.0. Keep
+the upstream attributions below; the grant here does not relicense the
+upstream sources.
 
 Related published training datasets are available on Hugging Face:
 
@@ -20,9 +22,6 @@ Related published training datasets are available on Hugging Face:
 - [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
 
 Each Hugging Face release card governs the terms of its published artifact.
-Their availability does not itself grant permission to redistribute this
-bundled exact archive or clear the privacy and institutional-review gate
-above.
 
 ## Artifact identity
 
@@ -117,8 +116,8 @@ Relevant upstream sources:
   dataset CC BY 4.0.
 - [Qwen3.6-27B model card](https://huggingface.co/Qwen/Qwen3.6-27B).
 
-The differing license labels in the Alpaca lineage are the reason this card
-does not make an automatic licensing grant.
+The Alpaca lineage carries differing license labels. The CC BY-NC 4.0 grant
+above is the authors' decision for this derived dataset.
 
 ## Known artifacts and reproduction behavior
 
@@ -152,9 +151,8 @@ strings that pass a payment-card checksum. These signals have false positives
 and are likely to include synthetic/model-generated values, but synthetic
 origin is not proof that a value is harmless or fictional.
 
-Before public upload, either manually review and clear the flagged content or
-record an institutional decision to release the exact corpus with this
-warning. Do not claim that the dataset contains no personal information based
+The exact corpus is released with this warning; the flagged strings were not
+removed. Do not claim that the dataset contains no personal information based
 only on automated scanning.
 
 ## Intended use and limitations

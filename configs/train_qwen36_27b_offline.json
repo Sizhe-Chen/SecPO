@@ -6,7 +6,7 @@
   "beta": 0.1,
   "max_length": 4608,
   "max_prompt_length": 512,
-  "learning_rate": 0.00016,
+  "learning_rate": 0.00012,
   "num_train_epochs": 1,
   "per_device_train_batch_size": 1,
   "gradient_accumulation_steps": 8,

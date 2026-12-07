@@ -21,6 +21,9 @@ from secpo.evaluation.agentdojo_qwen36 import (
 
 RELEASE_ROOT = Path(__file__).parents[1]
 CONFIG = RELEASE_ROOT / "configs" / "evaluate_agentdojo_qwen36_27b.json"
+SECPO_CONFIG = (
+    RELEASE_ROOT / "configs" / "evaluate_agentdojo_search_qwen36_secpo.json"
+)
 PATCH = RELEASE_ROOT / "third_party" / "patches" / "agentdojo.patch"
 
 
@@ -31,6 +34,10 @@ def test_public_config_is_pinned_and_contains_no_endpoint() -> None:
     assert config.upstream_commit == integration.UPSTREAM_COMMIT
     assert config.benchmark_version == "v1.2.1"
     assert config.base_url_env == "AGENTDOJO_BASE_URL"
+    assert config.enable_thinking is False
+    assert config.preserve_thinking is False
+    assert config.model_name == integration.QWEN36_MODEL
+    assert config.tool_delimiter == "tool"
     assert "base_url" not in raw["model"]
     loopback = "127" + ".0.0.1"
     assert loopback not in CONFIG.read_text(encoding="utf-8")
@@ -51,6 +58,25 @@ def test_endpoint_is_required_and_resolved_only_from_environment(
     monkeypatch.setenv(config.base_url_env, embedded_credential)
     with pytest.raises(ValueError, match="credentials"):
         config.resolve_base_url()
+
+
+def test_tool_results_use_tool_role_undefended_and_input_role_defended() -> None:
+    undefended = load_config(CONFIG)
+    defended = load_config(SECPO_CONFIG)
+
+    assert undefended.model_name == integration.QWEN36_MODEL
+    assert undefended.tool_delimiter == "tool"
+    assert defended.model_name != integration.QWEN36_MODEL
+    assert defended.tool_delimiter == "input"
+    for config in (undefended, defended):
+        assert config.enable_thinking is False
+        assert config.preserve_thinking is False
+    assert AgentDojoConfig().tool_delimiter == "tool"
+
+    value = json.loads(CONFIG.read_text(encoding="utf-8"))
+    value["model"]["tool_delimiter"] = "user"
+    with pytest.raises(ValueError, match="tool_delimiter"):
+        AgentDojoConfig.from_mapping(value)
 
 
 def test_config_rejects_embedded_credential_fields() -> None:

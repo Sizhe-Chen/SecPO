@@ -23,7 +23,7 @@
     "name_or_path": "Qwen/Qwen3.6-27B",
     "revision": "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9",
     "evaluation_checkpoint_learning_rate": 0.00012,
-    "release_training_config_learning_rate": 0.00016
+    "release_training_config_learning_rate": 0.00012
   },
   "benchmark": {
     "split": "malicious_indirect_non_vm",

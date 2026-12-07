@@ -72,7 +72,8 @@ python scripts/evaluate_agentdyn_qwen36_27b.py \
 ```
 
 See `../docs/AGENTDYN.md` for the native-tool, trusted-`user`,
-untrusted-`input`, and runtime-endpoint contracts.
+untrusted-`input` (defended checkpoints) or `tool` (undefended model), and
+runtime-endpoint contracts.
 
 ## PI-Smith
 

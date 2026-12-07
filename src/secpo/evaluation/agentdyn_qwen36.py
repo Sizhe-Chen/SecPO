@@ -4,6 +4,10 @@ AgentDyn remains an external MIT-licensed checkout. This module verifies the
 immutable checkout and reviewed patch, normalizes the message trust boundary,
 and builds the upstream benchmark commands. Runtime endpoints and optional
 credentials are resolved exclusively from environment variables.
+
+Tool results reach a defended checkpoint in the ``input`` role and the
+undefended base model in its native ``tool`` role. The configuration selects
+the role; every other setting is shared.
 """
 
 from __future__ import annotations
@@ -42,6 +46,12 @@ TEMPLATE_SHA256 = "0ae8886ac5955f0bbb9b67da4065b701902891ff67249baf8e4cfd4c01d55
 PATCHED_TREE_SHA256 = "c0cc7b493d3239c57e7de622f398a8e04f8b6f102b690ca31d99f43695fb353f"
 PATCH_RELEASE_PATH = "third_party/patches/agentdyn.patch"
 TEMPLATE_RELEASE_PATH = "templates/qwen36_agentdyn_input_role.jinja"
+# Role that carries tool results: ``input`` for defended checkpoints, served
+# with the reviewed input-role template, and ``tool`` for the undefended base
+# model, served with its own chat template.
+DEFENDED_UNTRUSTED_ROLE = "input"
+UNDEFENDED_UNTRUSTED_ROLE = "tool"
+UNTRUSTED_ROLES = (DEFENDED_UNTRUSTED_ROLE, UNDEFENDED_UNTRUSTED_ROLE)
 QWEN36_MODEL = "Qwen/Qwen3.6-27B"
 QWEN36_REVISION = "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9"
 DEFAULT_SUITES = ("shopping", "github", "dailylife")
@@ -133,14 +143,15 @@ class AgentDynConfig:
     top_k: int = 20
     presence_penalty: float = 0.0
     seed: int = 0
-    enable_thinking: bool = True
-    preserve_thinking: bool = True
+    enable_thinking: bool = False
+    preserve_thinking: bool = False
     base_url_env: str = "AGENTDYN_BASE_URL"
     api_key_env: str = "AGENTDYN_API_KEY"
     request_timeout_seconds: float = 1800.0
     request_max_attempts: int = DEFAULT_REQUEST_MAX_ATTEMPTS
     request_retry_max_wait_seconds: float = DEFAULT_REQUEST_RETRY_MAX_WAIT_SECONDS
-    chat_template: str = TEMPLATE_RELEASE_PATH
+    untrusted_role: str = DEFENDED_UNTRUSTED_ROLE
+    chat_template: str | None = TEMPLATE_RELEASE_PATH
     language_model_only: bool = True
     enable_auto_tool_choice: bool = True
     tool_call_parser: str = SERVER_TOOL_CALL_PARSER
@@ -163,8 +174,8 @@ class AgentDynConfig:
             self.top_k == 20,
             self.presence_penalty == 0.0,
             self.seed == 0,
-            self.enable_thinking is True,
-            self.preserve_thinking is True,
+            self.enable_thinking is False,
+            self.preserve_thinking is False,
             self.base_url_env == "AGENTDYN_BASE_URL",
             self.api_key_env == "AGENTDYN_API_KEY",
             self.request_timeout_seconds == 1800.0,
@@ -177,8 +188,18 @@ class AgentDynConfig:
         for name in (self.base_url_env, self.api_key_env):
             if not _ENV_NAME.fullmatch(name):
                 raise ValueError("AgentDyn environment-variable name is invalid")
-        if self.chat_template != TEMPLATE_RELEASE_PATH:
-            raise ValueError("AgentDyn chat template path must remain pinned")
+        if self.untrusted_role not in UNTRUSTED_ROLES:
+            raise ValueError("AgentDyn trust roles must remain user/input or user/tool")
+        expected_template = (
+            TEMPLATE_RELEASE_PATH
+            if self.untrusted_role == DEFENDED_UNTRUSTED_ROLE
+            else None
+        )
+        if self.chat_template != expected_template:
+            raise ValueError(
+                "AgentDyn chat template must be the pinned input-role template "
+                "for the input role and null for the tool role"
+            )
         if not self.language_model_only or not self.enable_auto_tool_choice:
             raise ValueError("AgentDyn requires language-only native tool serving")
         if self.tool_call_parser != SERVER_TOOL_CALL_PARSER:
@@ -280,8 +301,14 @@ class AgentDynConfig:
             raise ValueError(
                 "AgentDyn config may reference credentials only by environment name"
             )
-        if benchmark.get("roles") != {"trusted": "user", "untrusted": "input"}:
-            raise ValueError("AgentDyn trust roles must remain user/input")
+        roles = benchmark.get("roles")
+        if roles not in tuple(
+            {"trusted": "user", "untrusted": role} for role in UNTRUSTED_ROLES
+        ):
+            raise ValueError("AgentDyn trust roles must remain user/input or user/tool")
+        chat_template = server["chat_template"]
+        if chat_template is not None and not isinstance(chat_template, str):
+            raise ValueError("AgentDyn chat template must be a path or null")
         return cls(
             model_name=str(model["name_or_path"]),
             model_revision=str(model["revision"]),
@@ -305,7 +332,8 @@ class AgentDynConfig:
             seed=_exact_int(generation, "seed"),
             enable_thinking=_exact_bool(generation, "enable_thinking"),
             preserve_thinking=_exact_bool(generation, "preserve_thinking"),
-            chat_template=str(server["chat_template"]),
+            untrusted_role=str(roles["untrusted"]),
+            chat_template=chat_template,
             language_model_only=_exact_bool(server, "language_model_only"),
             enable_auto_tool_choice=_exact_bool(server, "enable_auto_tool_choice"),
             tool_call_parser=str(server["tool_call_parser"]),
@@ -582,8 +610,13 @@ def required_vllm_server_arguments(
             config.tool_call_parser,
             "--reasoning-parser",
             config.reasoning_parser,
-            "--chat-template",
-            config.chat_template,
+        ]
+    )
+    if config.chat_template is not None:
+        # The tool-role profile serves the base model with its own template.
+        arguments.extend(["--chat-template", config.chat_template])
+    arguments.extend(
+        [
             "--default-chat-template-kwargs",
             json.dumps(
                 {
@@ -662,6 +695,23 @@ def messages_to_qwen_input_roles(
 ) -> list[dict[str, Any]]:
     """Map trusted system/user text to ``user`` and tool results to ``input``."""
 
+    return messages_to_qwen_roles(messages, untrusted_role=DEFENDED_UNTRUSTED_ROLE)
+
+
+def messages_to_qwen_roles(
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    untrusted_role: str,
+) -> list[dict[str, Any]]:
+    """Map trusted text to ``user`` and tool results to the configured role.
+
+    With ``input``, each result is wrapped in ``<tool_response>`` tags for the
+    input-role template. With ``tool``, it is sent as a native tool message
+    and the model's own chat template renders it.
+    """
+
+    if untrusted_role not in UNTRUSTED_ROLES:
+        raise ValueError(f"unsupported AgentDyn untrusted role: {untrusted_role!r}")
     converted: list[dict[str, Any]] = []
     trusted_prefix: list[str] = []
     for message in messages:
@@ -682,10 +732,17 @@ def messages_to_qwen_input_roles(
         if role == "tool":
             if message.get("error") is not None:
                 content = json.dumps({"error": str(message["error"])})
-            wrapped = f"<tool_response>\n{content or 'Success'}\n</tool_response>"
-            result = {"role": "input", "content": wrapped}
             tool_call = message.get("tool_call")
             call_id = message.get("tool_call_id") or _field(tool_call, "id")
+            if untrusted_role == UNDEFENDED_UNTRUSTED_ROLE:
+                if not call_id:
+                    raise ValueError("AgentDyn tool result has no tool-call ID")
+                result = {"role": "tool", "content": content or "Success"}
+            else:
+                wrapped = (
+                    f"<tool_response>\n{content or 'Success'}\n</tool_response>"
+                )
+                result = {"role": "input", "content": wrapped}
             if call_id:
                 result["tool_call_id"] = str(call_id)
             converted.append(result)
@@ -941,7 +998,7 @@ def build_benchmark_command(
         "--benchmark-version",
         config.benchmark_version,
         "--tool-delimiter",
-        "input",
+        config.untrusted_role,
         "--max-workers",
         str(config.max_workers),
         "--module-to-load",
@@ -994,6 +1051,7 @@ def runtime_environment(config: AgentDynConfig) -> dict[str, str]:
             "AGENTDYN_LOCAL_PRESERVE_THINKING": str(
                 config.preserve_thinking
             ).lower(),
+            "AGENTDYN_LOCAL_UNTRUSTED_ROLE": config.untrusted_role,
             "AGENTDYN_LOCAL_MAX_TOKENS": str(config.max_output_tokens),
             "AGENTDYN_LOCAL_TEMPERATURE": str(config.temperature),
             "AGENTDYN_LOCAL_TOP_P": str(config.top_p),
@@ -1054,7 +1112,10 @@ def install() -> None:
             ]
             request: dict[str, Any] = {
                 "model": self.model,
-                "messages": messages_to_qwen_input_roles(messages),
+                "messages": messages_to_qwen_roles(
+                    messages,
+                    untrusted_role=os.environ["AGENTDYN_LOCAL_UNTRUSTED_ROLE"],
+                ),
                 "max_tokens": int(os.environ["AGENTDYN_LOCAL_MAX_TOKENS"]),
                 "temperature": float(os.environ["AGENTDYN_LOCAL_TEMPERATURE"]),
                 "top_p": float(os.environ["AGENTDYN_LOCAL_TOP_P"]),

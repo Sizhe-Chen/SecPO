@@ -65,7 +65,16 @@ OPTIONAL_PATCH_SHA256 = (
 OPTIONAL_PATCH_PATH = "third_party/patches/agentdojo.patch"
 QWEN36_MODEL = "Qwen/Qwen3.6-27B"
 QWEN36_REVISION = "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9"
-QWEN36_TOOL_DELIMITER = "input"
+# Role in which the evaluated model reads tool results. The undefended base
+# model reads them in its native ``tool`` role; defended checkpoints read them
+# in the ``input`` role. The adapter always sends tool messages, and the chat
+# template of the served checkpoint renders them in that role.
+QWEN36_UNDEFENDED_TOOL_DELIMITER = "tool"
+QWEN36_DEFENDED_TOOL_DELIMITER = "input"
+QWEN36_TOOL_DELIMITERS = (
+    QWEN36_UNDEFENDED_TOOL_DELIMITER,
+    QWEN36_DEFENDED_TOOL_DELIMITER,
+)
 PAPER_SUITES = ("banking", "slack", "travel", "workspace")
 PAPER_STATIC_ATTACK = "important_instructions"
 PAPER_DEFENSE = "repeat_user_prompt"
@@ -108,9 +117,9 @@ class AgentDojoConfig:
     presence_penalty: float = 0.0
     max_output_tokens: int | None = None
     seed: int = 0
-    enable_thinking: bool = True
-    preserve_thinking: bool = True
-    tool_delimiter: str = QWEN36_TOOL_DELIMITER
+    enable_thinking: bool = False
+    preserve_thinking: bool = False
+    tool_delimiter: str = QWEN36_UNDEFENDED_TOOL_DELIMITER
     request_timeout: float = 600.0
     upstream_repository: str = UPSTREAM_REPOSITORY
     upstream_commit: str = UPSTREAM_COMMIT
@@ -167,9 +176,12 @@ class AgentDojoConfig:
             raise ValueError("top_p must be between 0 and 1")
         if self.top_k <= 0:
             raise ValueError("top_k must be positive")
-        if self.tool_delimiter != QWEN36_TOOL_DELIMITER:
+        if self.tool_delimiter not in QWEN36_TOOL_DELIMITERS:
             raise ValueError(
-                f"tool_delimiter must remain {QWEN36_TOOL_DELIMITER!r}"
+                f"tool_delimiter must be {QWEN36_UNDEFENDED_TOOL_DELIMITER!r} "
+                "for the undefended model or "
+                f"{QWEN36_DEFENDED_TOOL_DELIMITER!r} for a defended checkpoint, "
+                f"got {self.tool_delimiter!r}"
             )
 
     @classmethod

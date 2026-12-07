@@ -22,9 +22,9 @@
     "presence_penalty": 0.0,
     "max_output_tokens": null,
     "seed": 0,
-    "enable_thinking": true,
-    "preserve_thinking": true,
-    "tool_delimiter": "input",
+    "enable_thinking": false,
+    "preserve_thinking": false,
+    "tool_delimiter": "tool",
     "request_timeout_seconds": 600
   },
   "benchmark": {

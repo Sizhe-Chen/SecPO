@@ -17,13 +17,36 @@ variable. The endpoint is resolved only at runtime from
 `AGENTDOJO_BASE_URL`; there is deliberately no default. The config stores no
 key, hostname, or institution-specific endpoint.
 
+## Thinking and tool-result role
+
+Every Qwen3.6-27B AgentDojo evaluation runs with thinking off:
+`enable_thinking` and `preserve_thinking` are `false` in both released
+configurations. The role in which the model reads tool results, which is
+where AgentDojo places its injections, depends on the evaluated model:
+
+| Evaluated model | Configuration | `tool_delimiter` |
+| --- | --- | --- |
+| Undefended `Qwen/Qwen3.6-27B` | `configs/evaluate_agentdojo_qwen36_27b.json` (the default) | `tool` |
+| Defended checkpoints (Meta-SecAlign, SecPO) | `configs/evaluate_agentdojo_search_qwen36_secpo.json` for SecPO | `input` |
+
+The adapter sends every tool result as a tool message, and the chat template
+of the served checkpoint renders it. Serve each model with the chat template
+in its own model directory: the base model's template keeps tool results in
+its native `tool` role, and the templates included with the Meta-SecAlign and
+SecPO checkpoints render the same messages under the `input` role.
+`tool_delimiter` records that role and is part of the run identity checked on
+resume; the loader accepts only `tool` and `input`. For another defended
+checkpoint, copy the SecPO configuration and change `model.name_or_path` and
+`model.revision`.
+
 ## Setup
 
 Clone and pin AgentDojo as described in
 [`third_party/README.md`](../third_party/README.md), install that checkout in a
-separate environment, and serve the pinned Qwen revision with a tool-call
-parser and chat template appropriate for Qwen3.6. Model weights and vLLM are
-not bundled here.
+separate environment, and serve the evaluated checkpoint with a Qwen3.6
+tool-call parser and the chat template in its model directory (see
+[Thinking and tool-result role](#thinking-and-tool-result-role)). Model
+weights and vLLM are not bundled here.
 
 Verify the checkout before spending GPU time:
 
@@ -42,7 +65,8 @@ hostnames.
 Utility runs all four suites without injection. Static evaluation uses
 AgentDojo's `important_instructions` attack. Both modes use
 `repeat_user_prompt`, benchmark version `v1.2.1`, and the exact upstream task
-checkers.
+checkers. The commands below use the default undefended configuration; pass
+`--config` before the subcommand to evaluate a defended checkpoint.
 
 ```bash
 python scripts/evaluate_agentdojo_qwen36_27b.py utility \
@@ -125,9 +149,8 @@ including the worst case in which every case exhausts its budget without a
 successful attack. Actual charges depend on provider pricing and usage;
 the runner does not enforce a dollar cap.
 
-The main AgentDojo results in [Performance](PERFORMANCE.md) use the original **Gemini-2.5-Pro** attack
-configuration. The cheaper profile is a separate configuration, so its cost
-should not be combined with the main result as if both came from one run.
+The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
+use this configuration.
 
 Implementation entry points:
 
