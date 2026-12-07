@@ -11,7 +11,7 @@ This directory contains two distinct artifacts:
 
 Read `DATASET_CARD.md` before sharing or processing the experimental data.
 It records checksums, provenance, known artifacts, content-review findings,
-and unresolved licensing requirements.
+and the CC BY 4.0 license of the dataset.
 
 ## Published training datasets
 
@@ -19,9 +19,9 @@ and unresolved licensing requirements.
 - [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
 
 The release card for each Hugging Face dataset governs that published
-artifact. These links do not resolve or waive the separate redistribution,
-privacy, and institutional-review gates for the exact Qwen archive bundled in
-this directory; consult `DATASET_CARD.md` before publishing this repository.
+artifact. The exact Qwen archive bundled in this directory is released under
+CC BY 4.0; see `DATASET_CARD.md` for its license, provenance, and content
+warning.
 
 ## Trainer contract
 
