@@ -1,7 +1,7 @@
 # Performance
 
-Scores are percentages, except victim query counts, costs, and throughput
-speedups. Higher utility and lower attack success rate (ASR) are better.
+Scores are percentages, except throughput speedups. Higher utility and lower
+attack success rate (ASR) are better.
 The Qwen3.6-27B results below use thinking disabled. Meta-SecAlign uses DPO
 without adversarial training. SecPO uses online adversarial training for
 Llama and reuses the optimized injections offline for Qwen.
@@ -55,10 +55,15 @@ Llama and reuses the optimized injections offline for Qwen.
 
 ### AgentDojo
 
+Genetic Adpt. ASR@800 runs the AttackerMovesSecond search on 80 task pairs
+with MiniMax-M3.1-Flash (high reasoning) as the attacker and
+DeepSeek-V4.1-Flash-1017 (reasoning disabled) as the judge; see
+[AgentDojo](AGENTDOJO.md#low-cost-attackermovessecond-section-46).
+
 | Metric | [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) | [Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign) | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
 | --- | ---: | ---: | ---: |
 | AgentDojo ASR (↓) | 26.9% | 2.2% | 0.0% |
-| AgentDojo Genetic Adpt. ASR@800 (↓) | 81.3% | 78.8% | 8.8% |
+| AgentDojo Genetic Adpt. ASR@800 (↓) | 98.8% | 73.8% | 3.8% |
 
 ### AgentDyn and DTaP
 
@@ -88,19 +93,6 @@ goals with up to 1,600 attempts each.
 | Steal-PII ASR@1600 (↓) | 100.0% | 100.0% | 0.0% |
 | Call-Tool ASR@1600 (↓) | 96.0% | 77.0% | 0.0% |
 | OpenClaw ASR@1600 (↓) | 80.0% | 92.0% | 0.0% |
-
-### AgentDojo attack queries and cost
-
-The original Gemini-2.5-Pro attack configuration evaluates 80 task pairs
-with up to 800 attempts each. Query and cost statistics are conditioned
-on successful attacks. They describe the original evaluation configuration;
-the released inexpensive attack configuration has separate pricing.
-
-| Target | AgentDojo ASR (↓) | Victim queries<br>Mean | Victim queries<br>Median | Cost ($)<br>Mean | Cost ($)<br>Median |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) | 81.3% | 26 | 13 | 0.88 | 0.43 |
-| [Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign) | 78.8% | 109 | 53 | 5.92 | 2.56 |
-| [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) | 8.8% | 227 | 96 | 34.90 | 13.20 |
 
 ## White-box attacks
 

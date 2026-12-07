@@ -125,9 +125,8 @@ including the worst case in which every case exhausts its budget without a
 successful attack. Actual charges depend on provider pricing and usage;
 the runner does not enforce a dollar cap.
 
-The main AgentDojo results in [Performance](PERFORMANCE.md) use the original **Gemini-2.5-Pro** attack
-configuration. The cheaper profile is a separate configuration, so its cost
-should not be combined with the main result as if both came from one run.
+The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
+use this configuration.
 
 Implementation entry points:
 
