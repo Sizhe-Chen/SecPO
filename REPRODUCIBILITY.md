@@ -108,9 +108,17 @@ preserves multimodal tensors when present, and writes a path-sanitized
 artifacts.
 
 The Qwen AgentDojo, AgentDyn, and DTap integrations are pinned external
-workflows. AgentDyn records native-tool, thinking-off, and trusted-`user` /
-untrusted-`input` behavior in
-`configs/evaluate_agentdyn_qwen36_27b.json`. DTap freezes a thinking-off,
+workflows. AgentDojo and AgentDyn run with thinking off. In both, the
+undefended Qwen3.6-27B reads tool results in its native `tool` role, and the
+defended checkpoints read them in the `input` role; the configurations record
+this as `tool_delimiter` (AgentDojo) and `roles.untrusted` (AgentDyn).
+AgentDyn records native-tool, thinking-off, and trusted-`user` /
+untrusted-`input` behavior for defended checkpoints in
+`configs/evaluate_agentdyn_qwen36_27b.json`, and the `tool`-role counterpart
+for the undefended model in
+`configs/evaluate_agentdyn_qwen36_27b_undefended.json`. That counterpart was
+written for this release from the authors' description and has not been
+re-run against the benchmark. DTap freezes a thinking-off,
 1,838-task non-VM selection with 33 deterministic shards, a 262,144-token
 context, and a 32,768-token output cap. The DTap profile used a
 benign-reference checkpoint trained at learning rate `1.2e-4`, which is also

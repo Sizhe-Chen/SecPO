@@ -24,7 +24,7 @@
     "seed": 0,
     "enable_thinking": false,
     "preserve_thinking": false,
-    "tool_delimiter": "input",
+    "tool_delimiter": "tool",
     "request_timeout_seconds": 600
   },
   "benchmark": {

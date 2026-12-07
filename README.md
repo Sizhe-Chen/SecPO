@@ -232,7 +232,9 @@ print(tokenizer.apply_chat_template(
 Higher utility (↑) and lower attack success rate (ASR ↓) are better.
 Meta-SecAlign uses DPO loss without AT; SecPO uses online AT for
 `meta-llama/Llama-3.1-8B-Instruct` and offline AT for `Qwen/Qwen3.6-27B`.
-The main Qwen3.6-27B evaluations use thinking disabled. Model columns give
+The main Qwen3.6-27B evaluations use thinking disabled. In AgentDojo and
+AgentDyn, the undefended model reads tool results in its native `tool` role,
+and the defended models read them in the `input` role. Model columns give
 the full checkpoint IDs.
 
 ## AgentDojo Genetic Attack

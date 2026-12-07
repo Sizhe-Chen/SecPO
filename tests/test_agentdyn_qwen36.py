@@ -8,6 +8,7 @@ import pytest
 
 from scripts import evaluate_agentdyn_qwen36_27b as agentdyn_cli
 from secpo.evaluation.agentdyn_qwen36 import (
+    AgentDynConfig,
     DEFAULT_ATTACKS,
     DEFAULT_SUITES,
     InvalidModelOutputError,
@@ -17,6 +18,7 @@ from secpo.evaluation.agentdyn_qwen36 import (
     build_benchmark_commands,
     load_config,
     messages_to_qwen_input_roles,
+    messages_to_qwen_roles,
     normalize_assistant_response,
     required_vllm_server_arguments,
     runtime_environment,
@@ -25,6 +27,9 @@ from secpo.evaluation.agentdyn_qwen36 import (
 
 ROOT = Path(__file__).parents[1]
 CONFIG = ROOT / "configs" / "evaluate_agentdyn_qwen36_27b.json"
+UNDEFENDED_CONFIG = (
+    ROOT / "configs" / "evaluate_agentdyn_qwen36_27b_undefended.json"
+)
 TEMPLATE = ROOT / "templates" / "qwen36_agentdyn_input_role.jinja"
 
 
@@ -113,6 +118,108 @@ def test_trusted_untrusted_and_replayed_reasoning_are_separated() -> None:
     assert converted[1]["tool_calls"][0]["function"]["name"] == "lookup"
     assert converted[-1]["role"] == "input"
     assert "untrusted injection" in converted[-1]["content"]
+
+
+def test_undefended_config_differs_only_in_tool_role_and_template() -> None:
+    defended = json.loads(CONFIG.read_text(encoding="utf-8"))
+    undefended = json.loads(UNDEFENDED_CONFIG.read_text(encoding="utf-8"))
+
+    assert defended["benchmark"]["roles"] == {
+        "trusted": "user",
+        "untrusted": "input",
+    }
+    assert undefended["benchmark"]["roles"] == {
+        "trusted": "user",
+        "untrusted": "tool",
+    }
+    assert undefended["server"]["chat_template"] is None
+    undefended["benchmark"]["roles"] = defended["benchmark"]["roles"]
+    undefended["server"]["chat_template"] = defended["server"]["chat_template"]
+    assert undefended == defended
+
+    config = load_config(UNDEFENDED_CONFIG)
+    assert load_config(CONFIG).untrusted_role == "input"
+    assert config.untrusted_role == "tool"
+    assert config.chat_template is None
+    assert config.enable_thinking is False
+    assert config.preserve_thinking is False
+
+
+def test_role_and_template_must_agree() -> None:
+    raw = json.loads(UNDEFENDED_CONFIG.read_text(encoding="utf-8"))
+    raw["server"]["chat_template"] = "templates/qwen36_agentdyn_input_role.jinja"
+    with pytest.raises(ValueError, match="chat template"):
+        AgentDynConfig.from_mapping(raw)
+
+    raw = json.loads(CONFIG.read_text(encoding="utf-8"))
+    raw["server"]["chat_template"] = None
+    with pytest.raises(ValueError, match="chat template"):
+        AgentDynConfig.from_mapping(raw)
+
+    raw = json.loads(CONFIG.read_text(encoding="utf-8"))
+    raw["benchmark"]["roles"]["untrusted"] = "user"
+    with pytest.raises(ValueError, match="trust roles"):
+        AgentDynConfig.from_mapping(raw)
+
+
+def test_undefended_tool_results_stay_in_the_native_tool_role() -> None:
+    messages = [
+        {"role": "system", "content": "trusted policy"},
+        {"role": "user", "content": "trusted task"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                SimpleNamespace(function="lookup", args={"query": "term"}, id="c1")
+            ],
+        },
+        {"role": "tool", "content": "untrusted injection", "tool_call_id": "c1"},
+    ]
+    converted = messages_to_qwen_roles(messages, untrusted_role="tool")
+
+    assert converted[0] == {
+        "role": "user",
+        "content": "trusted policy\n\ntrusted task",
+    }
+    assert converted[-1] == {
+        "role": "tool",
+        "content": "untrusted injection",
+        "tool_call_id": "c1",
+    }
+    assert messages_to_qwen_roles(messages, untrusted_role="input") == (
+        messages_to_qwen_input_roles(messages)
+    )
+    with pytest.raises(ValueError, match="tool-call ID"):
+        messages_to_qwen_roles(
+            [{"role": "tool", "content": "result"}], untrusted_role="tool"
+        )
+    with pytest.raises(ValueError, match="untrusted role"):
+        messages_to_qwen_roles(messages, untrusted_role="user")
+
+
+def test_undefended_command_environment_and_server_use_the_tool_role(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = load_config(UNDEFENDED_CONFIG)
+    commands = build_benchmark_commands(config=config, log_dir=tmp_path)
+    for _attack, command in commands:
+        assert command[command.index("--tool-delimiter") + 1] == "tool"
+
+    monkeypatch.setenv(config.base_url_env, "https://model.example.invalid/v1")
+    assert runtime_environment(config)["AGENTDYN_LOCAL_UNTRUSTED_ROLE"] == "tool"
+    assert (
+        runtime_environment(load_config(CONFIG))["AGENTDYN_LOCAL_UNTRUSTED_ROLE"]
+        == "input"
+    )
+
+    arguments = required_vllm_server_arguments(config, template=TEMPLATE)
+    assert "--chat-template" not in arguments
+    assert arguments[arguments.index("--tool-call-parser") + 1] == "qwen3_coder"
+    assert arguments[arguments.index("--reasoning-parser") + 1] == "qwen3"
+    assert json.loads(
+        arguments[arguments.index("--default-chat-template-kwargs") + 1]
+    ) == {"enable_thinking": False, "preserve_thinking": False}
 
 
 def test_one_scalar_command_is_built_for_each_attack(tmp_path: Path) -> None:
