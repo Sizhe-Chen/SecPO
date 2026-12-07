@@ -51,10 +51,10 @@ sorts by the separate canonical tuple above and takes round-robin slices
 `sorted_tasks[shard_id::33]`. Both the raw file and semantic digest must match;
 an arbitrary 1,838-row substitute is rejected.
 
-The historical profile used a benign-reference checkpoint trained at learning
-rate `1.2e-4`. The main Qwen training configuration in this artifact uses
-`1.6e-4`; the DTap protocol adapter must not be interpreted as evidence that
-those checkpoints are identical.
+The recorded profile used a benign-reference checkpoint trained at learning
+rate `1.2e-4`, which is also the learning rate of the main Qwen training
+configuration in this artifact. The DTap protocol adapter does not by itself
+establish that those checkpoints are identical.
 
 ## Workflow
 

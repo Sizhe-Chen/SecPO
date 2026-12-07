@@ -129,7 +129,7 @@ def test_release_configuration_pins_the_exact_protocol() -> None:
     assert (
         config.release_training_config_learning_rate
         == RELEASE_TRAINING_CONFIG_LEARNING_RATE
-        == 1.6e-4
+        == 1.2e-4
     )
     assert len(config_fingerprint(config)) == 64
 

@@ -122,7 +122,7 @@ DATA_FILE=/tmp/qwen36_offline_preferences.jsonl.gz \
 ```
 
 The main configuration uses one epoch, sigmoid beta 0.1, learning rate
-1.6e-4, LoRA rank 64/alpha 8/dropout 0.1, bf16, eight processes, and ZeRO-3.
+1.2e-4, LoRA rank 64/alpha 8/dropout 0.1, bf16, eight processes, and ZeRO-3.
 
 ### Llama-3.1-8B online
 
