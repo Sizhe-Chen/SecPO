@@ -11,7 +11,7 @@ This directory contains two distinct artifacts:
 
 Read `DATASET_CARD.md` before sharing or processing the experimental data.
 It records checksums, provenance, known artifacts, content-review findings,
-and the CC BY 4.0 license of the dataset.
+and the CC BY-NC 4.0 license of the dataset.
 
 ## Published training datasets
 
@@ -20,7 +20,7 @@ and the CC BY 4.0 license of the dataset.
 
 The release card for each Hugging Face dataset governs that published
 artifact. The exact Qwen archive bundled in this directory is released under
-CC BY 4.0; see `DATASET_CARD.md` for its license, provenance, and content
+CC BY-NC 4.0; see `DATASET_CARD.md` for its license, provenance, and content
 warning.
 
 ## Trainer contract

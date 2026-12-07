@@ -114,7 +114,7 @@ Automated scans are evidence, not a guarantee that the data contains no
 personal or restricted material. Keep the dataset license separate from the
 code license, and do not publish the archive until both decisions are
 affirmative. The authors recorded the license decision on 2026-12-07: the
-archive is released under CC BY 4.0, as stated in `data/DATASET_CARD.md`.
+archive is released under CC BY-NC 4.0, as stated in `data/DATASET_CARD.md`.
 
 ## Vendoring rule
 

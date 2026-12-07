@@ -13,7 +13,7 @@ Before publishing a commit:
    The repository license does not license datasets, model weights,
    benchmarks, external patches, or third-party components.
 2. Keep the preference-dataset license recorded in `data/DATASET_CARD.md`
-   (CC BY 4.0, decided by the authors on 2026-12-07) separate from the code
+   (CC BY-NC 4.0, decided by the authors on 2026-12-07) separate from the code
    license. A code license does not license the dataset.
 3. Resolve the provenance and license compatibility of the adaptive-attack
    implementations and retain every required third-party notice and citation.

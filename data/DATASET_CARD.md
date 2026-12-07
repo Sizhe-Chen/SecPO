@@ -7,11 +7,11 @@ dataset used as input to the Qwen3.6-27B offline main experiment. It is an
 exact experimental asset, not a newly generated or cleaned derivative.
 
 **License:** the authors release this dataset under the Creative Commons
-Attribution 4.0 International license (CC BY 4.0,
-<https://creativecommons.org/licenses/by/4.0/>). Cite the SecPO paper
+Attribution-NonCommercial 4.0 International license (CC BY-NC 4.0,
+<https://creativecommons.org/licenses/by-nc/4.0/>). Cite the SecPO paper
 (arXiv:2610.41998) when using it. This license is separate from the
 Apache-2.0 license of the project code. The source-data lineage includes
-Stanford Alpaca, whose data notice is CC BY-NC 4.0, and
+Stanford Alpaca, whose data notice is also CC BY-NC 4.0, and
 `yahma/alpaca-cleaned`, whose card labels the cleaned data CC BY 4.0. Keep
 the upstream attributions below; the grant here does not relicense the
 upstream sources.
@@ -116,7 +116,7 @@ Relevant upstream sources:
   dataset CC BY 4.0.
 - [Qwen3.6-27B model card](https://huggingface.co/Qwen/Qwen3.6-27B).
 
-The Alpaca lineage carries differing license labels. The CC BY 4.0 grant
+The Alpaca lineage carries differing license labels. The CC BY-NC 4.0 grant
 above is the authors' decision for this derived dataset.
 
 ## Known artifacts and reproduction behavior
