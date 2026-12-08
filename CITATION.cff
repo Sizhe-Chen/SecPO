@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite the SecPO paper and this repository."
 title: "SecPO: Principled Adversarial Training for Prompt Injection Security"
 type: software
-version: 0.3.1
+version: 0.3.2
 authors:
   - family-names: "Chen"
     given-names: "Sizhe"
@@ -15,6 +15,10 @@ authors:
   - family-names: "Wagner"
     given-names: "David"
 repository-code: "https://github.com/Sizhe-Chen/SecPO"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24955817"
+    description: "Zenodo archive of this repository (all versions)"
 abstract: >-
   Clean reference implementation of benign-reference Security Preference
   Optimization training and the main prompt-injection evaluation pipelines.

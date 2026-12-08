@@ -39,11 +39,10 @@ the archived sampler seed (`data_seed: 0`), drops incomplete two-example
 microbatches, and caps training at 74 optimizer updates. The cap prevents
 Hugging Face Trainer from flushing the final 13-microbatch accumulation
 remainder as a 75th update; the Torchtune loop stepped only at exact multiples
-of 16. The original training RNG was configured as `seed: null` and was not
-retained, so the release keeps its documented deterministic replacement
-`seed: 42`. Different dataset sizes or process counts require recalculating
-`max_steps`; these controls do not prove an identical cross-framework index
-schedule.
+of 16. The Llama-3.1-8B-Instruct training run uses `seed: 42`, the same seed
+as the Qwen3.6-27B run. Different dataset sizes or process counts require
+recalculating `max_steps`; these controls do not prove an identical
+cross-framework index schedule.
 
 The highest-scoring injection is selected using strict `>` comparisons, so the
 first candidate wins a score tie. If the proposer fails to return a non-empty

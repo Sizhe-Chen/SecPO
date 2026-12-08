@@ -177,8 +177,8 @@ the parsed clean input, regardless of whether the dataset seed injection was
 at the front or end. Only the optimized prompt returned to DPO restores the
 original seed slot. The Llama config uses sampler `data_seed: 0`, drops an
 incomplete microbatch, and caps the full 19,157-row/eight-rank run at 74
-complete optimizer updates; release RNG seed 42 is a deterministic replacement
-because the original training seed was not retained.
+complete optimizer updates. The Llama-3.1-8B-Instruct and Qwen3.6-27B training
+runs use seed 42.
 
 The default connected worker accepts and blocks on the trainer's two-example
 microbatches. The defender therefore cannot update during one request's
