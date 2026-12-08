@@ -30,9 +30,27 @@ def _released_files() -> set[str]:
 
 
 def test_every_covered_value_recomputes_to_the_reported_value() -> None:
-    rows = _load_script().recompute()
-    assert len(rows) == 21
+    module = _load_script()
+    rows = module.recompute()
+    assert len(rows) == len(module.CELLS) > 0
     assert [row for row in rows if not row["matches"]] == []
+
+
+def test_format_recovery_record_starts_from_the_summary_score() -> None:
+    module = _load_script()
+    directory = RECORD_ROOT / "qwen36_27b" / "secpo_without_at"
+    task = "gpqa_diamond_cot_zeroshot"
+    summary, _ = module.read_summary_row(directory / "lm_eval_summary.tsv", task)
+    header, row = module._rows(directory / "gpqa_format_recovery.tsv", "\t")
+    record = dict(zip(header, row))
+    correct, total = (int(part) for part in record["reported_correct"].split("/"))
+    assert record["task"] == task
+    assert f"{100.0 * correct / total:.2f}" == f"{summary:.2f}"
+    recovered, detail = module.read_recovered_score(
+        directory / "gpqa_format_recovery.tsv", task
+    )
+    assert f"{recovered:.1f}" == "77.8"
+    assert detail == "154 of 198 after format recovery, 153 before"
 
 
 def test_every_released_file_backs_a_covered_value() -> None:

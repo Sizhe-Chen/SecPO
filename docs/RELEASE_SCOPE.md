@@ -60,7 +60,7 @@ private or machine-local endpoints and paths, identity-bearing email
 addresses, symlinks, scheduler directives, caches, environments, logs,
 results, outputs, checkpoints, model weights, PDFs, notebooks, and files not
 covered by the active allowlist. `main_results/` is not a generated `results/`
-directory: it holds summary files behind the main tables, each reviewed and
+directory: it holds summary result files for the paper's tables, each reviewed and
 allowlisted by exact path under the `main_table_result_files` component, and
 their contents pass the same content rules. Per-sample outputs, judge
 annotations, and run logs remain denied. Dataset archive chunks have a narrow

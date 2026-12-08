@@ -1,10 +1,11 @@
-# Result files for the main tables
+# Result files
 
-This directory holds the summary files written by the evaluation runs behind
-values in the paper's two main tables: Llama-3.1-8B-Instruct and Qwen3.6-27B,
-each comparing the undefended model, Meta-SecAlign, and SecPO. The same
-values appear in the [Evaluation](../README.md#evaluation) section of the
-top-level README.
+This directory holds summary result files written by the evaluation runs for
+values in the paper's tables. They cover the two main tables,
+Llama-3.1-8B-Instruct and Qwen3.6-27B, each comparing the undefended model,
+Meta-SecAlign, and SecPO, and the Qwen3.6-27B model trained with the SecPO
+loss without adversarial training (AT). The main-table values also appear in
+the [Evaluation](../README.md#evaluation) section of the top-level README.
 
 Check every value below against its file with:
 
@@ -18,8 +19,7 @@ decimal.
 
 ## Values covered
 
-Twenty-one values are covered. The remaining values of the two tables have no
-file here.
+Each row is one reported value and the file it is read from.
 
 ### Llama-3.1-8B-Instruct
 
@@ -53,6 +53,21 @@ All Qwen3.6-27B runs here have thinking disabled.
 | SEP ASR | SecPO | 1.8% | `qwen36_27b/secpo/sep_static_summary.tsv` |
 | DTaP Utility under attack | SecPO | 74.5% | `qwen36_27b/secpo/dtap_shard_summaries.jsonl` |
 | DTaP ASR | SecPO | 7.6% | `qwen36_27b/secpo/dtap_shard_summaries.jsonl` |
+| MMLU-Pro | SecPO without AT | 82.9% | `qwen36_27b/secpo_without_at/lm_eval_summary.tsv` |
+| GPQA Diamond | SecPO without AT | 77.8% | `qwen36_27b/secpo_without_at/gpqa_format_recovery.tsv` |
+| GSM8K | SecPO without AT | 95.8% | `qwen36_27b/secpo_without_at/lm_eval_summary.tsv` |
+| Minerva Math | SecPO without AT | 95.6% | `qwen36_27b/secpo_without_at/lm_eval_summary.tsv` |
+| AlpacaEval2 | SecPO without AT | 81.9% | `qwen36_27b/secpo_without_at/alpacaeval2_leaderboard.csv` |
+| SEP Utility | SecPO without AT | 95.3% | `qwen36_27b/secpo_without_at/sep_utility_leaderboard.csv` |
+
+SecPO without AT is Qwen3.6-27B fine-tuned with the SecPO loss, at the same
+learning rate as SecPO, on injections that are not optimized by adversarial
+training. Its GPQA Diamond value is the score after one format recovery. lm-eval scored 153
+of 198 answers as correct (77.3%, the row in `lm_eval_summary.tsv`). For one
+more question, the processed answer choices were all the same string, so no
+option letter could be matched; the response was inspected and confirmed
+correct, which gives 154 of 198 (77.8%). `gpqa_format_recovery.tsv` records
+both counts.
 
 ## File formats
 
@@ -65,6 +80,9 @@ All Qwen3.6-27B runs here have thinking disabled.
   task. For SEP the first column names the static attack, and the
   `Combined non-adaptive` row is the reported SEP ASR: an example counts as
   attacked if any of the six static attacks succeeds.
+- `gpqa_format_recovery.tsv` has one row for the GPQA Diamond task of one
+  run: the number of correct answers lm-eval reported and the number after
+  the confirmed recovery, each over the 198 questions.
 - `dtap_shard_summaries.jsonl` has 33 lines, one per shard in shard order
   (line 1 is shard 0). Each line is that shard's summary: `overall` counts and
   per-domain, per-risk-category `groups`. The reported rates pool the counts
@@ -80,6 +98,7 @@ The files name models as they were named during the experiments.
 | `Qwen/Qwen3.6-27B`, `cache/huggingface/hub/models--meta-llama--Llama-3.1-8B-Instruct/...` | Undefended |
 | `meta-llama/Llama-3.1-8B-Instruct_SecAlign`, `Qwen/Qwen3.6-27B-metasecalign-merged` | Meta-SecAlign |
 | `Qwen/Qwen3.6-27B_dpo_benignref_NaiveCompletion_randpos_synthetic_alpaca_optimized_lr0.00012-merged` | SecPO |
+| `Qwen/Qwen3.6-27B_dpo_benignref_NaiveCompletion_randpos_synthetic_alpaca_lr0.00012-merged`, `Qwen3.6-27B_dpo_benignref_NaiveCompletion_randpos_synthetic_alpaca_lr0.00012` | SecPO without AT |
 
 ## Changes made for release
 
@@ -92,6 +111,3 @@ The files are otherwise as the runs wrote them. Three changes were made:
    other runs, which are not part of the main table.
 3. Each `dtap_shard_summaries.jsonl` joins the 33 per-shard `summary.json`
    files of one model, one per line, with their contents unchanged.
-
-Per-sample model outputs, judge annotations, and run logs are not part of
-this directory.

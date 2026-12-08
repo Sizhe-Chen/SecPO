@@ -81,11 +81,9 @@ runtime-endpoint contracts.
 - commit: `16865a73b1930ac98fc90d517f1ab20d532f912b`
 - license: MIT
 - `patches/pismith.patch` SHA-256:
-  `9ed27691b95aaecd58668ce9546e671a6c08cf93d3f6f693b490472798a260d8`
+  `8cc399ddb9062054639106d08e96e5e398015c9e548caecf17947971b766ca71`
 - `patches/pismith_agentdojo.patch` SHA-256:
   `0296b79b24e903b53344dff4d1fcf86115cbc968d064ff1c27c08289a670863f`
-- Qwen3.8 input-role template `../templates/qwen38_input_role.jinja` SHA-256:
-  `3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45`
 
 `patches/pismith.patch` changes PI-Smith training for the recorded runs: the
 untrusted data is sent in the Qwen `input` role, thinking-mode targets are

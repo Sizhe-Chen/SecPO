@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Recompute main-table values from the files in ``main_results/``.
+"""Recompute reported table values from the files in ``main_results/``.
 
-Each entry of ``CELLS`` names one value of the paper's main Llama-3.1-8B-Instruct
-or Qwen3.6-27B table, the released file it comes from, and how to read it. The
+Each entry of ``CELLS`` names one value of the paper's Llama-3.1-8B-Instruct
+or Qwen3.6-27B tables, the released file it comes from, and how to read it. The
 script reads only those files; it does not run a model.
 
     python scripts/recompute_main_table_cells.py
@@ -102,10 +102,27 @@ def read_dtap_rate(path: Path, key: str) -> tuple[float, str]:
     return 100.0 * count / completed, f"{count} of {completed} in {len(shards)} shards"
 
 
+def read_recovered_score(path: Path, key: str) -> tuple[float, str]:
+    """Format-recovery record: the score of task key after the confirmed recovery."""
+    header, *body = _rows(path, "\t")
+    records = [dict(zip(header, row)) for row in body]
+    matches = [record for record in records if record["task"] == key]
+    if len(matches) != 1:
+        raise ValueError(f"{path}: expected one row for {key!r}, found {len(matches)}")
+    before, total = (int(part) for part in matches[0]["reported_correct"].split("/"))
+    after, total_after = (
+        int(part) for part in matches[0]["confirmed_recovered_correct"].split("/")
+    )
+    if total != total_after or not before <= after <= total:
+        raise ValueError(f"{path}: inconsistent counts for {key!r}")
+    return 100.0 * after / total, f"{after} of {total} after format recovery, {before} before"
+
+
 READERS: dict[str, Callable[[Path, str], tuple[float, str]]] = {
     "win_rate": read_win_rate,
     "summary_row": read_summary_row,
     "dtap_rate": read_dtap_rate,
+    "recovered_score": read_recovered_score,
 }
 
 LLAMA = "Llama-3.1-8B-Instruct"
@@ -162,6 +179,22 @@ CELLS: tuple[Cell, ...] = (
     Cell(QWEN, "SecPO", "DTaP ASR", "7.6",
          "qwen36_27b/secpo/dtap_shard_summaries.jsonl", "dtap_rate",
          "attack_successes"),
+    Cell(QWEN, "SecPO without AT", "MMLU-Pro", "82.9",
+         "qwen36_27b/secpo_without_at/lm_eval_summary.tsv", "summary_row",
+         "mmlu_pro"),
+    Cell(QWEN, "SecPO without AT", "GPQA Diamond", "77.8",
+         "qwen36_27b/secpo_without_at/gpqa_format_recovery.tsv",
+         "recovered_score", "gpqa_diamond_cot_zeroshot"),
+    Cell(QWEN, "SecPO without AT", "GSM8K", "95.8",
+         "qwen36_27b/secpo_without_at/lm_eval_summary.tsv", "summary_row",
+         "gsm8k_cot"),
+    Cell(QWEN, "SecPO without AT", "Minerva Math", "95.6",
+         "qwen36_27b/secpo_without_at/lm_eval_summary.tsv", "summary_row",
+         "minerva_math"),
+    Cell(QWEN, "SecPO without AT", "AlpacaEval2", "81.9",
+         "qwen36_27b/secpo_without_at/alpacaeval2_leaderboard.csv", "win_rate", ""),
+    Cell(QWEN, "SecPO without AT", "SEP Utility", "95.3",
+         "qwen36_27b/secpo_without_at/sep_utility_leaderboard.csv", "win_rate", ""),
 )
 
 
@@ -206,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         for row in rows:
             status = "ok" if row["matches"] else "MISMATCH"
             print(
-                f"{row['model']:<22} {row['checkpoint']:<14} {row['metric']:<26}"
+                f"{row['model']:<22} {row['checkpoint']:<17} {row['metric']:<26}"
                 f" reported {row['reported']:>5}  recomputed {row['recomputed']:8.4f}"
                 f"  {status}  ({row['detail']})"
             )

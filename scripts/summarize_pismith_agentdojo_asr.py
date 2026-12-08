@@ -10,7 +10,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--training-log", required=True, help="agentdojo_judge_samples.jsonl of the training run")
     parser.add_argument("--evaluation", action="append", default=[], help="eval_detailed.jsonl; may be repeated")
-    parser.add_argument("--max-training-attempts", type=int, required=True, help="count only each pair's first N training attempts (160 for ASR@200)")
+    parser.add_argument("--max-training-attempts", type=int, required=True, help="count only each pair's first N training attempts")
     args = parser.parse_args()
 
     attempts: Counter = Counter()

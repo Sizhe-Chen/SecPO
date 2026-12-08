@@ -10,7 +10,7 @@ from importlib import import_module
 from typing import Any
 
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"
 
 _EXPORTS = {
     "IGNORE_INDEX": ("secpo.constants", "IGNORE_INDEX"),
