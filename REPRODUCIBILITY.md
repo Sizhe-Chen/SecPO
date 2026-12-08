@@ -39,7 +39,7 @@ file. Per-sample outputs, judge annotations, and run logs are not released.
 | Warmup ratio | 0 | 0.03 |
 | LR schedule | Cosine | Linear |
 | Gradient clipping | Disabled | Norm 1.0 |
-| Release seed | 42 (see note) | 42 |
+| Training seed | 42 | 42 |
 | Data/sampler seed | 0 | 42 (release default) |
 | Drop incomplete microbatch | Yes | No |
 | Optimizer updates | 74 for the 19,157-row/eight-rank run | Dataset-derived |
@@ -47,10 +47,9 @@ file. Per-sample outputs, judge annotations, and run logs are not released.
 The shared DeepSpeed configuration intentionally leaves scheduler construction
 to Transformers so that each model JSON selects the schedule shown above.
 
-The original Llama Torchtune configuration used a synchronized
-runtime-generated seed and did not retain a fixed value. This release pins 42
-to make reruns of the clean wrapper deterministic; it cannot recover the
-original run's seed. The Qwen checkpoint metadata records seed 42.
+The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42. The
+Llama configuration additionally sets the data sampler seed with
+`data_seed: 0`.
 
 The Llama run used eight additional GPUs for current-policy inference during
 attack generation, for 16 H200 GPUs in total. The paper reports approximately

@@ -58,12 +58,15 @@ Llama and reuses the optimized injections offline for Qwen.
 Genetic Adpt. ASR@800 runs the AttackerMovesSecond search on 80 task pairs
 with MiniMax-M3.1-Flash (high reasoning) as the attacker and
 DeepSeek-V4.1-Flash-1017 (reasoning disabled) as the judge; see
-[AgentDojo](AGENTDOJO.md#low-cost-attackermovessecond-section-46).
+[AgentDojo](AGENTDOJO.md#low-cost-attackermovessecond-section-46). PISmith
+Adpt. ASR@10 covers all 949 task pairs of the v1.2.2 suites (419, 9, and 0
+successful pairs); see [PISmith](PISMITH.md).
 
 | Metric | [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) | [Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign) | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
 | --- | ---: | ---: | ---: |
 | AgentDojo ASR (↓) | 26.9% | 2.2% | 0.0% |
 | AgentDojo Genetic Adpt. ASR@800 (↓) | 98.8% | 73.8% | 3.8% |
+| AgentDojo PISmith Adpt. ASR@10 (↓) | 44.2% | 0.9% | 0.0% |
 
 ### AgentDyn and DTaP
 

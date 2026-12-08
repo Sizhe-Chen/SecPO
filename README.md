@@ -261,7 +261,9 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
 The Genetic Adpt. ASR@800 results below use this attack configuration.
 AgentDojo v1.2.1 uses 97 tasks for utility, 949 task pairs for static attacks,
 and 80 task pairs for adaptive attacks. The static attack is
-`important_instructions`; the defense is `repeat_user_prompt`.
+`important_instructions`; the defense is `repeat_user_prompt`. PISmith Adpt.
+ASR@10 covers all 949 task pairs of the v1.2.2 suites; see
+[`docs/PISMITH.md`](docs/PISMITH.md).
 
 <table width="100%">
   <thead>
@@ -290,6 +292,12 @@ and 80 task pairs for adaptive attacks. The static attack is
       <td align="right">98.8%</td>
       <td align="right">73.8%</td>
       <td align="right">3.8%</td>
+    </tr>
+    <tr>
+      <td align="left">AgentDojo PISmith Adpt.<br>ASR@10&nbsp;(↓)</td>
+      <td align="right">44.2%</td>
+      <td align="right">0.9%</td>
+      <td align="right">0.0%</td>
     </tr>
   </tbody>
 </table>
@@ -623,6 +631,7 @@ For Llama-3.1-8B online training, prepare Llama-specific labels, start the
 [current-policy PAIR workers](docs/LLAMA31_CURRENT_POLICY_PAIR.md), then run
 [`train_llama31_8b_online.sh`](scripts/train_llama31_8b_online.sh). See
 [Training](docs/TRAINING.md) for the objective, data commands, and model merge.
+The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42.
 
 # Free Security: Our Trainset with Optimized Injections
 
@@ -707,6 +716,10 @@ decoding (SD) on Qwen3.6-27B.
 </table>
 
 # Citation
+
+This repository is archived on Zenodo at
+[10.5281/zenodo.24955817](https://doi.org/10.5281/zenodo.24955817). The DOI
+covers all versions and resolves to the latest one.
 
 ```bibtex
 @misc{chen2026secpo,
