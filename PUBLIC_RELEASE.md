@@ -50,7 +50,9 @@ SSH agent, or `gh auth login` instead.
 ## Model weights and runtime state
 
 This repository intentionally contains no base models, adapters, merged
-weights, checkpoints, endpoint values, credentials, logs, or results. Publish
+weights, checkpoints, endpoint values, credentials, logs, or run outputs. The
+one exception is [`main_results/`](main_results/README.md): reviewed summary
+files behind values of the main tables, with storage paths removed. Publish
 large weights through a model registry that supports sharded artifacts and
 model cards, then link immutable revisions from this repository. Inspect every
 model/tokenizer/PEFT metadata file for local cache paths before uploading.

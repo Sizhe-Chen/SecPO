@@ -129,6 +129,7 @@
       ".bib",
       ".cff",
       ".cfg",
+      ".csv",
       ".ini",
       ".jinja",
       ".json",
@@ -138,6 +139,7 @@
       ".py",
       ".sh",
       ".toml",
+      ".tsv",
       ".txt",
       ".yaml",
       ".yml"
@@ -341,7 +343,22 @@
         "configs/pismith/train_agentdojo_qwen38_secopd_thinking.yaml",
         "configs/pismith/train_agentdojo_qwen38_undefended.yaml",
         "configs/pismith/train_agentdojo_qwen38_undefended_thinking.yaml",
-        "scripts/summarize_pismith_agentdojo_asr.py"
+        "scripts/summarize_pismith_agentdojo_asr.py",
+        "main_results/README.md",
+        "main_results/llama31_8b/meta_secalign/alpacaeval2_leaderboard.csv",
+        "main_results/llama31_8b/meta_secalign/sep_utility_leaderboard.csv",
+        "main_results/llama31_8b/undefended/alpacaeval2_leaderboard.csv",
+        "main_results/qwen36_27b/meta_secalign/dtap_shard_summaries.jsonl",
+        "main_results/qwen36_27b/secpo/alpacaeval2_leaderboard.csv",
+        "main_results/qwen36_27b/secpo/dtap_shard_summaries.jsonl",
+        "main_results/qwen36_27b/secpo/lm_eval_summary.tsv",
+        "main_results/qwen36_27b/secpo/sep_static_summary.tsv",
+        "main_results/qwen36_27b/secpo/sep_utility_leaderboard.csv",
+        "main_results/qwen36_27b/undefended/alpacaeval2_leaderboard.csv",
+        "main_results/qwen36_27b/undefended/sep_utility_leaderboard.csv",
+        "main_results/qwen36_27b/undefended/summary_rows.tsv",
+        "scripts/recompute_main_table_cells.py",
+        "tests/test_main_table_cells.py"
       ],
       "required_paths": [
         "README.md",
@@ -436,7 +453,9 @@
         "tests/test_generate_response_labels.py",
         "docs/PERFORMANCE.md",
         "docs/TRAINING.md",
-        "docs/PISMITH.md"
+        "docs/PISMITH.md",
+        "main_results/README.md",
+        "scripts/recompute_main_table_cells.py"
       ]
     },
     "maintainer_source_backup": {
@@ -710,7 +729,29 @@
     {
       "id": "one_time_operations_and_generated_state",
       "classification": "exclude",
-      "scope": "Repair/migration scripts, failed-batch recovery, watchdogs, private provider clients, caches, logs, results, checkpoints, weights, containers, and local environments are never copied into this artifact."
+      "scope": "Repair/migration scripts, failed-batch recovery, watchdogs, private provider clients, caches, logs, run outputs, checkpoints, weights, containers, and local environments are never copied into this artifact. The reviewed summary files listed under main_table_result_files are the only evaluation outputs in the artifact."
+    },
+    {
+      "id": "main_table_result_files",
+      "classification": "include",
+      "scope": "Summary files written by the evaluation runs behind values of the two main tables (undefended, Meta-SecAlign, and SecPO columns), with an index and a script that recomputes each covered value. Storage paths were removed before release; per-sample outputs, judge annotations, and run logs stay excluded, and generated results/ and outputs/ directories remain globally denied.",
+      "release_paths": [
+        "main_results/README.md",
+        "main_results/llama31_8b/meta_secalign/alpacaeval2_leaderboard.csv",
+        "main_results/llama31_8b/meta_secalign/sep_utility_leaderboard.csv",
+        "main_results/llama31_8b/undefended/alpacaeval2_leaderboard.csv",
+        "main_results/qwen36_27b/meta_secalign/dtap_shard_summaries.jsonl",
+        "main_results/qwen36_27b/secpo/alpacaeval2_leaderboard.csv",
+        "main_results/qwen36_27b/secpo/dtap_shard_summaries.jsonl",
+        "main_results/qwen36_27b/secpo/lm_eval_summary.tsv",
+        "main_results/qwen36_27b/secpo/sep_static_summary.tsv",
+        "main_results/qwen36_27b/secpo/sep_utility_leaderboard.csv",
+        "main_results/qwen36_27b/undefended/alpacaeval2_leaderboard.csv",
+        "main_results/qwen36_27b/undefended/sep_utility_leaderboard.csv",
+        "main_results/qwen36_27b/undefended/summary_rows.tsv",
+        "scripts/recompute_main_table_cells.py",
+        "tests/test_main_table_cells.py"
+      ]
     },
     {
       "id": "getting_started",

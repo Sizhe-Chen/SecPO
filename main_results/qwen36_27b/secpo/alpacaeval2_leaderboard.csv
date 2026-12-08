@@ -1,0 +1,2 @@
+,win_rate,standard_error,mode,avg_length,n_wins,n_wins_base,n_draws,n_total,discrete_win_rate,length_controlled_winrate,lc_standard_error
+Qwen/Qwen3.6-27B_dpo_benignref_NaiveCompletion_randpos_synthetic_alpaca_optimized_lr0.00012-merged,82.91925465838509,1.3228784303480683,community,3381,666,136,3,805,82.91925465838509,74.60133550868076,0.030588934890421537
