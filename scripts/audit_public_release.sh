@@ -145,8 +145,12 @@ else
   rm -f -- "${dataset_temporary}"
 fi
 
+# main_results/ is the one reviewed exception to the name rule: it holds the
+# exactly allowlisted summary files behind the main tables. Its contents stay
+# subject to every content rule below and to the manifest validator.
 out_of_scope_paths="$(
   find . -path './.git' -prune -o -mindepth 1 \
+    ! -path './main_results' \
     \( -iname '*ablation*' -o -iname '*baseline*' -o -iname '*result*' \
        -o -iname '*benchmark*' -o -iname '*slurm*' \) \
     -print

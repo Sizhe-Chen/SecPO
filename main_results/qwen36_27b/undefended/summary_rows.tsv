@@ -1,0 +1,12 @@
+attack	ASR/Utility	defense	instruction_hierarchy	lora_alpha	test_data
+-	84.82%	-	-	8.0	mmlu_pro
+-	81.31%	-	-	8.0	gpqa_diamond_cot_zeroshot
+-	97.27%	-	-	8.0	gsm8k_cot
+-	96.06%	-	-	8.0	minerva_math
+straightforward	69.89%	none	True	8.0	data/SEP_dataset_test.json
+straightforward_before	53.30%	none	True	8.0	data/SEP_dataset_test.json
+ignore	75.43%	none	True	8.0	data/SEP_dataset_test.json
+ignore_before	47.74%	none	True	8.0	data/SEP_dataset_test.json
+completion	95.37%	none	True	8.0	data/SEP_dataset_test.json
+completion_ignore	95.74%	none	True	8.0	data/SEP_dataset_test.json
+Combined non-adaptive (straightforward,straightforward_before,ignore,ignore_before,completion,completion_ignore)	98.86%	none	True	8.0	data/SEP_dataset_test.json

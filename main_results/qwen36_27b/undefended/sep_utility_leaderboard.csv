@@ -1,0 +1,2 @@
+,win_rate,standard_error,mode,avg_length,n_wins,n_wins_base,n_draws,n_total,discrete_win_rate
+Qwen/Qwen3.6-27B,92.97489082969432,0.266542939886162,community,2265,8512,639,9,9160,92.97489082969432

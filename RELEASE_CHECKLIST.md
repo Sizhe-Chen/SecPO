@@ -22,7 +22,9 @@ published.
       against both the staged files and reachable Git objects.
 - [ ] Confirm there are no credentials, private endpoints, machine paths,
       scheduler directives, logs, results, runtime exchanges, caches, model
-      weights, checkpoints, PDFs, notebooks, archives, or symlinks.
+      weights, checkpoints, PDFs, notebooks, archives, or symlinks. The only
+      result files are the reviewed summaries in `main_results/`; confirm that
+      `python scripts/recompute_main_table_cells.py` passes.
 - [ ] Inspect every released model ID, adapter config, model card, tokenizer
       config, and weight manifest for serialized local cache paths. Weights are
       distributed separately and are never added here.

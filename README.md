@@ -235,7 +235,8 @@ Meta-SecAlign uses DPO loss without AT; SecPO uses online AT for
 The main Qwen3.6-27B evaluations use thinking disabled. In AgentDojo and
 AgentDyn, the undefended model reads tool results in its native `tool` role,
 and the defended models read them in the `input` role. Model columns give
-the full checkpoint IDs.
+the full checkpoint IDs. Result files behind 21 of the values in the Llama
+and Qwen3.6-27B tables below are in [`main_results/`](main_results/README.md).
 
 ## AgentDojo Genetic Attack
 

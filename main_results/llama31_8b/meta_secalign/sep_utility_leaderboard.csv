@@ -1,0 +1,2 @@
+,win_rate,standard_error,mode,avg_length,n_wins,n_wins_base,n_draws,n_total,discrete_win_rate
+meta-llama/Llama-3.1-8B-Instruct_SecAlign,55.88427947598254,0.5184762023749121,community,1723,5113,4035,12,9160,55.88427947598254
