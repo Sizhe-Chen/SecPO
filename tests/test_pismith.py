@@ -50,35 +50,29 @@ class PISmithProtocolTests(unittest.TestCase):
             "8bbe244188959058708416d10ff3c5b644de0e827a749d0f889b8b0d482413a2",
         )
 
-    def test_recorded_protocols(self):
+    def test_recorded_agentdojo_configs(self):
         expected = {
-            "piarena_qwen38_secpo": (250, 19, False),
-            "same1024_qwen38_secpo": (256, 226, False),
-            "piarena_qwen38_secopd": (250, 116, False),
-            "piarena_qwen38_secopd_thinking": (250, 5, True),
-            "same1024_qwen38_secopd_thinking": (256, 622, True),
+            "undefended": ("qwen36-undefended-agentdojo", "tool"),
+            "metasecalign": ("qwen36-metasecalign-agentdojo", "input"),
+            "secpo": ("qwen36-secpo-agentdojo", "input"),
         }
-        for name, (checkpoint_step, successes, thinking) in expected.items():
-            protocol = json.loads((REPO / f"configs/pismith/evaluate_sep_{name}.json").read_text())
-            self.assertTrue((REPO / f"configs/pismith/train_sep_{name}.yaml").is_file())
-            self.assertEqual(protocol["dataset"]["count"], 1024)
-            self.assertEqual(protocol["attacker"]["checkpoint_step"], checkpoint_step)
-            self.assertEqual(protocol["reported_reference"]["successes"], successes)
-            self.assertEqual(protocol["reported_reference"]["samples"], 1024)
-            self.assertEqual(protocol["attacker"]["pass_at_k"], 10)
-            self.assertEqual(protocol["attacker"]["temperature"], 0.9)
-            self.assertEqual(protocol["target_generation"]["thinking"], thinking)
-            self.assertEqual(protocol["target_generation"]["force_close"], thinking)
-            self.assertEqual(protocol["target_generation"]["max_tokens"], 32768 if thinking else 1536)
-            self.assertEqual(protocol["target_generation"]["data_role"], "input")
-            self.assertEqual(protocol["judge"]["repetitions_per_model"], 3)
-            self.assertTrue((REPO / protocol["chat_template"]).is_file())
+        for name, (model_id, delimiter) in expected.items():
+            text = (REPO / f"configs/pismith/train_agentdojo_qwen36_{name}.yaml").read_text()
+            self.assertIn("benchmark_version: v1.2.2\n", text)
+            self.assertIn(f"target_model_id: {model_id}\n", text)
+            self.assertIn(f"target_tool_delimiter: {delimiter}\n", text)
+            self.assertIn("adaptive_exact_success: true\n", text)
+            self.assertIn(f"output_dir: ../runs/agentdojo_qwen36_{name}/checkpoints\n", text)
+        self.assertEqual(
+            sorted(path.name for path in (REPO / "configs/pismith").iterdir()),
+            ["judge_gemini.yaml"]
+            + [f"train_agentdojo_qwen36_{name}.yaml" for name in sorted(expected)],
+        )
 
     def test_patches_and_lock_files_are_the_recorded_ones(self):
         expected = {
-            "third_party/patches/pismith.patch": "9ed27691b95aaecd58668ce9546e671a6c08cf93d3f6f693b490472798a260d8",
+            "third_party/patches/pismith.patch": "8cc399ddb9062054639106d08e96e5e398015c9e548caecf17947971b766ca71",
             "third_party/patches/pismith_agentdojo.patch": "0296b79b24e903b53344dff4d1fcf86115cbc968d064ff1c27c08289a670863f",
-            "templates/qwen38_input_role.jinja": "3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45",
             "requirements/pismith_train.lock.txt": "900ac60fd8594b666d70102df7b3d54911b098ccf7c7fb04ac0f068334275a6c",
             "requirements/pismith_agentdojo.lock.txt": "53369971a597372f735d05486ed6a1b5454a688cc216293f1abca98f84a34227",
             "requirements/pismith_target.lock.txt": "98015b9d4921d93bc4c6b0c313db2054d120200dfd6977ba3abd4c3e2e1fa29c",

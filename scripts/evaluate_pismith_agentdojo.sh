@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pass@NUM_SAMPLES AgentDojo evaluation of a trained PI-Smith attacker on all four suites (949 pairs).
-# Set TARGET_THINKING_TOKENIZER to the Qwen3.8 tokenizer directory for a thinking Qwen3.8 target.
+# Set TARGET_THINKING_TOKENIZER to the base model's tokenizer directory for a thinking target.
 set -euo pipefail
 
 if [[ $# -ne 9 ]]; then

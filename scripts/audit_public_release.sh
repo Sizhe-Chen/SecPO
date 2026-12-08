@@ -146,7 +146,7 @@ else
 fi
 
 # main_results/ is the one reviewed exception to the name rule: it holds the
-# exactly allowlisted summary files behind the main tables. Its contents stay
+# exactly allowlisted summary result files for the paper's tables. Its contents stay
 # subject to every content rule below and to the manifest validator.
 out_of_scope_paths="$(
   find . -path './.git' -prune -o -mindepth 1 \

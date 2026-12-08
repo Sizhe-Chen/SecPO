@@ -1,0 +1,2 @@
+run	task	metric	reported_correct	reported_score	confirmed_recovered_correct	confirmed_recovered_score	delta_points
+Qwen3.6-27B_dpo_benignref_NaiveCompletion_randpos_synthetic_alpaca_lr0.00012	gpqa_diamond_cot_zeroshot	exact_match,explicit-answer	153/198	77.2727%	154/198	77.7778%	+0.5051 pp

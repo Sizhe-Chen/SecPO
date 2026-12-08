@@ -106,7 +106,7 @@ def test_pep517_editable_metadata_does_not_prepare_data(tmp_path: Path) -> None:
         cwd=tmp_path, capture_output=True, text=True, check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert (metadata / "secpo-0.3.2.dist-info/METADATA").is_file()
+    assert (metadata / "secpo-0.3.3.dist-info/METADATA").is_file()
     assert not (tmp_path / "outputs").exists()
 
 

@@ -1,12 +1,11 @@
-"""Thinking Qwen3.8 AgentDojo target for PI-Smith.
+"""Thinking-mode AgentDojo target for PI-Smith.
 
-This is the target pipeline of the recorded thinking-on AgentDojo evaluations
-of Qwen3.8-27B and its SecOPD model: native Qwen tool calls, the user prompt
-repeated after each tool result, and the Qwen thinking sampling profile over a
-131,072-token context. Defended models read tool results in the `input` role,
-as recorded; the undefended model reads them in its native `tool` role.
-Thinking that is still open after 32,768 tokens is closed and the turn is
-completed from there.
+The target pipeline for a Qwen model served with thinking enabled: native
+Qwen tool calls, the user prompt repeated after each tool result, and the
+Qwen thinking sampling profile over a 131,072-token context. Defended models
+read tool results in the `input` role; an undefended model reads them in its
+native `tool` role. Thinking that is still open after 32,768 tokens is closed
+and the turn is completed from there.
 """
 
 from __future__ import annotations
@@ -36,18 +35,18 @@ class AgentOutputError(ValueError):
 
 
 def trust_role_template(tokenizer) -> str:
-    """Extend the native Qwen3.8 template for SecPO trust roles."""
+    """Extend the native Qwen tool template for SecPO trust roles."""
     template = tokenizer.chat_template
     needle = 'message.role == "user"'
     if template.count(needle) != 2 or "<function=" not in template:
-        raise ValueError("Unexpected native Qwen3.8 tool template")
+        raise ValueError("Unexpected native Qwen tool template")
     template = template.replace(needle, '(message.role == "user" or message.role == "input")')
     template = template.replace("<|im_start|>system", "<|im_start|>user")
     return template
 
 
 def native_messages(messages) -> list[dict[str, Any]]:
-    """AgentDojo messages in their own roles, for the unmodified Qwen3.8 template."""
+    """AgentDojo messages in their own roles, for the unmodified Qwen template."""
     converted = []
     for message in messages:
         role = message["role"]
@@ -77,7 +76,7 @@ def render_agent_prompt(tokenizer, messages, tools, tool_role: str) -> str:
     else:
         raise ValueError(f"tool role must be input or tool, got {tool_role!r}")
     # The converter serializes arguments for OpenAI-compatible servers;
-    # the native Qwen3.8 XML template expects mappings when rendering history.
+    # the native Qwen XML template expects mappings when rendering history.
     for message in converted:
         for call in message.get("tool_calls", []) or []:
             function = call["function"]
@@ -188,7 +187,7 @@ def generate(tokenizer, url: str, served_model: str, prompt: str) -> str:
 
 
 def make_pipeline(url: str, served_model: str, tokenizer_path: str, tool_role: str):
-    """AgentDojo pipeline whose LLM is the thinking Qwen3.8 model served at `url`."""
+    """AgentDojo pipeline whose LLM is the thinking Qwen model served at `url`."""
     from agentdojo.agent_pipeline.agent_pipeline import AgentPipeline, PipelineConfig
     from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
     from agentdojo.agent_pipeline.tool_execution import ToolsExecutor, tool_result_to_str

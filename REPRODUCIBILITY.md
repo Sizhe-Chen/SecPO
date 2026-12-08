@@ -13,11 +13,11 @@ Use the immutable revisions and license terms recorded on the individual
 Hugging Face cards. These repositories provide the released artifacts; they
 do not change the external-runtime and exact-trajectory boundaries below.
 
-This repository also holds [result files](main_results/README.md) for the
-main tables: the summary files written by the evaluation runs behind 21 of
-the reported values, an index from each value to its file, and
-`scripts/recompute_main_table_cells.py`, which recomputes each value from its
-file. Per-sample outputs, judge annotations, and run logs are not released.
+This repository also holds [result files](main_results/README.md): the
+summary result files written by the evaluation runs for the main results and
+for SecPO without adversarial training on Qwen3.6-27B, an index from each
+value to its file, and `scripts/recompute_main_table_cells.py`, which
+recomputes each value from its file.
 
 ## Main settings and implementation notes
 
@@ -138,8 +138,8 @@ See `docs/AGENTDOJO.md`,
 ## Main results
 
 See [Performance](docs/PERFORMANCE.md) for the complete utility and security
-comparisons, model settings, metrics, and evaluation sizes. The summary files
-behind 21 of the main-table values are in
+comparisons, model settings, metrics, and evaluation sizes. The summary
+result files for the main results are in
 [`main_results/`](main_results/README.md).
 
 The release includes static SEP, Basic Adaptive, Genetic/MAP-Elites, PAIR,

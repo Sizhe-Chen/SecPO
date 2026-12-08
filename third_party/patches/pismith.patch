@@ -19,7 +19,7 @@ index 96030ba..430b366 100644
      )
 +    target_thinking_tokenizer_path: Optional[str] = field(
 +        default=None,
-+        metadata={"help": "Qwen3.8 tokenizer directory; selects the thinking Qwen3.8 target pipeline of the SecPO repository"},
++        metadata={"help": "Base tokenizer directory; selects the thinking target pipeline of the SecPO repository"},
 +    )
      soft_rewards: bool = field(default=False)
 +    adaptive_exact_success: bool = field(
@@ -768,7 +768,7 @@ index 6c536a2..9279045 100644
 +        default="input",
 +        metadata={
 +            "help": (
-+                "Role used for untrusted context. SecAlign and Qwen3.8 SecOPD "
++                "Role used for untrusted context. SecAlign, SecPO and SecOPD "
 +                "checkpoints use input."
 +            )
 +        },
@@ -1341,7 +1341,7 @@ index afd97f7..972910c 100644
      parser.add_argument("--target_defense", default=None)
 +    parser.add_argument("--target_tool_delimiter", default="tool")
 +    parser.add_argument("--target_thinking_tokenizer_path", default=None,
-+                        help="Qwen3.8 tokenizer directory; selects the thinking Qwen3.8 target pipeline")
++                        help="Base tokenizer directory; selects the thinking target pipeline")
  
      # Evaluation config
      parser.add_argument("--eval_suites", default="workspace")

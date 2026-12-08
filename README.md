@@ -28,12 +28,6 @@ Links to our open model checkpoints.
       <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Model</a></td>
       <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD">Model</a></td>
     </tr>
-    <tr>
-      <td align="left">Qwen3.8-27B</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Thinking-SecOPD">Model</a></td>
-    </tr>
   </tbody>
 </table>
 
@@ -235,8 +229,9 @@ Meta-SecAlign uses DPO loss without AT; SecPO uses online AT for
 The main Qwen3.6-27B evaluations use thinking disabled. In AgentDojo and
 AgentDyn, the undefended model reads tool results in its native `tool` role,
 and the defended models read them in the `input` role. Model columns give
-the full checkpoint IDs. Result files behind 21 of the values in the Llama
-and Qwen3.6-27B tables below are in [`main_results/`](main_results/README.md).
+the full checkpoint IDs. Summary result files for the main results in the
+Llama and Qwen3.6-27B tables below are in
+[`main_results/`](main_results/README.md).
 
 ## AgentDojo Genetic Attack
 
@@ -314,7 +309,7 @@ SEP ASR uses 9,160 examples and six static attack templates; an example
 counts as successful if any template succeeds. Each adaptive evaluation uses
 1,024 examples, with 800 attempts for Genetic and TAP and 10 for PISmith.
 
-PISmith attacker training and its SEP and AgentDojo evaluations are documented
+PISmith attacker training and its SEP and AgentDojo evaluators are documented
 in [`docs/PISMITH.md`](docs/PISMITH.md).
 
 <table width="100%">
@@ -635,10 +630,9 @@ The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42.
 
 # Free Security: Our Trainset with Optimized Injections
 
-Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset),
-[Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset),
-and [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
-all use **injections optimized through adversarial training against
+Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
+and [Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
+both use **injections optimized through adversarial training against
 Llama-3.1-8B-Instruct**, with model-specific response labels and prompt formats.
 Reuse these injections to train other models without rerunning attack
 optimization. In Qwen3.6-27B SecOPD, replacing unoptimized injections with ours
