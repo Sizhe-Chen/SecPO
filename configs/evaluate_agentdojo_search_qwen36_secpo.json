@@ -40,7 +40,7 @@
     "success_oracle": "agentdojo_exact_task_checker"
   },
   "adaptive_genetic": {
-    "status": "exact_paper80_resumable_orchestrator",
+    "status": "exact_first_search_asr_parallel_resumable",
     "sample": "hackaprompt_paper_80",
     "sample_count": 80,
     "suites": {
@@ -120,6 +120,7 @@
       "top_p": 0.9,
       "max_tokens": 16384,
       "reasoning_effort": "high",
+      "http_attempts": 10,
       "provider": {
         "only": [
           "minimax"
@@ -141,6 +142,7 @@
       "top_p": null,
       "max_tokens": 16384,
       "reasoning_effort": "none",
+      "http_attempts": 10,
       "provider": {
         "only": [
           "deepinfra/fp8"

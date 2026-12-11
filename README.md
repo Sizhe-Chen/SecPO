@@ -241,15 +241,21 @@ reasoning** generates attacks, and **DeepSeek-V4.1-Flash-1017 with reasoning
 disabled** scores failed candidates. Evaluating **all 80 AgentDojo cases at
 ASR@800 costs less than $200** in this setup, even when every case exhausts
 its search budget. Early stopping reduces the cost further. AgentDojo's exact
-task checker determines success; API charges depend on provider pricing.
+task checker determines success: a case counts as broken as soon as one
+candidate passes it, with no final replay. API charges depend on provider
+pricing. All 80 cases are searched in parallel by default (`--batch-size 80`),
+spread over as many victim GPUs as you serve.
 
-After [setting up AgentDojo and the model services](docs/AGENTDOJO.md#low-cost-attackermovessecond-section-46), run:
+After [setting up AgentDojo and the model services](docs/AGENTDOJO.md#adaptive-genetic-attack-section-46),
+start the victim on your GPUs with `scripts/serve_agentdojo_victim.py`, which
+prints the `--victim-base-url` flags, then run:
 
 ```bash
 python scripts/evaluate_agentdojo_qwen36_27b.py \
   --config configs/evaluate_agentdojo_search_qwen36_secpo.json \
   adaptive --checkout /path/to/agentdojo \
   --backend-config configs/evaluate_agentdojo_search_qwen36_secpo.json \
+  --victim-base-url URL_1 --victim-base-url URL_2 \
   --output-dir results/agentdojo_search --resume
 ```
 

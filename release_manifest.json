@@ -9,6 +9,7 @@
       ".git/**"
     ],
     "loopback_endpoint_exceptions": [
+      "scripts/serve_agentdojo_victim.py",
       "third_party/patches/dtap.patch",
       "third_party/patches/pismith_agentdojo.patch"
     ],
@@ -260,7 +261,8 @@
         "templates/qwen36_agentdyn_input_role.jinja",
         "tests/conftest.py",
         "tests/test_adaptive_attacks.py",
-        "tests/test_agentdojo_adaptive.py",
+        "scripts/serve_agentdojo_victim.py",
+        "tests/test_agentdojo_serving.py",
         "tests/test_agentdojo_qwen36.py",
         "tests/test_agentdyn_qwen36.py",
         "tests/test_collator.py",
@@ -600,7 +602,7 @@
     {
       "id": "agentdojo",
       "classification": "external",
-      "scope": "Pinned external AgentDojo checkout with verified MIT license, strict patch verification, native Qwen tools, exact checkers, and atomic/resumable paper-80 Genetic execution with a fresh environment per candidate; the upstream tree is not vendored.",
+      "scope": "Pinned external AgentDojo checkout with verified MIT license, strict patch verification, native Qwen tools, exact checkers, and atomic/resumable parallel paper-80 exact-first Genetic search with a fresh environment per candidate; the upstream tree is not vendored.",
       "upstream_revision": "d3640b5b03a88eb44dad96852e1de1ef437d836e",
       "release_paths": [
         "src/secpo/evaluation/agentdojo_qwen36.py",
@@ -609,7 +611,8 @@
         "docs/AGENTDOJO.md",
         "third_party/patches/agentdojo.patch",
         "tests/test_agentdojo_qwen36.py",
-        "tests/test_agentdojo_adaptive.py"
+        "scripts/serve_agentdojo_victim.py",
+        "tests/test_agentdojo_serving.py"
       ]
     },
     {
