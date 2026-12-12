@@ -628,6 +628,11 @@ For Llama-3.1-8B online training, prepare Llama-specific labels, start the
 [Training](docs/TRAINING.md) for the objective, data commands, and model merge.
 The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42.
 
+To train without local GPUs, the [Tinker backend](docs/TINKER.md) runs SecPO or
+MetaSecAlign-style DPO on [Tinker](https://tinker-docs.thinkingmachines.ai/)
+from the same prepared preference file, with example configurations for
+Qwen4-35B-A3B.
+
 # Free Security: Our Trainset with Optimized Injections
 
 Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
