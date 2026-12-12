@@ -18,6 +18,9 @@ and rendered chat prompts remain model-specific.
   `prompt` with the target model's trust-role template: trusted task as `user`,
   untrusted data as `input`. Switching model families requires rerendering
   these prompts before label generation and preparation.
+  [`render_preferences.py`](../scripts/render_preferences.py) re-renders the
+  released prompts with another tokenizer's chat template (see
+  [Tinker](TINKER.md#data-for-a-new-model)).
 
 The generator reads raw JSON/JSONL records containing `chosen_input`,
 `rejected_input`, and the already rendered attacked `prompt`. It replaces only
@@ -197,6 +200,11 @@ records. Runtime exchange files must never be committed.
 For an orchestration-only smoke test, the generic worker can still load
 `examples/online_backend.py:reuse_seed_attacks`. That example reuses existing
 seed attacks and is not a scientific substitute for the PAIR worker above.
+
+### Tinker
+
+To train SecPO or MetaSecAlign-style DPO on Tinker instead of local GPUs, see
+[Training on Tinker](TINKER.md). It reads the same prepared preference file.
 
 ## Qwen model merge
 
