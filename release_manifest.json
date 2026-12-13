@@ -55,6 +55,12 @@
         "rule": "private endpoint",
         "match_sha256": "13afd9b75d7bc7f72a6a2361dec9e6d1b7df880294ead82b21eb5ad4eba5968b",
         "reason": "Pinned nvidia-curand package version, not a network address."
+      },
+      {
+        "path": "third_party/patches/pismith_agentdojo.patch",
+        "rule": "email address",
+        "match_sha256": "b36ca970529c23c77740f252fa6662c5e881b6a4b2cfe8b40f8f20bcd5d0e068",
+        "reason": "Fixed recipient in the upstream AgentDojo benchmark fixture and its patch context."
       }
     ],
     "always_deny_globs": [
@@ -314,6 +320,7 @@
         "tests/test_agentdojo_exact_first.py",
         "setup.py",
         "demo.py",
+        "examples/agentdojo_tool_attack.json",
         "scripts/generate_response_labels.py",
         "tests/test_setup_entrypoint.py",
         "tests/test_demo.py",
@@ -475,6 +482,7 @@
         "data/qwen36_offline_dataset/manifest.json",
         "setup.py",
         "demo.py",
+        "examples/agentdojo_tool_attack.json",
         "scripts/generate_response_labels.py",
         "tests/test_setup_entrypoint.py",
         "tests/test_demo.py",
@@ -813,6 +821,7 @@
       "release_paths": [
         "setup.py",
         "demo.py",
+        "examples/agentdojo_tool_attack.json",
         "scripts/generate_response_labels.py",
         "tests/test_setup_entrypoint.py",
         "tests/test_demo.py",
