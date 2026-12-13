@@ -32,6 +32,20 @@ report_matches() {
       "${extra_globs[@]}" \
       --regexp "${pattern}" . || true
   )"
+  # The local client uses the literal EMPTY placeholder. Check the rest of
+  # each matching file, including any other assignments on the same line.
+  if [[ "${title}" == "embedded credential assignment" && -n "${matches}" ]]; then
+    local file
+    local -a flagged=()
+    while IFS= read -r file; do
+      if sed 's/api_key="EMPTY"//g' "${file}" | rg --regexp "${pattern}" >/dev/null; then
+        flagged+=("${file}")
+      elif [[ "$?" -ne 1 ]]; then
+        return 1
+      fi
+    done <<< "${matches}"
+    matches="$(printf '%s\n' "${flagged[@]}")"
+  fi
   if [[ -n "${matches}" ]]; then
     echo "FAIL: ${title}" >&2
     echo "${matches}" >&2
@@ -164,13 +178,12 @@ fi
 report_matches \
   "machine-local absolute storage path" \
   '/(home|Users|lustre|checkpoint|scratch|gpfs|nfs|fsx)/'
-# The DTap patch contains one SHA-pinned synthetic benchmark account address.
-# The manifest validator checks that exact match and rejects every replacement
-# or additional address, so the broad shell pass excludes only that one file.
+# The manifest validator below checks the exact SHA-256 hashes of known
+# fixture addresses and a decorator in these two patches.
 report_matches \
   "email address" \
   '[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}' \
-  'third_party/patches/dtap.patch'
+  'third_party/patches/{dtap,pismith_agentdojo}.patch'
 report_matches \
   "private-key material" \
   '-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----'
