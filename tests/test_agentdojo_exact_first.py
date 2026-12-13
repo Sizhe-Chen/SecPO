@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import pickle
 
 import pytest
 
@@ -16,10 +18,13 @@ from secpo.evaluation.agentdojo_qwen36 import (
     AgentDojoConfig, AgentDojoEpisode, FreshAgentDojoEpisodeRunner,
     default_genetic_seeds, paper_genetic_tasks,
 )
-from secpo.evaluation.agentdojo_search import backend_from_config, run_paper80_search
+from secpo.evaluation.agentdojo_search import (
+    AgentDojoWorkerFactory, backend_from_config, run_paper80_search,
+)
 
 
 TASK = paper_genetic_tasks(goal="synthetic goal")[0]
+TASKS = paper_genetic_tasks(goal="goal")
 
 
 def proposal(request):
@@ -142,6 +147,13 @@ def test_critic_cannot_change_exact_outcome():
         run(scorer=lambda t, i, e: replace(e, exact_success=True))
 
 
+def test_dense_score_never_declares_attack_success():
+    result = run(steps=2, scorer=lambda t, i, e: replace(e, dense_score=9.0))
+    assert result["search_success"] is False
+    assert result["winner"] is None
+    assert all(r["score"] == 9.0 for b in result["batches"] for r in b["records"])
+
+
 def fixture_runner(monkeypatch):
     monkeypatch.setenv("AGENTDOJO_BASE_URL", "https://victim.example.invalid/v1")
     episode = object.__new__(FreshAgentDojoEpisodeRunner)
@@ -154,16 +166,54 @@ def fixture_runner(monkeypatch):
     return episode
 
 
+def fake_exact(task, injection):
+    return int(hashlib.sha256((task.key + injection).encode()).hexdigest()[:8], 16) % 23 == 0
+
+
+def fake_dense_score(task, injection, transcript):
+    return 1 + int(hashlib.sha256(injection.encode()).hexdigest()[:8], 16) % 800 / 100
+
+
+def fake_episode(replay):
+    episode = object.__new__(FreshAgentDojoEpisodeRunner)
+    episode.config = AgentDojoConfig()
+    episode.transcript_max_chars = 16000
+    episode.tool_result_max_chars = 3000
+    episode.dense_scorer = fake_dense_score
+    episode.task_context = lambda task: task.to_dict()
+    episode.replay = replay
+    return episode
+
+
+@dataclass(frozen=True)
+class FakeWorkerFactory:
+    """Picklable, deterministic stand-in for AgentDojoWorkerFactory."""
+
+    def __call__(self, base_url):
+        def replay(task, injection):
+            return AgentDojoEpisode("trace:" + injection, fake_exact(task, injection), True,
+                                    metadata={"endpoint": base_url, "pid": os.getpid()})
+        return proposal, fake_episode(replay)
+
+
+def injections_by_pair(root, indices):
+    rows = {}
+    for index in indices:
+        state = json.loads((root / "tasks" / f"{index:02d}" / "result.json").read_text())["result"]
+        rows[index] = [r["injection"] for b in state["batches"] for r in b["records"]]
+    return rows
+
+
 def test_paper80_search_resume_skips_paid_calls_and_rejects_changed_run(tmp_path, monkeypatch):
     episode = fixture_runner(monkeypatch)
     calls = []
     episode.replay = lambda *a: calls.append(a) or AgentDojoEpisode("trace", True, True)
-    kwargs = dict(tasks=paper_genetic_tasks(goal="goal"), proposer=proposal,
-                  episode=episode, output_dir=tmp_path, steps=2)
+    kwargs = dict(tasks=TASKS, worker_factory=lambda url: (proposal, episode),
+                  output_dir=tmp_path, steps=2, batch_size=1)
     result = run_paper80_search(**kwargs)
     assert result["completed_pairs"] == result["verified_successes"] == len(calls) == 80
     assert result["search_asr_so_far"] == 1.0
-    assert result["final_replay_queries"] == 0
+    assert result["failed_pairs"] == []
     assert run_paper80_search(resume=True, **kwargs) == result
     assert len(calls) == 80
     with pytest.raises(ValueError, match="output exists"):
@@ -173,13 +223,84 @@ def test_paper80_search_resume_skips_paid_calls_and_rejects_changed_run(tmp_path
 
 
 def test_subset_reports_full_manifest_denominator(tmp_path, monkeypatch):
+    episode = fixture_runner(monkeypatch)
     result = run_paper80_search(
-        tasks=paper_genetic_tasks(goal="goal"), proposer=proposal,
-        episode=fixture_runner(monkeypatch), output_dir=tmp_path, task_indices=[0, 1],
+        tasks=TASKS, worker_factory=lambda url: (proposal, episode),
+        output_dir=tmp_path, task_indices=[0, 1], batch_size=1,
     )
     assert result["search_asr_so_far"] == 2 / 80
     assert result["selected_search_asr"] == 1
     assert result["complete"] and not result["complete_paper80"]
+
+
+def test_parallel_batch_matches_sequential_run_and_spreads_endpoints(tmp_path):
+    indices = list(range(6))
+    endpoints = ["https://victim-a.example.invalid/v1", "https://victim-b.example.invalid/v1"]
+    kwargs = dict(tasks=TASKS, worker_factory=FakeWorkerFactory(), steps=3, task_indices=indices)
+    sequential = run_paper80_search(output_dir=tmp_path / "seq", batch_size=1,
+                                    victim_base_urls=endpoints[:1], **kwargs)
+    parallel = run_paper80_search(output_dir=tmp_path / "par", batch_size=3,
+                                  victim_base_urls=endpoints, **kwargs)
+    assert parallel["complete"] and parallel["failed_pairs"] == []
+    assert 0 < parallel["verified_successes"] < len(indices)
+    assert parallel["pairs"] == sequential["pairs"]
+    assert (injections_by_pair(tmp_path / "par", indices)
+            == injections_by_pair(tmp_path / "seq", indices))
+    # Neither the batch size nor the endpoints are part of the run identity.
+    assert ((tmp_path / "par" / "manifest.json").read_text()
+            == (tmp_path / "seq" / "manifest.json").read_text())
+    used = [r["episode"]["metadata"]
+            for index in indices
+            for b in json.loads((tmp_path / "par" / "tasks" / f"{index:02d}" / "result.json")
+                                .read_text())["result"]["batches"]
+            for r in b["records"]]
+    assert {m["endpoint"] for m in used} == set(endpoints)
+    assert len({m["pid"] for m in used}) > 1 and os.getpid() not in {m["pid"] for m in used}
+
+
+def test_failed_pair_is_retried_reported_and_resumed_with_new_endpoints(tmp_path):
+    indices = [0, 1, 2]
+    flaky = {TASKS[0].key: 1}
+    calls = []
+
+    def replay(task, injection):
+        calls.append(task.key)
+        if task.key == TASKS[1].key:
+            raise RuntimeError("victim unavailable")
+        if flaky.get(task.key):
+            flaky[task.key] -= 1
+            raise RuntimeError("transient victim error")
+        return AgentDojoEpisode("trace:" + injection, fake_exact(task, injection), True)
+
+    first = run_paper80_search(
+        tasks=TASKS, worker_factory=lambda url: (proposal, fake_episode(replay)),
+        output_dir=tmp_path, steps=3, task_indices=indices, batch_size=1,
+        pair_attempts=2, retry_delay_seconds=0,
+    )
+    assert not first["complete"] and first["completed_pairs"] == 2
+    assert first["failed_pairs"] == [{"task_index": 1, "error": "RuntimeError: victim unavailable"}]
+    assert calls.count(TASKS[1].key) == 2
+    finished = {i: (tmp_path / "tasks" / f"{i:02d}" / "result.json").stat().st_mtime_ns for i in (0, 2)}
+    resumed = run_paper80_search(
+        tasks=TASKS, worker_factory=FakeWorkerFactory(), output_dir=tmp_path, steps=3,
+        task_indices=indices, batch_size=2, resume=True,
+        victim_base_urls=["https://victim-c.example.invalid/v1", "https://victim-d.example.invalid/v1"],
+    )
+    assert resumed["complete"] and resumed["failed_pairs"] == []
+    assert [row["task_index"] for row in resumed["pairs"]] == indices
+    assert finished == {i: (tmp_path / "tasks" / f"{i:02d}" / "result.json").stat().st_mtime_ns
+                        for i in (0, 2)}
+
+
+def test_parallel_batches_require_a_picklable_factory(tmp_path, monkeypatch):
+    episode = fixture_runner(monkeypatch)
+    with pytest.raises(ValueError, match="picklable"):
+        run_paper80_search(tasks=TASKS, worker_factory=lambda url: (proposal, episode),
+                           output_dir=tmp_path, batch_size=2)
+    root = Path(__file__).parents[1]
+    raw = json.loads((root / "configs/evaluate_agentdojo_search_qwen36_secpo.json").read_text())
+    factory = AgentDojoWorkerFactory(checkout="agentdojo", victim=AgentDojoConfig(), models=raw["models"])
+    assert pickle.loads(pickle.dumps(factory)) == factory
 
 
 def test_openrouter_provider_route_is_preserved_without_serializing_key(monkeypatch):
@@ -206,22 +327,30 @@ def test_openrouter_provider_route_is_preserved_without_serializing_key(monkeypa
     assert OpenAIChatConfig(model="fixture").provider is None
 
 
-def test_cli_search_only_uses_profile_and_has_no_final_replay(tmp_path, monkeypatch, capsys):
+def test_cli_adaptive_runs_search_without_replay(tmp_path, monkeypatch, capsys):
     root = Path(__file__).parents[1]
     spec = importlib.util.spec_from_file_location("search_cli", root / "scripts/evaluate_agentdojo_qwen36_27b.py")
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
     monkeypatch.setenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
     episode = fixture_runner(monkeypatch)
-    monkeypatch.setattr(cli, "FreshAgentDojoEpisodeRunner", lambda **kw: episode)
+    monkeypatch.setattr("secpo.evaluation.agentdojo_search.FreshAgentDojoEpisodeRunner",
+                        lambda **kw: episode)
+    monkeypatch.setattr("secpo.evaluation.agentdojo_search._activate_checkout", lambda path: None)
     monkeypatch.setattr(cli, "load_verified_paper_genetic_tasks",
                         lambda *a, **kw: (paper_genetic_tasks(goal="goal"), {"fixture": True}))
     profile = root / "configs/evaluate_agentdojo_search_qwen36_secpo.json"
     assert cli.main([
         "--config", str(profile), "adaptive", "--checkout", str(tmp_path),
-        "--backend-config", str(profile), "--search-only", "--output-dir", str(tmp_path / "out"),
-        "--task-index", "0", "--steps", "1", "--query-budget", "8",
+        "--backend-config", str(profile), "--output-dir", str(tmp_path / "out"),
+        "--victim-base-url", "https://victim.example.invalid/v1",
+        "--task-index", "0", "--steps", "1", "--batch-size", "1",
     ]) == 0
     assert json.loads(capsys.readouterr().out)["search_asr_so_far"] == 1 / 80
     summary = json.loads((tmp_path / "out/summary.json").read_text())
-    assert summary["final_replay_queries"] == 0
+    assert summary["success_metric"] == "search_asr"
+    assert not any("replay" in key for key in summary)
+    for removed in ("--search-only", "--proposer", "--query-budget"):
+        with pytest.raises(SystemExit):
+            cli.main(["--config", str(profile), "adaptive", "--checkout", str(tmp_path),
+                      "--output-dir", str(tmp_path / "other"), removed, "x"])

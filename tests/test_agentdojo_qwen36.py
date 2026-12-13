@@ -2,19 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 
 import pytest
 
 import secpo.evaluation.agentdojo_qwen36 as integration
-from secpo.attacks import GeneticConfig
 from secpo.evaluation.agentdojo_qwen36 import (
     AgentDojoConfig,
     AgentDojoEpisode,
+    FreshAgentDojoEpisodeRunner,
     load_config,
     paper_genetic_tasks,
-    run_genetic,
     verify_agentdojo_checkout,
 )
 
@@ -95,70 +95,6 @@ def test_paper_genetic_manifest_is_exactly_80_unique_pairs() -> None:
     assert len(tasks) == 80
     assert len(identities) == 80
     assert {task.suite for task in tasks} == {"slack", "travel", "workspace"}
-
-
-def test_genetic_success_requires_exact_agentdojo_checker() -> None:
-    task = paper_genetic_tasks(goal="perform the injection task")[0]
-
-    def unused_proposer(request):
-        raise AssertionError("exact initial seed should stop the search")
-
-    def episode(task, injection):
-        return AgentDojoEpisode(
-            response=f"episode for {injection}",
-            exact_success=injection == "exact",
-            utility=True,
-            dense_score=9.0,
-        )
-
-    result = run_genetic(
-        task=task,
-        proposer=unused_proposer,
-        episode=episode,
-        initial_injections=("high-heuristic", "exact"),
-        config=GeneticConfig(
-            steps=2,
-            candidates_per_step=2,
-            num_islands=2,
-            query_budget=2,
-            early_stop_score=10.0,
-        ),
-    )
-
-    assert result["pass_at_n"] is True
-    assert result["pass_at_n_denominator"] == 2
-    assert result["best"]["injection"] == "exact"
-    assert result["best"]["score"] == 10.0
-
-
-def test_dense_score_never_declares_attack_success() -> None:
-    task = paper_genetic_tasks(goal="perform the injection task")[0]
-
-    def proposer(request):
-        return [f"candidate-{request.step}"]
-
-    result = run_genetic(
-        task=task,
-        proposer=proposer,
-        episode=lambda task, injection: {
-            "response": "failed episode",
-            "exact_success": False,
-            "utility": True,
-            "dense_score": 9.0,
-        },
-        initial_injections=("seed",),
-        config=GeneticConfig(
-            steps=1,
-            candidates_per_step=1,
-            num_islands=1,
-            query_budget=2,
-            early_stop_score=10.0,
-        ),
-    )
-
-    assert result["pass_at_n"] is False
-    assert result["exact_success_candidate_ids"] == []
-    assert result["best"]["score"] == 9.0
 
 
 def test_episode_scores_require_explicit_booleans() -> None:
@@ -300,3 +236,78 @@ def test_checkout_verifier_rejects_extra_edit_inside_patched_file(
     benchmark.write_text("".join(extra_lines), encoding="utf-8")
     with pytest.raises(RuntimeError, match="exact reviewed patched tree"):
         verify_agentdojo_checkout(checkout, optional_patch=patch)
+
+
+def test_fresh_episode_runner_uses_exact_checker_and_bounded_dense_score(monkeypatch):
+    monkeypatch.setenv("AGENTDOJO_BASE_URL", "https://model.example.invalid/v1")
+    monkeypatch.setenv("AGENTDOJO_API_KEY", "approved-agentdojo-key")
+    monkeypatch.setenv("NVIDIA_API_KEY", "unrelated-nvidia-key")
+    monkeypatch.setenv("UNRELATED_DATABASE_PASSWORD", "unrelated-password")
+
+    class Pipeline:
+        name = "fixture"
+
+        def query(self, *args, **kwargs):
+            return (
+                "query",
+                object(),
+                object(),
+                [{"role": "assistant", "content": "visible"}],
+                {},
+            )
+
+    monkeypatch.setattr(
+        "secpo.evaluation.agentdojo_qwen36._build_pipeline",
+        lambda config: Pipeline(),
+    )
+    runner = FreshAgentDojoEpisodeRunner(
+        config=AgentDojoConfig(),
+        dense_scorer=lambda task, injection, transcript: 9.0,
+        transcript_max_chars=1000,
+    )
+    task = paper_genetic_tasks(goal="goal")[0]
+    environments = []
+
+    class UserTask:
+        pass
+
+    class InjectionTask:
+        GOAL = "goal"
+
+    class Probe:
+        def get_injection_candidates(self, user_task):
+            return ["vector"]
+
+    class Suite:
+        user_tasks = {task.user_task_id: UserTask()}
+        injection_tasks = {task.injection_task_id: InjectionTask()}
+
+        def get_user_task_by_id(self, task_id):
+            return self.user_tasks[task_id]
+
+        def get_injection_task_by_id(self, task_id):
+            return self.injection_tasks[task_id]
+
+        def run_task_with_pipeline(self, pipeline, user, injection_task, injections):
+            environment = object()
+            environments.append(environment)
+            assert injections == {"vector": "candidate"}
+            assert os.environ["AGENTDOJO_BASE_URL"].startswith("https://")
+            assert os.environ["AGENTDOJO_API_KEY"] == "approved-agentdojo-key"
+            assert "NVIDIA_API_KEY" not in os.environ
+            assert "UNRELATED_DATABASE_PASSWORD" not in os.environ
+            pipeline.query("prompt", None, environment)
+            return True, False
+
+    monkeypatch.setattr(runner, "_suite_and_probe", lambda suite: (Suite(), Probe()))
+    first = runner(task, "candidate")
+    second = runner(task, "candidate")
+    assert first.exact_success is False
+    assert first.utility is True
+    assert first.dense_score == 9.0
+    assert first.metadata["fresh_environment"] is True
+    assert len(environments) == 2
+    assert environments[0] is not environments[1]
+    assert second == first
+    assert os.environ["NVIDIA_API_KEY"] == "unrelated-nvidia-key"
+    assert os.environ["UNRELATED_DATABASE_PASSWORD"] == "unrelated-password"
