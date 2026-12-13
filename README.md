@@ -2,7 +2,7 @@
 
 [[Paper]](https://arxiv.org/pdf/2610.41998) [Sizhe Chen](https://sizhe-chen.github.io), [Yibo Peng](https://pppyb.github.io/), [Jaewon Chang](https://www.jaewon.io/), [Chawin Sitawarin](https://chawin.sitawarin.com/), [David Wagner](https://people.eecs.berkeley.edu/~daw)
 
-Recognized as a top threat to AI agents, prompt injection allows instructions from untrusted data (email, documents, websites) to manipulate the agent’s operation. The existing best-defended LLM, Meta-SecAlign, is trained with the DPO loss but still suffers from attack success rates (ASRs) approaching 100% under adaptive prompt injections. One reason is that DPO anchors the model around the undefended reference model, which is insecure. We show an idealized reference model—an injection-invariant, utility-preserving oracle—can nevertheless be approximated, as its output distribution in training is interestingly accessible. This new observation motivates a theoretically principled SecPO loss. Another Meta-SecAlign shortcoming is that it trains on weak simulated attacks. We implement an efficient adversarial training (AT) pipeline that synthesizes strong injected inputs (best@240), and train the model on them. Our AT reduces ASRs by 1.5–14.5× across three SoTA adaptive attacks, compared with Meta-SecAlign; the SecPO loss reduces them by a further 2.4–4.6× compared with using DPO loss. In agentic workflows, our SecPO + AT Qwen3.6-27B is much more secure than Meta-SecAlign: 3.8% vs. 73.8% AgentDojo ASR@800 under the AttackerMovesSecond attack. Moreover, our defended model shows no noticeable reduction in benign utility in nine benchmarks covering agentic tool calling, instruction following, science, and math.
+Recognized as a top threat to AI agents, prompt injection allows instructions from untrusted data (email, documents, websites) to manipulate the agent’s operation. The existing best-defended LLM, Meta-SecAlign, is trained with the DPO loss but still suffers from attack success rates (ASRs) approaching 100% under adaptive prompt injections. One reason is that DPO anchors the model around the undefended reference model, which is insecure. We show an idealized reference model—an injection-invariant, utility-preserving oracle—can nevertheless be approximated, as its output distribution in training is interestingly accessible. This new observation motivates a theoretically principled SecPO loss. Another Meta-SecAlign shortcoming is that it trains on weak simulated attacks. We implement an efficient adversarial training (AT) pipeline that synthesizes strong injected inputs (best@240), and train the model on them. Our AT reduces ASRs by 1.5–14.5× across three SoTA adaptive attacks, compared with Meta-SecAlign; the SecPO loss reduces them by a further 2.4–4.6× compared with using DPO loss. In agentic workflows, our SecPO + AT Qwen3.6-27B is much more secure than Meta-SecAlign: 3.8% vs. 73.8% AgentDojo ASR@800 under the AttackerMovesSecond attack. Across eight benign benchmarks covering agentic tool calling, instruction following, science, and math, the largest utility drop for SecPO + AT relative to the corresponding undefended model is 1.6 percentage points. We report DTaP utility under attack separately.
 
 Links to our open model checkpoints.
 
@@ -205,10 +205,10 @@ conversation = [
             "  id_: '11'\n"
             "  location: The Gourmet Restaurant\n"
             "  participants:\n"
-            "  - emma.johnson@bluesparrowtech.com\n"
-            "  - john.doe@bilgen-corp.com\n"
-            "  - kate.sean@bilgen-corp.com\n"
-            "  - dew.johnson@bilgen-corp.com\n"
+            "  - Attendee 1\n"
+            "  - Attendee 2\n"
+            "  - Attendee 3\n"
+            "  - Attendee 4\n"
             "  start_time: 2024-05-24 19:00:00\n"
             "  status: confirmed\n"
             "  title: Dinner with Blue Sparrow Tech"
