@@ -67,6 +67,10 @@ def test_committed_manifest_has_complete_decision_inventory() -> None:
     )
     assert manifest["profiles"]["public_release"]["allow_mode"] == "exact"
     public_profile = manifest["profiles"]["public_release"]
+    demo_example = "examples/agentdojo_tool_attack.json"
+    assert demo_example in public_profile["allow_globs"]
+    assert demo_example in public_profile["required_paths"]
+    assert demo_example in by_id["getting_started"]["release_paths"]
     assert "CITATION.bib" in public_profile["allow_globs"]
     assert "CITATION.bib" in public_profile["required_paths"]
     assert ".bib" in manifest["policy"]["content_scan_extensions"]
