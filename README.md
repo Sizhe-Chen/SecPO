@@ -28,6 +28,12 @@ Links to our open model checkpoints.
       <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Model</a></td>
       <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD">Model</a></td>
     </tr>
+    <tr>
+      <td align="left">Qwen3.8-27B</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Thinking-SecOPD">Model</a></td>
+    </tr>
   </tbody>
 </table>
 
@@ -641,9 +647,10 @@ Qwen4-35B-A3B.
 
 # Free Security: Our Trainset with Optimized Injections
 
-Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
-and [Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
-both use **injections optimized through adversarial training against
+Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset),
+[Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset),
+and [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
+all use **injections optimized through adversarial training against
 Llama-3.1-8B-Instruct**, with model-specific response labels and prompt formats.
 Reuse these injections to train other models without rerunning attack
 optimization. In Qwen3.6-27B SecOPD, replacing unoptimized injections with ours
