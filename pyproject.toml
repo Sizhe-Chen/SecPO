@@ -41,10 +41,12 @@ dependencies = [
 distributed = ["deepspeed==0.18.9"]
 evaluation = ["lm-eval==0.4.11"]
 dtap = ["qwen-agent==0.0.34", "soundfile==0.13.1"]
+tinker = ["tinker==0.43.0"]
 test = ["pytest>=8.0,<10"]
 
 [project.scripts]
 secpo-train = "secpo.training_cli:main"
+secpo-train-tinker = "secpo.tinker.cli:main"
 secpo-evaluate-utility = "secpo.evaluation.lm_eval_utility:main"
 
 [project.urls]
