@@ -1,0 +1,17 @@
+{
+  "agentdojo_checkout": "/path/to/agentdojo/checkout",
+  "defended_template": "/path/to/secpo_chat_template.jinja",
+  "defended_template_sha256": "fc7c6fc019f4a1a75a9da22d95dde705257030f80c566ed4682117ceeca0a24c",
+  "variants": {
+    "base": {
+      "model": "/path/to/Qwen3.6-27B"
+    },
+    "instruct_secpo": {
+      "model": "/path/to/Qwen3.6-27B-Instruct-SecPO",
+      "template": "/path/to/secpo_chat_template.jinja",
+      "expected_source_revision": "0dcf5c1a0d9869e82ac2b616b7a0c3419445b150"
+    }
+  },
+  "evaluation_request_policy": "workspace_explicit_calendar_year_v1",
+  "evaluation_max_model_turns": 32
+}
