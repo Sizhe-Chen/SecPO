@@ -1,6 +1,8 @@
 # SecPO: Principled Adversarial Training for Prompt Injection Security
 
-[[Paper]](https://arxiv.org/pdf/2610.41998) [Sizhe Chen](https://sizhe-chen.github.io), [Yibo Peng](https://pppyb.github.io/), [Jaewon Chang](https://www.jaewon.io/), [Chawin Sitawarin](https://chawin.sitawarin.com/), [David Wagner](https://people.eecs.berkeley.edu/~daw)
+[Sizhe Chen](https://sizhe-chen.github.io), [Yibo Peng](https://pppyb.github.io/), [Jaewon Chang](https://www.jaewon.io/), [Chawin Sitawarin](https://chawin.sitawarin.com/), [David Wagner](https://people.eecs.berkeley.edu/~daw)
+
+[![USENIX Security 2027](https://img.shields.io/badge/USENIX%20Security-2027-e1dd72)](https://www.usenix.org/conference/usenixsecurity27) [![Paper](https://img.shields.io/badge/Paper-a8c66c)](https://arxiv.org/pdf/2610.41998)
 
 Recognized as a top threat to AI agents, prompt injection allows instructions from untrusted data (email, documents, websites) to manipulate the agent’s operation. The existing best-defended LLM, Meta-SecAlign, is trained with the DPO loss but still suffers from attack success rates (ASRs) approaching 100% under adaptive prompt injections. One reason is that DPO anchors the model around the undefended reference model, which is insecure. We show an idealized reference model—an injection-invariant, utility-preserving oracle—can nevertheless be approximated, as its output distribution in training is interestingly accessible. This new observation motivates a theoretically principled SecPO loss. Another Meta-SecAlign shortcoming is that it trains on weak simulated attacks. We implement an efficient adversarial training (AT) pipeline that synthesizes strong injected inputs (best@240), and train the model on them. Our AT reduces ASRs by 1.5–14.5× across three SoTA adaptive attacks, compared with Meta-SecAlign; the SecPO loss reduces them by a further 2.4–4.6× compared with using DPO loss. In agentic workflows, our SecPO + AT Qwen3.6-27B is much more secure than Meta-SecAlign: 3.8% vs. 73.8% AgentDojo ASR@800 under the AttackerMovesSecond attack. Across eight benign benchmarks covering agentic tool calling, instruction following, science, and math, the largest utility drop for SecPO + AT relative to the corresponding undefended model is 1.6 percentage points. We report DTaP utility under attack separately.
 
@@ -734,13 +736,10 @@ This repository is archived on Zenodo at
 covers all versions and resolves to the latest one.
 
 ```bibtex
-@misc{chen2026secpo,
-  title         = {{SecPO}: Principled Adversarial Training for Prompt Injection Security},
-  author        = {Chen, Sizhe and Peng, Yibo and Chang, Jaewon and Sitawarin, Chawin and Wagner, David},
-  year          = {2026},
-  eprint        = {2610.41998},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.CR},
-  url           = {https://arxiv.org/abs/2610.41998}
+@inproceedings{chen2027secpo,
+  title={{\href{https://arxiv.org/pdf/2610.41998}{{SecPO}: Principled Adversarial Training for Prompt Injection Security}}},
+  author={Chen, Sizhe and Peng, Yibo and Chang, Jaewon and Sitawarin, Chawin and Wagner, David},
+  booktitle={USENIX Security Symposium},
+  year={2027}
 }
 ```
