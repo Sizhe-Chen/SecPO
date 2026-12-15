@@ -55,5 +55,6 @@ published.
 - [ ] Build the source archive with `git archive`, inspect its headers and file
       list, extract it into a fresh directory, and rerun all audits there.
 - [ ] Do not include the submission PDF, proprietary prompts/provider clients,
-      GCG, baselines, ablations, instruction-hierarchy experiments, temporary
-      scripts, checkpoints, or generated experimental state.
+      baselines, ablations, instruction-hierarchy experiments, temporary
+      scripts, checkpoints, or generated experimental state. (GCG is now
+      intentionally included under `gcg_agentdojo/`.)
