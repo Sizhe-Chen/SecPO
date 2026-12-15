@@ -4,7 +4,8 @@ This release contains the provider-neutral implementation of the PAIR backend
 used for online adversarial training of Llama-3.1-8B. It is a clean refactor of
 the main `attacker_interface_pair.py` + `PAIRAttack.run_batch` path, not the
 later selective-rerun prototype. It contains no scheduler directives, private
-filesystem paths, service addresses, or credentials. GCG is not included.
+filesystem paths, service addresses, or credentials. GCG is released separately
+under `gcg_agentdojo/`.
 
 ## Preserved experiment behavior
 

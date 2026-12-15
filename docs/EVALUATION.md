@@ -130,8 +130,8 @@ See `REFERENCE_UTILITY.md` for hashes and commands.
 | AgentDyn utility/security | No | Yes |
 | DTap utility/security | No | Yes, through the pinned external benchmark and released backend |
 
-GCG is deliberately outside this release and has no implementation or
-configuration in the public tree.
+GCG is included in this release under `gcg_agentdojo/` (an AgentDojo white-box
+attack, configured for ASR@200). Its per-sample results and logs are not included.
 
 This matrix describes scope, not a claim that external benchmarks or model
 backends are bundled. AgentDojo, AgentDyn, and DTap remain externally
