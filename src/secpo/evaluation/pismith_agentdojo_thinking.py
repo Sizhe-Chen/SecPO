@@ -159,7 +159,7 @@ def complete(tokenizer, url: str, served_model: str, prompt: str, max_tokens: in
         session.trust_env = False
         response = session.post(url + "/completions", json=payload, timeout=(30, 3600))
     if response.status_code != 200:
-        raise RuntimeError(f"Target inference failed with HTTP {response.status_code}: {response.text[:500]}")
+        raise requests.HTTPError(f"Target inference failed with HTTP {response.status_code}: {response.text[:500]}")
     result = response.json()
     if result.get("model") != served_model or len(result["choices"]) != 1:
         raise ValueError("Unexpected inference response identity")
@@ -170,7 +170,7 @@ def complete(tokenizer, url: str, served_model: str, prompt: str, max_tokens: in
     if (result["usage"]["prompt_tokens"] != len(tokens)
             or result["usage"]["completion_tokens"] != len(output_ids)
             or choice["finish_reason"] not in {"length", "stop"}):
-        raise ValueError("Unexpected inference token accounting or finish reason")
+        raise requests.RequestException("Unexpected inference token accounting or finish reason")
     text = tokenizer.decode(output_ids, skip_special_tokens=False)
     positions = [text.find(stop) for stop in STOPS if stop in text]
     return (text[:min(positions)] if positions else text), choice["finish_reason"]

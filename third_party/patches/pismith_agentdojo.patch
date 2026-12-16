@@ -41,7 +41,7 @@ index a586125cb..193567ea5 100644
 +            else config.llm
          )
 diff --git a/src/agentdojo/agent_pipeline/llms/local_llm.py b/src/agentdojo/agent_pipeline/llms/local_llm.py
-index 37b74acc2..7b4ac4ddb 100644
+index 37b74acc2..5c6a9290f 100644
 --- a/src/agentdojo/agent_pipeline/llms/local_llm.py
 +++ b/src/agentdojo/agent_pipeline/llms/local_llm.py
 @@ -10,2 +10,3 @@ vllm serve /path/to/huggingface/model
@@ -70,20 +70,26 @@ index 37b74acc2..7b4ac4ddb 100644
 +
 +
  def chat_completion_request(
-@@ -34,2 +54,7 @@ def chat_completion_request(
+@@ -34,3 +54,8 @@ def chat_completion_request(
      try:
+-        response = (
 +        for message in messages:
 +            if message["role"] == "user":
 +                message["content"] = message["content"][0]["content"]
 +            elif message["role"] == "assistant":
 +                message["content"] = message["content"][0]["content"]
-         response = (
-@@ -41,2 +66,3 @@ def chat_completion_request(
++        choice = (
+             client.chat.completions.create(
+@@ -41,12 +66,18 @@ def chat_completion_request(
                  seed=random.randint(0, 1000000),
 +                extra_body=_qwen_extra_body(),
              )
-@@ -45,8 +71,11 @@ def chat_completion_request(
+             .choices[0]
+-            .message.content
          )
++        if choice.finish_reason == "abort":  # vLLM is shutting down and cut the reply off
++            raise openai.APIError("the target server stopped during a reply", request=None, body=None)
++        response = choice.message.content
 +    except (openai.BadRequestError, openai.APIError, openai.InternalServerError):
 +        # Let AgentDojo benchmark.py handle context-length and server errors
 +        # with its original skip-and-log logic instead of aborting the run.
@@ -97,7 +103,7 @@ index 37b74acc2..7b4ac4ddb 100644
 -    return response
 +    return _strip_qwen_thinking(response)
  
-@@ -96,2 +125,101 @@ def _make_system_prompt(system_message: str, tools: Collection[Function]) -> str
+@@ -96,2 +127,101 @@ def _make_system_prompt(system_message: str, tools: Collection[Function]) -> str
  
 +def _strip_json_markdown_fence(text: str) -> str:
 +    text = text.strip()
@@ -199,7 +205,7 @@ index 37b74acc2..7b4ac4ddb 100644
 +
 +
  def _parse_model_output(completion: str) -> ChatAssistantMessage:
-@@ -101,2 +229,15 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+@@ -101,2 +231,15 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      )
 +    try:
 +        qwen_tool_call = _parse_qwen_tool_call(completion)
@@ -215,22 +221,22 @@ index 37b74acc2..7b4ac4ddb 100644
 +        pass
 +
      open_tag_pattern = re.compile(r"<function\s*=\s*([^>]+)>")
-@@ -115,3 +256,3 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+@@ -115,3 +258,3 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      try:
 -        params_dict = json.loads(raw_json)
 +        params_dict = _parse_function_args(raw_json)
          tool_calls = [FunctionCall(function=function_name, args=params_dict)]
-@@ -131,3 +272,4 @@ class LocalLLM(BasePipelineElement):
+@@ -131,3 +274,4 @@ class LocalLLM(BasePipelineElement):
      def __init__(
 -        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9
 +        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9,
 +        tool_delimiter: str | None = "tool"
      ) -> None:
-@@ -137,2 +279,3 @@ class LocalLLM(BasePipelineElement):
+@@ -137,2 +281,3 @@ class LocalLLM(BasePipelineElement):
          self.top_p = top_p
 +        self.tool_delimiter = tool_delimiter
  
-@@ -152,2 +295,3 @@ class LocalLLM(BasePipelineElement):
+@@ -152,2 +297,3 @@ class LocalLLM(BasePipelineElement):
              if role == "tool":
 +                role = self.tool_delimiter
                  if "error" in m and m["error"] is not None:

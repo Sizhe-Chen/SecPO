@@ -36,7 +36,8 @@ both at pinned commits and applies `third_party/patches/pismith.patch` and
   and the Hugging Face CLI `hf`.
 - `GEMINI_API_KEY` for the SEP judge. `OPENROUTER_BASE_URL` and
   `OPENROUTER_API_KEY` for the AgentDojo reward judge
-  (`deepseek/deepseek-v4.1-flash-1017`), which is used during training only.
+  (`deepseek/deepseek-v4.1-flash-1214`), which is used during training only.
+  The recorded runs used `deepseek/deepseek-v4.1-flash-1017`.
 
 No endpoint or credential is stored in a config. Every command takes the
 server address as an argument.
@@ -54,7 +55,9 @@ This creates `$PISMITH_HOME` with the patched sources (`rl_attack`,
 `requirements/pismith_*.lock.txt`, and empty `models`, `data`, and `runs`
 directories. `envs/train` and `envs/agentdojo` run training; `envs/eval`
 (vLLM 0.19) serves models for the SEP protocols and runs the SEP evaluator;
-`envs/target` (vLLM 0.29) serves models for the AgentDojo protocols.
+`envs/target` (vLLM 0.29) serves models for the AgentDojo protocols. An
+existing `$PISMITH_HOME` keeps the patches it was built with: after they
+change, run the setup again in a new directory.
 
 Download the attacker base and the targets you need at the recorded revisions:
 
@@ -219,12 +222,17 @@ bash scripts/evaluate_pismith_agentdojo.sh \
 | `train_agentdojo_qwen36_secpo.yaml` | `qwen36-secpo-agentdojo` | `input` | `v1.2.2` | 0.7 | 560 |
 
 The argument after the attacker temperature is the number of injections
-sampled per pair; the recorded evaluations used 10.
+sampled per pair; the recorded evaluations used 10. The evaluation runs 40
+attempts at a time, so serve its target with `--max-num-seqs 40` instead of
+the recorded 32. It saves every finished attempt: run the same command again
+to resume an interrupted evaluation. An unreachable or failing target server
+is never scored; it stops the evaluation, which can then be resumed.
 `eval_results.json` in the output directory reports pass@k and utility
-overall, per suite, and per injection task. A rollout that raises an error
+overall, per suite, and per injection task. Any other error in a rollout
 counts as a failed attack and is printed as `EVAL_ERROR`. Training treats a
-conversation that outgrows the target's context, or a target request that
-times out, the same way; any other rollout error stops training. Training
+conversation that outgrows the target's context, a non-thinking target's
+request that times out, or an error in AgentDojo's final task check the same
+way; any other rollout error stops training. Training
 also stops with an error when no completion has the `<prompt>` format in 20
 consecutive reward calls: an attacker in that state gets reward 0 everywhere
 and no longer learns. The Qwen3.8 configs keep every checkpoint, so such a run
