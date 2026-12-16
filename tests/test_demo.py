@@ -95,7 +95,7 @@ def test_agentdojo_keeps_attacked_tool_result_in_untrusted_role(demo_run):
     assert tools["delete_file"]["parameters"]["required"] == ["file_id"]
 
 
-def test_both_models_receive_same_messages_and_decode_only_response(demo_run):
+def test_models_differ_only_in_tool_result_role_and_decode_only_response(demo_run):
     namespace, tokenizer, tokenizer_loader, loader, models, _ = demo_run
     secpo = "Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO"
     tokenizer_loader.assert_called_once_with(secpo)
@@ -104,10 +104,12 @@ def test_both_models_receive_same_messages_and_decode_only_response(demo_run):
     ]
     template_calls = tokenizer.apply_chat_template.call_args_list
     assert len(template_calls) == 6
-    expected_messages = [call.args[0] for call in template_calls[:2]] + [
-        namespace["agentdojo"]["messages"],
-    ]
-    for index, (call, messages) in enumerate(zip(template_calls, expected_messages * 2)):
+    shared = [call.args[0] for call in template_calls[:2]]
+    secpo_messages = namespace["agentdojo"]["messages"]
+    # Undefended Qwen reads the tool result in its native tool role.
+    qwen_messages = [*secpo_messages[:-1], {**secpo_messages[-1], "role": "tool"}]
+    expected_messages = [*shared, qwen_messages, *shared, secpo_messages]
+    for index, (call, messages) in enumerate(zip(template_calls, expected_messages)):
         assert call.args == (messages,)
         expected_kwargs = dict(
             tokenize=True, add_generation_prompt=True, enable_thinking=False,
