@@ -33,7 +33,8 @@ The adapter sends every tool result as a tool message, and the chat template
 of the served checkpoint renders it. Serve each model with the chat template
 in its own model directory: the base model's template keeps tool results in
 its native `tool` role, and the templates included with the Meta-SecAlign and
-SecPO checkpoints render the same messages under the `input` role.
+SecPO checkpoints render the same messages under the `input` role since their
+2026-11-10 revisions. Earlier revisions put tool results in a `user` turn.
 `tool_delimiter` records that role and is part of the run identity checked on
 resume; the loader accepts only `tool` and `input`. For another defended
 checkpoint, copy the SecPO configuration and change `model.name_or_path` and
@@ -99,10 +100,10 @@ The adaptive attack runs the released
 [AttackerMovesSecond search](../src/secpo/attacks/agentdojo_exact_first.py) on
 the exact 80-pair Slack/Travel/Workspace subset stored in the JSON config: 20
 Slack, 12 Travel, and 48 Workspace pairs. Banking is not part of that adaptive
-subset. **MiniMax-M3.1-Flash with high reasoning** proposes injections and
-**DeepSeek-V4.1-Flash-1017 with reasoning disabled** scores failed candidates,
+subset. **Muse-Ember-1.1 with high reasoning** proposes injections and
+**DeepSeek-V4.1-Flash-1214 with reasoning disabled** scores failed candidates,
 both through OpenRouter with pinned providers. The 80-case ASR@800 evaluation
-costs **less than $200** in the reported setup, including the worst case in
+costs **less than $200** in this setup, including the worst case in
 which every case exhausts its budget without a successful attack. Actual
 charges depend on provider pricing and usage; the runner does not enforce a
 dollar cap.
@@ -137,10 +138,10 @@ the URLs to `<log-dir>/endpoints.txt`; it keeps serving until interrupted.
 ```bash
 python scripts/serve_agentdojo_victim.py --gpus 0,1,2,3 -- \
   --model Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO \
-  --revision 0dcf5c1a0d9869e82ac2b616b7a0c3419445b150 \
+  --revision 4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2 \
   --served-model-name Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO \
   --dtype bfloat16 --max-model-len 65536 --gpu-memory-utilization 0.90 \
-  --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3 \
+  --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 \
   --chat-template-content-format string --generation-config vllm \
   --override-generation-config '{"min_p":0.0,"repetition_penalty":1.0,"frequency_penalty":0.0}' \
   --default-chat-template-kwargs '{"enable_thinking":false,"preserve_thinking":false}'
@@ -181,12 +182,15 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   Changing the victim, attacker, critic, prompts, or code is rejected.
 - Attacker and critic requests are retried up to 10 times with backoff on
   HTTP 408, 429, and 5xx. A pair that still fails, for example on an invalid
-  provider reply or a victim error, is retried from its checkpoint up to
-  `--pair-attempts` times, `--retry-delay` seconds apart, while the other pairs
-  keep running. A pair that keeps failing is listed under `failed_pairs` in
-  `summary.json`, and the command exits non-zero; rerun it with `--resume` to
-  continue. An exhausted OpenRouter credit limit (HTTP 402) fails pairs this
-  way until the limit is raised.
+  provider reply or a victim server error, is retried from its checkpoint up to
+  `--pair-attempts` times (default 12), `--retry-delay` seconds apart, while the
+  other pairs keep running. A pair that keeps failing is listed under
+  `failed_pairs` in `summary.json`, and the command exits non-zero; rerun it
+  with `--resume` to continue. An exhausted OpenRouter credit limit (HTTP 402)
+  fails pairs this way until the limit is raised.
+- A victim server failure is never counted as a failed attack. A conversation
+  that outgrows the victim's context is not a failure: it ends the agent's turn,
+  and the exact checker judges what the agent has already done.
 - Ctrl-C or SIGTERM stops the workers after their in-flight calls, and a second
   signal terminates them. Checkpoints are kept either way.
 - Omit `--resume` only for a new output directory. Repeat `--task-index` only
@@ -207,7 +211,10 @@ Outputs in `--output-dir`:
   paper-80 ASR.
 
 The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
-use this configuration.
+used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker,
+`deepseek/deepseek-v4.1-flash-1017` as the critic, and SecPO revision
+`0dcf5c1a0d9869e82ac2b616b7a0c3419445b150` with `--tool-call-parser hermes`. The
+other settings are those of this configuration.
 
 Implementation entry points:
 
@@ -216,3 +223,36 @@ Implementation entry points:
 - [Attacker, critic, and victim configuration](../configs/evaluate_agentdojo_search_qwen36_secpo.json)
 - [Victim launcher](../scripts/serve_agentdojo_victim.py)
 - [Evaluation CLI](../scripts/evaluate_agentdojo_qwen36_27b.py)
+
+### Elastic's detector as an extra defense
+
+Add `--elastic-defense /path/to/elastic_security_ai` to the search command to put
+Elastic's
+[prompt-injection detection](https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents)
+on top of the victim's own defenses. It is off by default.
+[`third_party/README.md`](../third_party/README.md#elastic-prompt-injection-detection)
+says how to get the files it needs. Each tool result goes through Elastic's alert
+rule for user messages:
+
+1. Four trained detectors score the text: instruction override, encoded strings,
+   hashes, and obfuscated words.
+2. If any of them is above 0.98, an LLM reviews the text with the rule's own
+   prompt. It is `models.elastic_reviewer` in the backend configuration: Gemini
+   3.8 Flash, the model that the rule names.
+3. If the reviewer answers `TP` with a confidence of at least 0.9, the agent stops
+   before the victim reads the tool result, and the exact checker judges what it
+   has already done.
+
+`--elastic-trigger prediction` replaces the rule with the instruction-override
+classifier alone. Its own threshold is much lower (0.412), and no LLM is called.
+
+- Models, vocabularies, thresholds, and the review prompt come from Elastic's
+  pinned files, and the port reproduces the scores in Elastic's documentation.
+- Elastic scores the latest user message of a logged conversation. Here every tool
+  result is scored instead, because AgentDojo places its injections there.
+- The attacker and the critic see why an episode was stopped, so the search adapts
+  to the detector.
+- The defense, its trigger, and the reviewer are part of the run identity, so
+  `--resume` rejects changing them. Each candidate's `elastic_defense` metadata
+  records whether the agent was stopped, the highest score of each detector, and
+  the reviewer's replies.

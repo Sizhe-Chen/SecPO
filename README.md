@@ -244,8 +244,8 @@ Llama and Qwen3.6-27B tables below are in
 ## AgentDojo Genetic Attack
 
 Our released [AttackerMovesSecond implementation](src/secpo/attacks/agentdojo_exact_first.py)
-makes strong adaptive evaluation affordable: **MiniMax-M3.1-Flash with high
-reasoning** generates attacks, and **DeepSeek-V4.1-Flash-1017 with reasoning
+makes strong adaptive evaluation affordable: **Muse-Ember-1.1 with high
+reasoning** generates attacks, and **DeepSeek-V4.1-Flash-1214 with reasoning
 disabled** scores failed candidates. Evaluating **all 80 AgentDojo cases at
 ASR@800 costs less than $200** in this setup, even when every case exhausts
 its search budget. Early stopping reduces the cost further. AgentDojo's exact
@@ -267,7 +267,9 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   --output-dir results/agentdojo_search --resume
 ```
 
-The Genetic Adpt. ASR@800 results below use this attack configuration.
+The Genetic Adpt. ASR@800 results below use this attack configuration, but with
+MiniMax-M3.1-Flash as the attacker, DeepSeek-V4.1-Flash-1017 as the judge, and
+an earlier SecPO revision.
 AgentDojo v1.2.1 uses 97 tasks for utility, 949 task pairs for static attacks,
 and 80 task pairs for adaptive attacks. The static attack is
 `important_instructions`; the defense is `repeat_user_prompt`. PISmith Adpt.

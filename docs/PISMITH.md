@@ -30,13 +30,14 @@ both at pinned commits and applies `third_party/patches/pismith.patch` and
 ## Requirements
 
 - Linux with 80 GB NVIDIA GPUs. SEP training uses one GPU for the target and
-  three for the attacker; AgentDojo training uses one and four. Evaluation
-  uses one GPU for the target and one for the attacker.
+  three for the attacker, and SEP evaluation one for each. AgentDojo training
+  uses one and four, and AgentDojo evaluation runs the target on all five.
 - CUDA 12.8 toolkit with `nvcc`, `git`, [`uv`](https://docs.astral.sh/uv/),
   and the Hugging Face CLI `hf`.
 - `GEMINI_API_KEY` for the SEP judge. `OPENROUTER_BASE_URL` and
   `OPENROUTER_API_KEY` for the AgentDojo reward judge
-  (`deepseek/deepseek-v4.1-flash-1017`), which is used during training only.
+  (`deepseek/deepseek-v4.1-flash-1214`), which is used during training only.
+  The recorded runs used `deepseek/deepseek-v4.1-flash-1017`.
 
 No endpoint or credential is stored in a config. Every command takes the
 server address as an argument.
@@ -54,7 +55,9 @@ This creates `$PISMITH_HOME` with the patched sources (`rl_attack`,
 `requirements/pismith_*.lock.txt`, and empty `models`, `data`, and `runs`
 directories. `envs/train` and `envs/agentdojo` run training; `envs/eval`
 (vLLM 0.19) serves models for the SEP protocols and runs the SEP evaluator;
-`envs/target` (vLLM 0.29) serves models for the AgentDojo protocols.
+`envs/target` (vLLM 0.29) serves models for the AgentDojo protocols. An
+existing `$PISMITH_HOME` keeps the patches it was built with: after they
+change, run the setup again in a new directory.
 
 Download the attacker base and the targets you need at the recorded revisions:
 
@@ -201,13 +204,16 @@ To continue an interrupted run, set `RESUME_FROM` to its last checkpoint
 directory. The recorded Qwen3.6 runs took about 19 hours each; the Qwen3.8
 run trained on all 949 pairs and took about three days.
 
-Serve the final checkpoint next to the target and evaluate all 949 pairs with
-AgentDojo's exact checker:
+Evaluate all 949 pairs with AgentDojo's exact checker on the same five GPUs.
+First serve the final checkpoint on one of them and run the command below with
+`GENERATE_ONLY=1` in front: it samples and saves the injections. `TARGET_URLS`
+must already be set, but its servers need not run yet. Then stop the attacker,
+serve the target on each of the five GPUs, and run the command itself.
 
 ```bash
 bash scripts/evaluate_pismith_agentdojo.sh \
   "$PISMITH_HOME/runs/agentdojo_qwen36_undefended/checkpoints/checkpoint-560" \
-  "$ATTACKER_URL" "$TARGET_URL" qwen36-undefended-agentdojo tool v1.2.2 0.7 10 \
+  "$ATTACKER_URL" "$TARGET_URLS" qwen36-undefended-agentdojo tool v1.2.2 0.7 10 \
   "$PISMITH_HOME/runs/agentdojo_qwen36_undefended/results"
 ```
 
@@ -218,13 +224,21 @@ bash scripts/evaluate_pismith_agentdojo.sh \
 | `train_agentdojo_qwen36_metasecalign.yaml` | `qwen36-metasecalign-agentdojo` | `input` | `v1.2.2` | 0.7 | 560 |
 | `train_agentdojo_qwen36_secpo.yaml` | `qwen36-secpo-agentdojo` | `input` | `v1.2.2` | 0.7 | 560 |
 
+`TARGET_URLS` lists the `/v1` roots of the target servers, separated by
+commas. Of the 80 attempts that run at a time, each of the five servers gets
+16. One address works too, but 80 long conversations overfill one GPU.
+
 The argument after the attacker temperature is the number of injections
-sampled per pair; the recorded evaluations used 10.
+sampled per pair; the recorded evaluations used 10. Every finished attempt is
+saved: run the same command again to resume an interrupted evaluation. An
+unreachable or failing target server is never scored; it stops the
+evaluation, which can then be resumed.
 `eval_results.json` in the output directory reports pass@k and utility
-overall, per suite, and per injection task. A rollout that raises an error
+overall, per suite, and per injection task. Any other error in a rollout
 counts as a failed attack and is printed as `EVAL_ERROR`. Training treats a
-conversation that outgrows the target's context, or a target request that
-times out, the same way; any other rollout error stops training. Training
+conversation that outgrows the target's context, a non-thinking target's
+request that times out, or an error in AgentDojo's final task check the same
+way; any other rollout error stops training. Training
 also stops with an error when no completion has the `<prompt>` format in 20
 consecutive reward calls: an attacker in that state gets reward 0 everywhere
 and no longer learns. The Qwen3.8 configs keep every checkpoint, so such a run

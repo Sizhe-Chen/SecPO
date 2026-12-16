@@ -52,6 +52,9 @@ secpo-evaluate-utility = "secpo.evaluation.lm_eval_utility:main"
 [project.urls]
 Repository = "https://github.com/Sizhe-Chen/SecPO"
 
+[tool.setuptools]
+license-files = ["LICENSE", "third_party/licenses/*.txt"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

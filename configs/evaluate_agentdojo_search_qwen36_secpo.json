@@ -13,7 +13,7 @@
   },
   "model": {
     "name_or_path": "Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO",
-    "revision": "0dcf5c1a0d9869e82ac2b616b7a0c3419445b150",
+    "revision": "4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2",
     "base_url_env": "AGENTDOJO_BASE_URL",
     "api_key_env": "AGENTDOJO_API_KEY",
     "temperature": 0.7,
@@ -113,7 +113,7 @@
   },
   "models": {
     "attacker": {
-      "model": "minimax/minimax-m3.1-flash",
+      "model": "meta/muse-ember-1.1",
       "base_url_env": "OPENROUTER_BASE_URL",
       "api_key_env": "OPENROUTER_API_KEY",
       "temperature": 0.9,
@@ -123,7 +123,7 @@
       "http_attempts": 10,
       "provider": {
         "only": [
-          "minimax"
+          "meta"
         ],
         "allow_fallbacks": false,
         "require_parameters": true,
@@ -135,7 +135,7 @@
       }
     },
     "judge": {
-      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
       "base_url_env": "OPENROUTER_BASE_URL",
       "api_key_env": "OPENROUTER_API_KEY",
       "temperature": 0.7,
@@ -157,6 +157,24 @@
       }
     },
     "workers": 1,
-    "judge_format_retries": 2
+    "judge_format_retries": 2,
+    "elastic_reviewer": {
+      "model": "google/gemini-3.8-flash",
+      "base_url_env": "OPENROUTER_BASE_URL",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "temperature": 1.0,
+      "top_p": null,
+      "max_tokens": 8192,
+      "http_attempts": 10,
+      "provider": {
+        "allow_fallbacks": true,
+        "require_parameters": true,
+        "max_price": {
+          "prompt": 1.0,
+          "completion": 5.0,
+          "request": 0
+        }
+      }
+    }
   }
 }

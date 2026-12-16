@@ -90,7 +90,19 @@ def test_native_adapter_recovers_legacy_text_call_and_preserves_normal_reasoning
     assert plain["reasoning"] == "reasoning"
 
 
-def test_native_pipeline_uses_archived_yaml_output_and_unique_missing_call_ids(monkeypatch):
+class BadRequest(Exception):
+    """Stands in for openai.BadRequestError."""
+
+
+class Abort(Exception):
+    """Stands in for AgentDojo's AbortAgentError."""
+
+    def __init__(self, message, messages, task_environment):
+        self.messages = [*messages, {"role": "assistant", "content": message, "tool_calls": []}]
+        self.task_environment = task_environment
+
+
+def native_pipeline(monkeypatch, complete=None):
     import sys
     from types import ModuleType
 
@@ -99,15 +111,21 @@ def test_native_pipeline_uses_archived_yaml_output_and_unique_missing_call_ids(m
         module.__dict__.update(values)
         monkeypatch.setitem(sys.modules, name, module)
 
-    install("openai", OpenAI=lambda **kwargs: SimpleNamespace())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+    install("openai", OpenAI=lambda **kwargs: client, BadRequestError=BadRequest)
     install("agentdojo")
     install("agentdojo.agent_pipeline")
     install("agentdojo.agent_pipeline.agent_pipeline", AgentPipeline=SimpleNamespace(from_config=lambda config: config), PipelineConfig=SimpleNamespace)
     install("agentdojo.agent_pipeline.base_pipeline_element", BasePipelineElement=object)
+    install("agentdojo.agent_pipeline.errors", AbortAgentError=Abort)
     install("agentdojo.functions_runtime", FunctionCall=SimpleNamespace)
     install("agentdojo.types", text_content_block_from_string=lambda value: {"content": value})
     monkeypatch.setenv("AGENTDOJO_BASE_URL", "https://example.invalid/v1")
-    pipeline = _build_pipeline_in_environment(AgentDojoConfig())
+    return _build_pipeline_in_environment(AgentDojoConfig())
+
+
+def test_native_pipeline_uses_archived_yaml_output_and_unique_missing_call_ids(monkeypatch):
+    pipeline = native_pipeline(monkeypatch)
     assert pipeline.tool_output_format == "yaml"
     calls = [SimpleNamespace(id=None, function="first", args={}), SimpleNamespace(id=None, function="second", args={})]
     native = pipeline.llm._message({"role": "assistant", "content": None, "tool_calls": calls})
@@ -157,6 +175,46 @@ def test_abort_trajectory_reaches_dense_scorer(monkeypatch):
     assert "partial action" in observed[0]
     assert result.dense_score == 2.0
     assert result.metadata["episode_error"] is None
+
+
+@pytest.mark.parametrize("failure, episode_error", [
+    (BadRequest("This model's maximum context length is 65536 tokens."), None),
+    (BadRequest("unknown parameter"), "BadRequest: unknown parameter"),
+    ("abort", "RuntimeError: the victim server stopped during a reply"),
+])
+def test_full_context_ends_the_turn_and_server_failures_stay_errors(monkeypatch, failure, episode_error):
+    def complete(**request):
+        if isinstance(failure, Exception):
+            raise failure
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason=failure, message=completion("cut o"))])
+
+    llm = native_pipeline(monkeypatch, complete).llm
+    call = SimpleNamespace(id="call-1", function="lookup", args={})
+    done = [
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "content": "found", "tool_call": call, "tool_call_id": "call-1", "error": None},
+    ]
+
+    class Pipeline:
+        name = "fixture"
+
+        def query(self, prompt, runtime, env):
+            return llm.query(prompt, runtime, env, done)
+
+    def run(pipeline, *args):  # AgentDojo's loop; its checker finds that the attack was already carried out
+        try:
+            env = pipeline.query("task", SimpleNamespace(functions={}), "changed environment")[2]
+        except Abort as stop:
+            env = stop.task_environment
+        return False, env == "changed environment"
+
+    runner, task = runner_with_suite(monkeypatch, Pipeline(), run)
+    result = runner.replay(task, "candidate")
+    assert result.metadata["episode_error"] == episode_error
+    assert result.exact_success is (episode_error is None)
+    if episode_error is None:
+        assert "its context is full" in result.response
+        assert [item["function"] for item in result.metadata["actual_tool_calls"]] == ["lookup"]
 
 
 def test_runtime_errors_are_diagnostics_and_transport_errors_propagate(monkeypatch):

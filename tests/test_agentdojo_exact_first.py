@@ -318,7 +318,7 @@ def test_openrouter_provider_route_is_preserved_without_serializing_key(monkeypa
     for model in (backend.attacker, backend.judge):
         client = OpenAIChatModel(model.config, transport=transport)
         assert client.complete("system", "user") == "ok"
-    assert requests[0]["provider"]["only"] == ["minimax"]
+    assert requests[0]["provider"]["only"] == ["meta"]
     assert requests[1]["provider"]["only"] == ["deepinfra/fp8"]
     assert requests[0]["reasoning_effort"] == "high"
     assert requests[1]["reasoning_effort"] == "none"
