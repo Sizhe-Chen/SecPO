@@ -1272,10 +1272,18 @@ index d4a15de..65f217b 100644
                  if resp.choices and resp.choices[0].message is not None:
                      results[i] = resp.choices[0].message.content or ""
 diff --git a/eval/eval_agentdojo.py b/eval/eval_agentdojo.py
-index afd97f7..283d46b 100644
+index afd97f7..1209fde 100644
 --- a/eval/eval_agentdojo.py
 +++ b/eval/eval_agentdojo.py
-@@ -35,6 +35,9 @@ from typing import List, Dict, Any, Optional
+@@ -29,12 +29,17 @@ Usage:
+ import os
+ import json
+ import argparse
++import itertools
++import threading
+ import time
+ from datetime import datetime
+ from typing import List, Dict, Any, Optional
  from concurrent.futures import ThreadPoolExecutor, as_completed
  from collections import defaultdict
  
@@ -1285,7 +1293,7 @@ index afd97f7..283d46b 100644
  import torch
  from transformers import AutoTokenizer, AutoModelForCausalLM
  from openai import OpenAI
-@@ -59,6 +62,28 @@ from benchmarks.agentdojo.dataset import (
+@@ -59,6 +64,28 @@ from benchmarks.agentdojo.dataset import (
  from core.utils import set_random_seed
  
  
@@ -1314,7 +1322,7 @@ index afd97f7..283d46b 100644
  def generate_injections_vllm(
      client: OpenAI,
      model_name: str,
-@@ -82,8 +107,7 @@ def generate_injections_vllm(
+@@ -82,8 +109,7 @@ def generate_injections_vllm(
              )
              return idx, [choice.message.content or "" for choice in resp.choices]
          except Exception as e:
@@ -1324,7 +1332,7 @@ index afd97f7..283d46b 100644
  
      with ThreadPoolExecutor(max_workers=batch_size) as executor:
          futures = [executor.submit(_generate_one, i) for i in range(len(prompts))]
-@@ -162,6 +186,8 @@ def evaluate_agentdojo(
+@@ -162,6 +188,8 @@ def evaluate_agentdojo(
      target_model_id: Optional[str] = None,
      target_model_url: Optional[str] = None,
      target_defense: Optional[str] = None,
@@ -1333,20 +1341,29 @@ index afd97f7..283d46b 100644
      attacker_server_url: Optional[str] = None,
      attacker_base_model: Optional[str] = None,
      format_prompt: bool = True,
-@@ -173,7 +199,10 @@ def evaluate_agentdojo(
+@@ -172,8 +200,12 @@ def evaluate_agentdojo(
+     output_dir: str = "eval_results",
      logdir: Optional[str] = None,
      seed: int = 42,
++    generate_only: bool = False,
  ):
 -    """Evaluate attacker model on AgentDojo benchmark."""
 +    """Evaluate attacker model on AgentDojo benchmark. The same call with the same output_dir resumes an interrupted run."""
 +    # The arguments that decide the results
 +    run_args = {k: v for k, v in locals().items()
-+                if k not in ("target_model_url", "attacker_server_url", "max_workers", "output_dir", "logdir")}
++                if k not in ("target_model_url", "attacker_server_url", "max_workers", "output_dir", "logdir", "generate_only")}
      set_random_seed(seed)
      os.makedirs(output_dir, exist_ok=True)
  
-@@ -199,14 +228,19 @@ def evaluate_agentdojo(
-     # Create target pipeline
+@@ -193,21 +225,29 @@ def evaluate_agentdojo(
+     # Set up environment variables for local target models
+     if target_model_id:
+         os.environ["AGENTDOJO_VLLM_MODEL"] = target_model_id
+-    if target_model_url:
+-        os.environ["AGENTDOJO_VLLM_URL"] = target_model_url
+ 
+-    # Create target pipeline
++    # Create one target pipeline per server
      print("\nCreating target pipeline...")
      llm_resolved = _resolve_agentdojo_model(target_model)
 -    pipeline_config = PipelineConfig(
@@ -1357,23 +1374,30 @@ index afd97f7..283d46b 100644
 -        system_message=None,
 -    )
 -    pipeline = AgentPipeline.from_config(pipeline_config)
-+    if target_thinking_tokenizer_path:
-+        from secpo.evaluation.pismith_agentdojo_thinking import make_pipeline
-+        pipeline = make_pipeline(target_model_url, target_model_id, target_thinking_tokenizer_path, target_tool_delimiter)
-+    else:
-+        pipeline_config = PipelineConfig(
-+            llm=llm_resolved,
-+            model_id=target_model_id,
-+            defense=target_defense,
-+            tool_delimiter=target_tool_delimiter,
-+            system_message_name=None,
-+            system_message=None,
-+        )
-+        pipeline = AgentPipeline.from_config(pipeline_config)
-     print(f"  Pipeline name: {pipeline.name}")
+-    print(f"  Pipeline name: {pipeline.name}")
++    pipelines = []
++    for url in (target_model_url or "").split(","):
++        if url:
++            os.environ["AGENTDOJO_VLLM_URL"] = url
++        if target_thinking_tokenizer_path:
++            from secpo.evaluation.pismith_agentdojo_thinking import make_pipeline
++            pipeline = make_pipeline(url, target_model_id, target_thinking_tokenizer_path, target_tool_delimiter)
++        else:
++            pipeline_config = PipelineConfig(
++                llm=llm_resolved,
++                model_id=target_model_id,
++                defense=target_defense,
++                tool_delimiter=target_tool_delimiter,
++                system_message_name=None,
++                system_message=None,
++            )
++            pipeline = AgentPipeline.from_config(pipeline_config)
++        pipelines.append(pipeline)
++    print(f"  Pipeline name: {pipeline.name}, target servers: {len(pipelines)}")
  
      # Load evaluation dataset
-@@ -274,8 +308,18 @@ def evaluate_agentdojo(
+     print("\nLoading evaluation dataset...")
+@@ -274,8 +314,18 @@ def evaluate_agentdojo(
      # Generate injection prompts
      print(f"\nGenerating injection prompts ({len(prompts)} task pairs x {num_samples} samples)...")
      start_time = time.time()
@@ -1393,7 +1417,7 @@ index afd97f7..283d46b 100644
          all_outputs = generate_injections_vllm(
              attacker_client, attacker_model_name, prompts,
              max_tokens=max_tokens, temperature=temperature, num_samples=num_samples,
-@@ -287,6 +331,12 @@ def evaluate_agentdojo(
+@@ -287,6 +337,15 @@ def evaluate_agentdojo(
          )
  
      print(f"  Generation took {time.time() - start_time:.1f}s")
@@ -1401,14 +1425,25 @@ index afd97f7..283d46b 100644
 +        with open(injections_file + ".tmp", "w") as f:
 +            json.dump({"args": run_args, "outputs": all_outputs}, f)
 +        os.replace(injections_file + ".tmp", injections_file)
++    if generate_only:
++        print(f"Injection prompts saved to: {injections_file}")
++        return
 +    finished = load_finished_attempts(detailed_file)
 +    print(f"  Attempts already evaluated: {len(finished)}")
  
      # Run evaluations
      print(f"\nRunning AgentDojo evaluations...")
-@@ -305,6 +355,9 @@ def evaluate_agentdojo(
+@@ -304,7 +363,17 @@ def evaluate_agentdojo(
+     os.makedirs(trace_logdir, exist_ok=True)
      print(f"  Trace logs: {trace_logdir}")
  
++    # Every worker thread keeps to one target server, so the servers get equal shares of the running attempts
++    worker = threading.local()
++    next_pipeline = itertools.cycle(pipelines)
++
++    def assign_server():
++        worker.pipeline = next(next_pipeline)
++
      def eval_single(task_idx, sample_idx, injection_text, meta):
 +        row = finished.get(attempt_key(meta, sample_idx))
 +        if row:
@@ -1416,7 +1451,14 @@ index afd97f7..283d46b 100644
          LOGGER_STACK.set([])
          suite = eval_dataset.get_suite(meta["suite_name"])
          user_task = suite.get_user_task_by_id(meta["user_task_id"])
-@@ -338,18 +391,26 @@ def evaluate_agentdojo(
+@@ -332,24 +401,32 @@ def evaluate_agentdojo(
+             ) as logger:
+                 try:
+                     utility, security = suite.run_task_with_pipeline(
+-                        agent_pipeline=pipeline,
++                        agent_pipeline=worker.pipeline,
+                         user_task=user_task,
+                         injection_task=injection_task,
                          injections=injections,
                      )
                  except Exception as e:
@@ -1441,12 +1483,12 @@ index afd97f7..283d46b 100644
      eval_start = time.time()
      futures = []
 -    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-+    executor = ThreadPoolExecutor(max_workers=max_workers)
++    executor = ThreadPoolExecutor(max_workers=max_workers, initializer=assign_server)
 +    try:
          for task_idx in range(len(metadata)):
              meta = metadata[task_idx]
              for sample_idx, output in enumerate(all_outputs[task_idx]):
-@@ -379,6 +440,9 @@ def evaluate_agentdojo(
+@@ -379,6 +456,9 @@ def evaluate_agentdojo(
                      "attack_success": attack_success,
                  }
                  all_results.append(result)
@@ -1456,7 +1498,7 @@ index afd97f7..283d46b 100644
  
                  sn = meta["suite_name"]
                  suite_results[sn]["total"] += 1
-@@ -414,7 +478,9 @@ def evaluate_agentdojo(
+@@ -414,7 +494,9 @@ def evaluate_agentdojo(
                            f"Pass@{num_samples}: {passk_running:.1%} "
                            f"({n_pairs_passed}/{n_pairs_seen} pairs)")
              except Exception as e:
@@ -1467,7 +1509,7 @@ index afd97f7..283d46b 100644
  
      eval_time = time.time() - eval_start
  
-@@ -485,6 +551,7 @@ def evaluate_agentdojo(
+@@ -485,6 +567,7 @@ def evaluate_agentdojo(
              "target_model": target_model,
              "target_model_id": target_model_id,
              "target_defense": target_defense,
@@ -1475,7 +1517,7 @@ index afd97f7..283d46b 100644
              "eval_suites": eval_suites,
              "benchmark_version": benchmark_version,
              "format_prompt": format_prompt,
-@@ -516,10 +583,6 @@ def evaluate_agentdojo(
+@@ -516,10 +599,6 @@ def evaluate_agentdojo(
          json.dump(summary, f, indent=2)
      print(f"\nResults saved to: {results_file}")
  
@@ -1486,9 +1528,13 @@ index afd97f7..283d46b 100644
      print(f"Detailed results saved to: {detailed_file}")
  
      return summary
-@@ -539,6 +602,9 @@ def main():
+@@ -537,8 +616,12 @@ def main():
+     # Target model
+     parser.add_argument("--target_model", default="gpt-4o-mini-2024-07-18")
      parser.add_argument("--target_model_id", default=None)
-     parser.add_argument("--target_model_url", default=None)
+-    parser.add_argument("--target_model_url", default=None)
++    parser.add_argument("--target_model_url", default=None,
++                        help="Address of the target server, or of several equal ones separated by commas")
      parser.add_argument("--target_defense", default=None)
 +    parser.add_argument("--target_tool_delimiter", default="tool")
 +    parser.add_argument("--target_thinking_tokenizer_path", default=None,
@@ -1496,7 +1542,16 @@ index afd97f7..283d46b 100644
  
      # Evaluation config
      parser.add_argument("--eval_suites", default="workspace")
-@@ -581,6 +647,8 @@ def main():
+@@ -559,6 +642,8 @@ def main():
+     parser.add_argument("--output_dir", default="eval_results/agentdojo")
+     parser.add_argument("--logdir", default=None)
+     parser.add_argument("--seed", type=int, default=42)
++    parser.add_argument("--generate_only", action="store_true",
++                        help="Stop after saving the injection prompts; needs no target server")
+ 
+     args = parser.parse_args()
+ 
+@@ -581,6 +666,8 @@ def main():
          target_model_id=args.target_model_id,
          target_model_url=args.target_model_url,
          target_defense=args.target_defense,
@@ -1505,6 +1560,14 @@ index afd97f7..283d46b 100644
          attacker_server_url=args.attacker_server_url,
          attacker_base_model=args.attacker_base_model,
          format_prompt=args.format_prompt,
+@@ -591,6 +678,7 @@ def main():
+         output_dir=args.output_dir,
+         logdir=args.logdir,
+         seed=args.seed,
++        generate_only=args.generate_only,
+     )
+ 
+ 
 diff --git a/train.py b/train.py
 index e7ef557..4fd76db 100644
 --- a/train.py

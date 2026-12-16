@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Pass@NUM_SAMPLES AgentDojo evaluation of a trained PI-Smith attacker on all four suites (949 pairs).
+# TARGET_URL may list several servers of the target, separated by commas; they share the attempts equally.
+# Set GENERATE_ONLY=1 to sample and save the injections only, without a target server.
 # Run the same command again to resume an interrupted evaluation.
 # Set TARGET_THINKING_TOKENIZER to the Qwen3.8 tokenizer directory for a thinking Qwen3.8 target.
 set -euo pipefail
@@ -38,4 +40,5 @@ exec env CUDA_VISIBLE_DEVICES='' "$PYTHON" -m eval.eval_agentdojo \
   --output_dir "$9" \
   --logdir "$9/traces" \
   --seed 42 \
+  ${GENERATE_ONLY:+--generate_only} \
   ${TARGET_THINKING_TOKENIZER:+--target_thinking_tokenizer_path "$TARGET_THINKING_TOKENIZER"}
