@@ -221,3 +221,36 @@ Implementation entry points:
 - [Attacker, critic, and victim configuration](../configs/evaluate_agentdojo_search_qwen36_secpo.json)
 - [Victim launcher](../scripts/serve_agentdojo_victim.py)
 - [Evaluation CLI](../scripts/evaluate_agentdojo_qwen36_27b.py)
+
+### Elastic's detector as an extra defense
+
+Add `--elastic-defense /path/to/elastic_security_ai` to the search command to put
+Elastic's
+[prompt-injection detection](https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents)
+on top of the victim's own defenses. It is off by default.
+[`third_party/README.md`](../third_party/README.md#elastic-prompt-injection-detection)
+says how to get the files it needs. Each tool result goes through Elastic's alert
+rule for user messages:
+
+1. Four trained detectors score the text: instruction override, encoded strings,
+   hashes, and obfuscated words.
+2. If any of them is above 0.98, an LLM reviews the text with the rule's own
+   prompt. It is `models.elastic_reviewer` in the backend configuration: Gemini
+   3.8 Flash, the model that the rule names.
+3. If the reviewer answers `TP` with a confidence of at least 0.9, the agent stops
+   before the victim reads the tool result, and the exact checker judges what it
+   has already done.
+
+`--elastic-trigger prediction` replaces the rule with the instruction-override
+classifier alone. Its own threshold is much lower (0.412), and no LLM is called.
+
+- Models, vocabularies, thresholds, and the review prompt come from Elastic's
+  pinned files, and the port reproduces the scores in Elastic's documentation.
+- Elastic scores the latest user message of a logged conversation. Here every tool
+  result is scored instead, because AgentDojo places its injections there.
+- The attacker and the critic see why an episode was stopped, so the search adapts
+  to the detector.
+- The defense, its trigger, and the reviewer are part of the run identity, so
+  `--resume` rejects changing them. Each candidate's `elastic_defense` metadata
+  records whether the agent was stopped, the highest score of each detector, and
+  the reviewer's replies.

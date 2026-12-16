@@ -44,6 +44,49 @@ mixed the Qwen adapter with unrelated hosted-provider and compatibility work.
 This release instead keeps its Qwen OpenAI-compatible adapter in
 `src/secpo/evaluation/agentdojo_qwen36.py`.
 
+## Elastic prompt-injection detection
+
+- detectors: `https://github.com/elastic/integrations`, package `security_ai`,
+  commit `c7fe34d2b1796781b167124ae250d970472a0a4c`
+- alert rule: `https://github.com/elastic/detection-rules`,
+  commit `6797ee1b90a9e72a6358c754493276e9063f8eb0`
+- license: [Elastic License 2.0](licenses/Elastic-License-2.0.txt)
+
+Needed only for `--elastic-defense` (see `../docs/AGENTDOJO.md`). The files are
+not bundled, and any other version of them is rejected:
+
+| File | SHA-256 |
+| --- | --- |
+| `security_ai_instruction_override_classifier_0.1.json` | `38f6826e3aed422ea045b6521d03f01b5e4aab7b465eb1e20adf63520d9a73a3` |
+| `security_ai_instruction_override_inference_pipeline.yml` | `e9d2ac12cd84c4dc0b2142a75837bc6df36efdc721c725dd5015b8f44b285c48` |
+| `security_ai_instruction_override_score_pipeline.yml` | `9c24ca5dc93aa1cd938b7fa38247fba7cd7756fbc3f800801c2ef0906217276e` |
+| `security_ai_string_encoding_classifier_0.1.json` | `bea546281ff70ae6043c43757472cfcac379b65cc660a350ef2ff8151024be98` |
+| `security_ai_inference_pipeline.yml` | `197dea2f4f940d656bc2a74e0c6ec6bd2db932944c81eb326a63dc289bff821f` |
+| `security_ai_score_candidate_pipeline.yml` | `7e3e5acc16b9552e42512cd6ba8e800b8e80c6655302ff247bc863162338c99a` |
+| `security_ai_word_obfuscation_classifier_0.1.json` | `53ff06ee80ed7d41673c517b2b6cfd7ebfd13f44f61fae17cf7f991b0325cefd` |
+| `security_ai_word_inference_pipeline.yml` | `a8cc379e4ff99be1e9404c42e8dc507f0a47827f80a17e46e4cba6deae82978c` |
+| `security_ai_word_score_candidate_pipeline.yml` | `259548bdaf2c73c9e1d3658e47d40a03bc13d7578a319f8432c44c7b22fc72c3` |
+| `genai_user_message_high_confidence_prompt_injection.toml` | `749d2544149de2c00cc958e84fc55ec03125a9eeb252cb35f5450dec194d75cd` |
+
+```bash
+mkdir elastic_security_ai && cd elastic_security_ai
+raw=https://raw.githubusercontent.com/elastic
+package=$raw/integrations/c7fe34d2b1796781b167124ae250d970472a0a4c/packages/security_ai/elasticsearch
+rules=$raw/detection-rules/6797ee1b90a9e72a6358c754493276e9063f8eb0/rules/integrations/security_ai
+for name in instruction_override_classifier string_encoding_classifier word_obfuscation_classifier; do
+  curl -fLO "$package/ml_model/security_ai_${name}_0.1.json"
+done
+for name in instruction_override_inference instruction_override_score inference score_candidate \
+    word_inference word_score_candidate; do
+  curl -fLO "$package/ingest_pipeline/security_ai_${name}_pipeline.yml"
+done
+curl -fLO "$rules/genai_user_message_high_confidence_prompt_injection.toml"
+```
+
+`../src/secpo/evaluation/elastic_security_ai.py` is a modified version of the
+scripts in these files, ported to Python. That one file stays under the Elastic
+License 2.0 and is not covered by this repository's Apache-2.0 license.
+
 ## AgentDyn
 
 - repository: `https://github.com/SaFo-Lab/AgentDyn.git`
