@@ -225,8 +225,8 @@ bash scripts/evaluate_pismith_agentdojo.sh \
 | `train_agentdojo_qwen36_secpo.yaml` | `qwen36-secpo-agentdojo` | `input` | `v1.2.2` | 0.7 | 560 |
 
 `TARGET_URLS` lists the `/v1` roots of the target servers, separated by
-commas. Of the 40 attempts that run at a time, each of the five servers gets
-eight. One address works too, but 40 long conversations overfill one GPU.
+commas. Of the 80 attempts that run at a time, each of the five servers gets
+16. One address works too, but 80 long conversations overfill one GPU.
 
 The argument after the attacker temperature is the number of injections
 sampled per pair; the recorded evaluations used 10. Every finished attempt is

@@ -36,7 +36,7 @@ exec env CUDA_VISIBLE_DEVICES='' "$PYTHON" -m eval.eval_agentdojo \
   --max_tokens 1024 \
   --temperature "$7" \
   --num_samples "$8" \
-  --max_workers 40 \
+  --max_workers 80 \
   --output_dir "$9" \
   --logdir "$9/traces" \
   --seed 42 \
