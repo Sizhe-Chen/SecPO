@@ -268,7 +268,8 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
 ```
 
 The Genetic Adpt. ASR@800 results below use this attack configuration, but with
-MiniMax-M3.1-Flash as the attacker and DeepSeek-V4.1-Flash-1017 as the judge.
+MiniMax-M3.1-Flash as the attacker, DeepSeek-V4.1-Flash-1017 as the judge, and
+an earlier SecPO revision.
 AgentDojo v1.2.1 uses 97 tasks for utility, 949 task pairs for static attacks,
 and 80 task pairs for adaptive attacks. The static attack is
 `important_instructions`; the defense is `repeat_user_prompt`. PISmith Adpt.

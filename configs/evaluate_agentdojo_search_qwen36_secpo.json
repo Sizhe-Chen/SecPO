@@ -13,7 +13,7 @@
   },
   "model": {
     "name_or_path": "Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO",
-    "revision": "0dcf5c1a0d9869e82ac2b616b7a0c3419445b150",
+    "revision": "4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2",
     "base_url_env": "AGENTDOJO_BASE_URL",
     "api_key_env": "AGENTDOJO_API_KEY",
     "temperature": 0.7,

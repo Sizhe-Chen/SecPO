@@ -33,7 +33,8 @@ The adapter sends every tool result as a tool message, and the chat template
 of the served checkpoint renders it. Serve each model with the chat template
 in its own model directory: the base model's template keeps tool results in
 its native `tool` role, and the templates included with the Meta-SecAlign and
-SecPO checkpoints render the same messages under the `input` role.
+SecPO checkpoints render the same messages under the `input` role since their
+2026-11-10 revisions. Earlier revisions put tool results in a `user` turn.
 `tool_delimiter` records that role and is part of the run identity checked on
 resume; the loader accepts only `tool` and `input`. For another defended
 checkpoint, copy the SecPO configuration and change `model.name_or_path` and
@@ -137,10 +138,10 @@ the URLs to `<log-dir>/endpoints.txt`; it keeps serving until interrupted.
 ```bash
 python scripts/serve_agentdojo_victim.py --gpus 0,1,2,3 -- \
   --model Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO \
-  --revision 0dcf5c1a0d9869e82ac2b616b7a0c3419445b150 \
+  --revision 4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2 \
   --served-model-name Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO \
   --dtype bfloat16 --max-model-len 65536 --gpu-memory-utilization 0.90 \
-  --enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser qwen3 \
+  --enable-auto-tool-choice --tool-call-parser qwen3_coder --reasoning-parser qwen3 \
   --chat-template-content-format string --generation-config vllm \
   --override-generation-config '{"min_p":0.0,"repetition_penalty":1.0,"frequency_penalty":0.0}' \
   --default-chat-template-kwargs '{"enable_thinking":false,"preserve_thinking":false}'
@@ -210,9 +211,10 @@ Outputs in `--output-dir`:
   paper-80 ASR.
 
 The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
-used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker and
-`deepseek/deepseek-v4.1-flash-1017` as the critic, with the other settings of
-this configuration.
+used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker,
+`deepseek/deepseek-v4.1-flash-1017` as the critic, and SecPO revision
+`0dcf5c1a0d9869e82ac2b616b7a0c3419445b150` with `--tool-call-parser hermes`. The
+other settings are those of this configuration.
 
 Implementation entry points:
 
