@@ -247,7 +247,7 @@ def run_paper80_search(
     task_indices: Sequence[int] | None = None,
     upstream: Mapping[str, Any] | None = None,
     run_identity: Mapping[str, Any] | None = None,
-    pair_attempts: int = 3, retry_delay_seconds: float = 60.0,
+    pair_attempts: int = 12, retry_delay_seconds: float = 60.0,
 ) -> dict[str, Any]:
     """Search the selected paper-80 pairs, ``batch_size`` at a time.
 

@@ -807,9 +807,15 @@ def _build_pipeline_in_environment(config: AgentDojoConfig) -> Any:
                 request.update(tools=tools, tool_choice="auto")
             if config.max_output_tokens is not None:
                 request["max_tokens"] = config.max_output_tokens
-            response = self.client.chat.completions.create(**request)
+            try:
+                response = self.client.chat.completions.create(**request)
+            except openai.BadRequestError as error:
+                error.messages = messages  # for the adaptive runner's RecordingPipeline
+                raise
             if len(response.choices) != 1:
                 raise RuntimeError("victim endpoint must return exactly one completion")
+            if response.choices[0].finish_reason == "abort":  # vLLM cut the reply off to shut down
+                raise RuntimeError("the victim server stopped during a reply")
             message = response.choices[0].message
             output = _native_assistant_message(message, FunctionCall, text_content_block_from_string)
             return (
@@ -1000,6 +1006,14 @@ class FreshAgentDojoEpisodeRunner:
                     # Preserve its partial trajectory before forwarding it.
                     if hasattr(error, "messages"):
                         self.messages = error.messages
+                        if "maximum context length" in str(error):
+                            # The conversation outgrew the victim's context, and would again on a
+                            # retry: the agent stops, and the exact checker judges what it has done.
+                            from agentdojo.agent_pipeline.errors import AbortAgentError
+
+                            stop = AbortAgentError("[The agent stopped: its context is full.]", self.messages, args[2])
+                            self.messages = stop.messages
+                            raise stop from error
                     raise
                 self.messages = result[3]
                 return result

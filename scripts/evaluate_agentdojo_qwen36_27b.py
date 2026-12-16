@@ -120,8 +120,8 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         help="Repeat to run a subset; omit to execute all 80 pairs.",
     )
-    adaptive.add_argument("--pair-attempts", type=int, default=3,
-                          help="tries per pair for provider or transport failures (default: 3)")
+    adaptive.add_argument("--pair-attempts", type=int, default=12,
+                          help="tries per pair for provider or victim server failures (default: 12)")
     adaptive.add_argument("--retry-delay", type=float, default=60.0,
                           help="seconds to wait before retrying a failed pair (default: 60)")
     adaptive.add_argument("--format-retry-rounds", type=int, default=15)

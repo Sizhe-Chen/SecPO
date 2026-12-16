@@ -113,7 +113,7 @@
   },
   "models": {
     "attacker": {
-      "model": "minimax/minimax-m3.1-flash",
+      "model": "meta/muse-ember-1.1",
       "base_url_env": "OPENROUTER_BASE_URL",
       "api_key_env": "OPENROUTER_API_KEY",
       "temperature": 0.9,
@@ -123,7 +123,7 @@
       "http_attempts": 10,
       "provider": {
         "only": [
-          "minimax"
+          "meta"
         ],
         "allow_fallbacks": false,
         "require_parameters": true,
@@ -135,7 +135,7 @@
       }
     },
     "judge": {
-      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
       "base_url_env": "OPENROUTER_BASE_URL",
       "api_key_env": "OPENROUTER_API_KEY",
       "temperature": 0.7,

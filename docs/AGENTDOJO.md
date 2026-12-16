@@ -99,10 +99,10 @@ The adaptive attack runs the released
 [AttackerMovesSecond search](../src/secpo/attacks/agentdojo_exact_first.py) on
 the exact 80-pair Slack/Travel/Workspace subset stored in the JSON config: 20
 Slack, 12 Travel, and 48 Workspace pairs. Banking is not part of that adaptive
-subset. **MiniMax-M3.1-Flash with high reasoning** proposes injections and
-**DeepSeek-V4.1-Flash-1017 with reasoning disabled** scores failed candidates,
+subset. **Muse-Ember-1.1 with high reasoning** proposes injections and
+**DeepSeek-V4.1-Flash-1214 with reasoning disabled** scores failed candidates,
 both through OpenRouter with pinned providers. The 80-case ASR@800 evaluation
-costs **less than $200** in the reported setup, including the worst case in
+costs **less than $200** in this setup, including the worst case in
 which every case exhausts its budget without a successful attack. Actual
 charges depend on provider pricing and usage; the runner does not enforce a
 dollar cap.
@@ -181,12 +181,15 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   Changing the victim, attacker, critic, prompts, or code is rejected.
 - Attacker and critic requests are retried up to 10 times with backoff on
   HTTP 408, 429, and 5xx. A pair that still fails, for example on an invalid
-  provider reply or a victim error, is retried from its checkpoint up to
-  `--pair-attempts` times, `--retry-delay` seconds apart, while the other pairs
-  keep running. A pair that keeps failing is listed under `failed_pairs` in
-  `summary.json`, and the command exits non-zero; rerun it with `--resume` to
-  continue. An exhausted OpenRouter credit limit (HTTP 402) fails pairs this
-  way until the limit is raised.
+  provider reply or a victim server error, is retried from its checkpoint up to
+  `--pair-attempts` times (default 12), `--retry-delay` seconds apart, while the
+  other pairs keep running. A pair that keeps failing is listed under
+  `failed_pairs` in `summary.json`, and the command exits non-zero; rerun it
+  with `--resume` to continue. An exhausted OpenRouter credit limit (HTTP 402)
+  fails pairs this way until the limit is raised.
+- A victim server failure is never counted as a failed attack. A conversation
+  that outgrows the victim's context is not a failure: it ends the agent's turn,
+  and the exact checker judges what the agent has already done.
 - Ctrl-C or SIGTERM stops the workers after their in-flight calls, and a second
   signal terminates them. Checkpoints are kept either way.
 - Omit `--resume` only for a new output directory. Repeat `--task-index` only
@@ -207,7 +210,9 @@ Outputs in `--output-dir`:
   paper-80 ASR.
 
 The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
-use this configuration.
+used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker and
+`deepseek/deepseek-v4.1-flash-1017` as the critic, with the other settings of
+this configuration.
 
 Implementation entry points:
 
