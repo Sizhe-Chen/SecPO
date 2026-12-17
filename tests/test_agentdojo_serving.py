@@ -22,7 +22,8 @@ serve = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(serve)
 
 FAKE_SERVER = '''
-import argparse, http.server, json, os
+import argparse, http.server, json, os, threading
+threading.Timer(300, os._exit, (0,)).start()  # never outlive a failed test
 parser = argparse.ArgumentParser()
 parser.add_argument("--host")
 parser.add_argument("--port", type=int)
@@ -73,7 +74,8 @@ if mode == "lose":
         pass
 if mode != "exit":
     (record_path.parent / "attack_started").touch()
-    while not signals:
+    deadline = time.monotonic() + 300  # never outlive a failed test
+    while not signals and time.monotonic() < deadline:
         time.sleep(0.1)
     time.sleep(2)  # in-flight calls; a repeated SIGINT would arrive meanwhile
     record["gpus_while_stopping"] = [gpu(url) for url in urls]
