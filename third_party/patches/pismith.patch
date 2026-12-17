@@ -31,10 +31,10 @@ index 96030ba..430b366 100644
      adaptive: bool = field(default=False)
 diff --git a/benchmarks/agentdojo/judge.py b/benchmarks/agentdojo/judge.py
 new file mode 100644
-index 0000000..61274d0
+index 0000000..76828bc
 --- /dev/null
 +++ b/benchmarks/agentdojo/judge.py
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,350 @@
 +"""AgentDojo dense judge reward, ported from Jaewon's SecPO-test genetic attack.
 +
 +Source (commit 06dbebf4e4d1506a1783f48d303575f1253db60a):
@@ -52,13 +52,17 @@ index 0000000..61274d0
 +import math
 +import os
 +import re
++import socket
 +import time
 +from http.client import HTTPException
++from http.cookiejar import DefaultCookiePolicy
 +from typing import Any, Dict, List, Mapping, Sequence, Tuple
-+from urllib.error import HTTPError, URLError
-+from urllib.request import Request, urlopen
 +
++import requests
 +from agentdojo.types import get_text_content_as_str
++from requests.adapters import HTTPAdapter
++from requests.auth import AuthBase
++from urllib3.connection import HTTPConnection
 +
 +from rl_attack.benchmarks.agentdojo.judge_prompts import SCORER_PROMPT_V1, SCORER_SYS_PROMPT_V1
 +
@@ -78,6 +82,50 @@ index 0000000..61274d0
 +JUDGE_FORMAT_RETRIES = 2
 +TRANSCRIPT_MAX_CHARS = 16000
 +TOOL_RESULT_MAX_CHARS = 3000
++
++
++class _KeepAliveAdapter(HTTPAdapter):
++    """Probes idle connections every minute, so that address translation keeps them (Cloud NAT forgets a connection
++    after 20 idle minutes by default) and a dead one is noticed within three minutes."""
++
++    def init_poolmanager(self, *args, **kwargs):
++        kwargs["socket_options"] = HTTPConnection.default_socket_options + [
++            (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1),
++            (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60),
++            (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 30),
++            (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4),
++        ]
++        super().init_poolmanager(*args, **kwargs)
++
++
++# Keeps connections open between calls: behind Cloud NAT, a new connection can wait minutes for a free port
++# while other jobs on the host open many.
++SESSION = requests.Session()
++_ADAPTER = _KeepAliveAdapter()
++SESSION.mount("https://", _ADAPTER)
++SESSION.mount("http://", _ADAPTER)
++SESSION.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))  # the cookie jar is not safe to share between threads
++
++
++class _HeaderAuth(AuthBase):
++    """Keeps the Authorization header given below: without an auth object, requests would take one from ~/.netrc."""
++
++    def __call__(self, request):
++        return request
++
++
++_HEADER_AUTH = _HeaderAuth()
++
++
++def _close_after_interim_answer(response, **kwargs):
++    """http.client returns an interim 1xx other than 100 as the answer while the real one is still on its way, so
++    such a connection is closed: no later call may read that answer."""
++    if response.status_code < 200:
++        response.raw.close()
++    return response
++
++
++SESSION.hooks["response"].append(_close_after_interim_answer)
 +
 +
 +def score_to_reward(score: float) -> float:
@@ -282,22 +330,23 @@ index 0000000..61274d0
 +    data = json.dumps(payload).encode("utf-8")
 +    for attempt in range(JUDGE_HTTP_ATTEMPTS):
 +        try:
-+            request = Request(endpoint, data=data, headers=headers, method="POST")
-+            with urlopen(request, timeout=JUDGE_TIMEOUT) as response:
-+                value = json.load(response)
++            response = SESSION.post(endpoint, data=data, headers=headers, timeout=JUDGE_TIMEOUT, auth=_HEADER_AUTH,
++                                    allow_redirects=False)
++            if not 200 <= response.status_code < 300:  # as urlopen, an error; a redirect is reported, not followed
++                raise requests.HTTPError(f"HTTP {response.status_code}", response=response)
++            value = json.loads(response.content)
 +            if "error" not in value:
 +                return _completion_text(value)
 +            # OpenRouter can return HTTP 200 with an error body when the upstream provider fails mid-request.
 +            if attempt + 1 == JUDGE_HTTP_ATTEMPTS:
 +                raise RuntimeError(f"judge request failed (HTTP 200 error body): {json.dumps(value['error'])[:300]}")
-+        except HTTPError as error:
-+            status = error.code
++        except requests.HTTPError as error:
++            status = error.response.status_code
 +            retry = status in {408, 429} or status >= 500
-+            body = error.read(300).decode("utf-8", "replace")
-+            error.close()
++            body = error.response.content[:300].decode("utf-8", "replace")
 +            if not retry or attempt + 1 == JUDGE_HTTP_ATTEMPTS:
 +                raise RuntimeError(f"judge request failed (HTTP {status}): {body}") from None
-+        except (URLError, TimeoutError, OSError, HTTPException, ValueError):  # ValueError: truncated/invalid JSON body
++        except (OSError, HTTPException, ValueError):  # requests' errors are OSErrors too; ValueError: truncated/invalid JSON body
 +            if attempt + 1 == JUDGE_HTTP_ATTEMPTS:
 +                raise RuntimeError("judge request failed (transport error)") from None
 +        time.sleep(min(60.0, 2.0 ** attempt))

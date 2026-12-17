@@ -188,6 +188,15 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   `failed_pairs` in `summary.json`, and the command exits non-zero; rerun it
   with `--resume` to continue. An exhausted OpenRouter credit limit (HTTP 402)
   fails pairs this way until the limit is raised.
+- Each worker keeps its connection to the attacker and critic endpoint open
+  between requests ([kept_connections.py](../src/secpo/evaluation/kept_connections.py)).
+  A new connection for every request can use up a NAT gateway's ports to that
+  endpoint, and new connections then wait minutes. The requests and the
+  handling of errors are those of `urllib`, except that a redirect is reported
+  as an error instead of being followed. When a proxy is configured for the
+  endpoint, requests go through `urllib` as before, one connection each. The
+  transport is not part of the run identity, so a run started before
+  connections were kept resumes with them.
 - A victim server failure is never counted as a failed attack. A conversation
   that outgrows the victim's context is not a failure: it ends the agent's turn,
   and the exact checker judges what the agent has already done.

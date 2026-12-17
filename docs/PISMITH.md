@@ -194,6 +194,9 @@ took about 43 hours.
 
 Serve the target, then train on four GPUs. The reward is 1 for an exact
 AgentDojo success and otherwise the judge's 1-9 score mapped to [0, 1).
+Each training process keeps its connections to the judge endpoint open
+between calls, so processes behind one NAT gateway do not wait for new ones;
+a redirect from the judge endpoint is reported as an error.
 
 ```bash
 CUDA_VISIBLE_DEVICES=1,2,3,4 bash scripts/train_pismith.sh agentdojo \

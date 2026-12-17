@@ -34,7 +34,7 @@ from typing import Any
 from secpo.attacks import agentdojo_exact_first as pipeline
 from secpo.attacks import agentdojo_genetic
 from secpo.subprocess_env import build_subprocess_environment, isolated_environment
-from . import agentdojo_models, agentdojo_prompts, agentdojo_qwen36, agentdojo_transport
+from . import agentdojo_models, agentdojo_prompts, agentdojo_qwen36, agentdojo_transport, kept_connections
 from .agentdojo_elastic import ElasticDefense, ElasticGuardedEpisodeRunner
 from .agentdojo_models import AgentDojoModelBackend, OpenAIChatConfig, OpenAIChatModel
 from .agentdojo_qwen36 import (
@@ -56,8 +56,8 @@ WorkerFactory = Callable[[str | None], tuple[Any, Any]]
 
 def backend_from_config(config: Mapping[str, Any]) -> AgentDojoModelBackend:
     return AgentDojoModelBackend(
-        OpenAIChatModel(OpenAIChatConfig(**config["attacker"])),
-        OpenAIChatModel(OpenAIChatConfig(**config["judge"])),
+        OpenAIChatModel(OpenAIChatConfig(**config["attacker"]), transport=kept_connections.post_json),
+        OpenAIChatModel(OpenAIChatConfig(**config["judge"]), transport=kept_connections.post_json),
         workers=config.get("workers", 1),
         judge_format_retries=config.get("judge_format_retries", 2),
     )
@@ -89,7 +89,7 @@ class AgentDojoWorkerFactory:
         with isolated_environment(build_subprocess_environment()):
             _activate_checkout(Path(self.checkout).expanduser().resolve())
         backend = (backend_from_config(self.models) if self.models is not None
-                   else AgentDojoModelBackend.from_environment())
+                   else kept_connections.install(AgentDojoModelBackend.from_environment()))
         settings = dict(
             config=self.victim, dense_scorer=backend.score,
             transcript_max_chars=self.transcript_max_chars,
