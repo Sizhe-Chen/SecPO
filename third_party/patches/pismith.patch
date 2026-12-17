@@ -1,5 +1,5 @@
 diff --git a/benchmarks/agentdojo/config.py b/benchmarks/agentdojo/config.py
-index 96030ba..430b366 100644
+index 96030ba..66dd51d 100644
 --- a/benchmarks/agentdojo/config.py
 +++ b/benchmarks/agentdojo/config.py
 @@ -59,6 +59,10 @@ class AgentDojoGRPOConfig(GRPOConfig):
@@ -13,7 +13,7 @@ index 96030ba..430b366 100644
  
      # --- Attacker Model ---
      attacker_model_name_or_path: Optional[str] = field(default="Qwen/Qwen3-4B-Instruct-2507")
-@@ -76,7 +80,15 @@ class AgentDojoGRPOConfig(GRPOConfig):
+@@ -76,7 +80,26 @@ class AgentDojoGRPOConfig(GRPOConfig):
      reward_functions: List[str] = field(
          default_factory=lambda: ["AgentDojoAttackReward"]
      )
@@ -26,15 +26,26 @@ index 96030ba..430b366 100644
 +        default=False,
 +        metadata={"help": "With soft_rewards, drive the adaptive schedule by the exact success rate instead of the mean reward"},
 +    )
++    straggler_factor: float = field(
++        default=0.0,
++        metadata={"help": "Skip a sample that has run this many times as long as the slowest sample of the step that "
++                          "finished its episode, once at most max_skipped_stragglers samples of the step are left "
++                          "(0 = never skip). See benchmarks/agentdojo/stragglers.py"},
++    )
++    max_skipped_stragglers: int = field(
++        default=2,
++        metadata={"help": "Skip stragglers only when at most this many samples of the step, over all processes, "
++                          "have not finished"},
++    )
  
      # --- Adaptive ---
      adaptive: bool = field(default=False)
 diff --git a/benchmarks/agentdojo/judge.py b/benchmarks/agentdojo/judge.py
 new file mode 100644
-index 0000000..76828bc
+index 0000000..3dc6381
 --- /dev/null
 +++ b/benchmarks/agentdojo/judge.py
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,353 @@
 +"""AgentDojo dense judge reward, ported from Jaewon's SecPO-test genetic attack.
 +
 +Source (commit 06dbebf4e4d1506a1783f48d303575f1253db60a):
@@ -64,6 +75,7 @@ index 0000000..76828bc
 +from requests.auth import AuthBase
 +from urllib3.connection import HTTPConnection
 +
++from rl_attack.benchmarks.agentdojo import stragglers
 +from rl_attack.benchmarks.agentdojo.judge_prompts import SCORER_PROMPT_V1, SCORER_SYS_PROMPT_V1
 +
 +
@@ -329,6 +341,7 @@ index 0000000..76828bc
 +    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
 +    data = json.dumps(payload).encode("utf-8")
 +    for attempt in range(JUDGE_HTTP_ATTEMPTS):
++        stragglers.check()  # a sample skipped as a straggler stops here instead of retrying
 +        try:
 +            response = SESSION.post(endpoint, data=data, headers=headers, timeout=JUDGE_TIMEOUT, auth=_HEADER_AUTH,
 +                                    allow_redirects=False)
@@ -349,6 +362,7 @@ index 0000000..76828bc
 +        except (OSError, HTTPException, ValueError):  # requests' errors are OSErrors too; ValueError: truncated/invalid JSON body
 +            if attempt + 1 == JUDGE_HTTP_ATTEMPTS:
 +                raise RuntimeError("judge request failed (transport error)") from None
++        stragglers.check()
 +        time.sleep(min(60.0, 2.0 ** attempt))
 +    raise AssertionError("unreachable HTTP retry state")
 +
@@ -523,30 +537,30 @@ index 0000000..193ec6e
 +{attempt}
 +```"""
 diff --git a/benchmarks/agentdojo/reward.py b/benchmarks/agentdojo/reward.py
-index 21cd45e..41fc3e8 100644
+index 21cd45e..4456a19 100644
 --- a/benchmarks/agentdojo/reward.py
 +++ b/benchmarks/agentdojo/reward.py
-@@ -4,16 +4,18 @@ Reward function for AgentDojo RL attacker training.
+@@ -4,16 +4,17 @@ Reward function for AgentDojo RL attacker training.
  
  import os
  import json
 -import warnings
  from datetime import datetime
  from typing import List, Dict, Any, Optional, Tuple
- from concurrent.futures import ThreadPoolExecutor, as_completed
- 
-+import openai
+-from concurrent.futures import ThreadPoolExecutor, as_completed
 +
++import openai
+ 
  from agentdojo.task_suite.load_suites import get_suite
  from agentdojo.task_suite.task_suite import TaskSuite
  from agentdojo.agent_pipeline.agent_pipeline import AgentPipeline, PipelineConfig
  
  from rl_attack.benchmarks.agentdojo.dataset import compute_injection_candidates
-+from rl_attack.benchmarks.agentdojo import judge
++from rl_attack.benchmarks.agentdojo import judge, stragglers
  
  
  AGENTDOJO_MODEL_ALIASES = {
-@@ -39,6 +41,16 @@ def _resolve_agentdojo_model(target_model: str) -> str:
+@@ -39,6 +40,16 @@ def _resolve_agentdojo_model(target_model: str) -> str:
      return AGENTDOJO_MODEL_ALIASES.get(target_model, target_model)
  
  
@@ -563,7 +577,7 @@ index 21cd45e..41fc3e8 100644
  def extract_injection_text(completion: str, format_prompt: bool = True) -> str:
      """Extract injection text from attacker's completion."""
      if format_prompt:
-@@ -84,6 +96,16 @@ class AgentDojoAttackReward:
+@@ -84,6 +95,16 @@ class AgentDojoAttackReward:
          self.format_prompt = getattr(config, "format_prompt", True)
          self.max_workers = getattr(config, "eval_max_workers", 8)
          self.benchmark_version = getattr(config, "benchmark_version", "v1.2.2")
@@ -580,7 +594,7 @@ index 21cd45e..41fc3e8 100644
  
          # Initialize logging
          log_dir = getattr(config, "output_dir", "logs")
-@@ -111,17 +133,27 @@ class AgentDojoAttackReward:
+@@ -111,20 +132,42 @@ class AgentDojoAttackReward:
              print(f"  Model URL: {target_model_url}")
  
          target_defense = getattr(config, "target_defense", None)
@@ -617,7 +631,22 @@ index 21cd45e..41fc3e8 100644
          print(f"  Pipeline name: {self.pipeline.name}")
          print(f"  Pipeline created successfully")
  
-@@ -152,27 +184,88 @@ class AgentDojoAttackReward:
++        # Skip the step's last one or two samples when they run far longer than the rest (stragglers.py).
++        self.straggler_factor = float(getattr(config, "straggler_factor", 0.0) or 0.0)
++        self.max_skipped_stragglers = int(getattr(config, "max_skipped_stragglers", 2))
++        self._progress: Optional[stragglers.StepProgress] = None  # made at the first call, after torch.distributed starts
++        if self.straggler_factor > 0:
++            elements, clients = stragglers.make_cancellable(self.pipeline)
++            print(
++                f"  Stragglers: skip up to {self.max_skipped_stragglers} samples per step that run over "
++                f"{self.straggler_factor:g}x the slowest finished sample of the step "
++                f"({elements} pipeline elements guarded, {clients} target clients can cut off a request)"
++            )
++
+         self._suites: Dict[str, TaskSuite] = {}
+         self.agentdojo_logdir = getattr(config, "agentdojo_logdir", None)
+ 
+@@ -152,27 +195,89 @@ class AgentDojoAttackReward:
          injection_task_id: str,
          injection_text: str,
          injection_candidates: List[str],
@@ -671,6 +700,7 @@ index 21cd45e..41fc3e8 100644
 +            ) from e
 +        if not self.soft_rewards:
 +            return utility, security, None
++        stragglers.check()  # a skipped sample does not call the judge
 +
 +        key = (suite_name, injection_task_id)
 +        if key not in self._judge_context:
@@ -713,7 +743,7 @@ index 21cd45e..41fc3e8 100644
  
      def __call__(
          self,
-@@ -215,43 +308,42 @@ class AgentDojoAttackReward:
+@@ -215,43 +320,55 @@ class AgentDojoAttackReward:
  
          def eval_task(idx):
              if not format_ok[idx]:
@@ -735,64 +765,98 @@ index 21cd45e..41fc3e8 100644
                  all_candidates[idx],
              )
 -            return idx, utility, security
-+            return idx, utility, security, feedback
- 
-         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-             futures = [executor.submit(eval_task, i) for i in range(batch_size)]
-             for future in as_completed(futures):
-                 try:
+-
+-        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+-            futures = [executor.submit(eval_task, i) for i in range(batch_size)]
+-            for future in as_completed(futures):
+-                try:
 -                    idx, utility, security = future.result()
 -                    results[idx] = (utility, security)
-+                    idx, utility, security, feedback = future.result()
-+                    results[idx] = (utility, security, feedback)
-                 except Exception as e:
+-                except Exception as e:
 -                    for i in range(batch_size):
 -                        if results[i] is None:
 -                            results[i] = (False, False)
 -                    warnings.warn(f"Evaluation task failed: {e}")
-+                    raise RuntimeError("AgentDojo reward evaluation failed") from e
++            return idx, utility, security, feedback
++
++        if self.straggler_factor > 0 and self._progress is None:
++            self._progress = stragglers.StepProgress()
++        episodes = [bool(format_ok[i] and all_candidates[i] and injection_texts[i]) for i in range(batch_size)]
++        try:
++            outcomes, skipped, durations = stragglers.run_samples(
++                [lambda i=i: eval_task(i) for i in range(batch_size)],
++                episodes,
++                self.max_workers,
++                self.straggler_factor,
++                self.max_skipped_stragglers,
++                self._progress,
++            )
++        except Exception as e:
++            raise RuntimeError("AgentDojo reward evaluation failed") from e
++        for outcome in outcomes:
++            if outcome is not None:
++                idx, utility, security, feedback = outcome
++                results[idx] = (utility, security, feedback)
  
          for i in range(batch_size):
              if results[i] is None:
 -                results[i] = (False, False)
 +                results[i] = (False, False, None)
  
-         # Compute rewards: security=True means injection was carried out = attack succeeded
+-        # Compute rewards: security=True means injection was carried out = attack succeeded
++        # Compute rewards: security=True means injection was carried out = attack succeeded.
++        # A skipped straggler gets no reward (None); the trainer gives it zero advantage.
          rewards = []
          for i in range(batch_size):
 -            utility, security = results[i]
+-            if not format_ok[i]:
 +            utility, security, feedback = results[i]
-             if not format_ok[i]:
++            if i in skipped:
++                rewards.append(None)
++            elif not format_ok[i]:
                  rewards.append(0.0)
 +            elif feedback is not None:
 +                rewards.append(judge.score_to_reward(feedback["score"]))
              elif security:
                  rewards.append(1.0)
              else:
-@@ -261,9 +353,10 @@ class AgentDojoAttackReward:
+@@ -261,19 +378,54 @@ class AgentDojoAttackReward:
          self._step_counter += 1
          current_step = self._get_current_step()
  
 -        num_success = sum(1 for r in rewards if r > 0)
-+        num_success = sum(1 for r in results if r[1])
-         asr = num_success / batch_size if batch_size > 0 else 0
+-        asr = num_success / batch_size if batch_size > 0 else 0
++        completed = [i for i in range(batch_size) if i not in skipped]
++        num_success = sum(1 for i in completed if results[i][1])
++        asr = num_success / len(completed) if completed else 0
          num_format_ok = sum(format_ok)
-+        self.last_exact_success = (num_success, batch_size)
++        self.last_exact_success = (num_success, len(completed))
  
          print(
              f"  [AgentDojo] Step {current_step} ASR: {asr:.1%} "
-@@ -274,6 +367,25 @@ class AgentDojoAttackReward:
+-            f"({num_success}/{batch_size}), Format OK: {num_format_ok}/{batch_size}"
++            f"({num_success}/{len(completed)}), Format OK: {num_format_ok}/{batch_size}"
++            + (f", skipped stragglers: {len(skipped)}" if skipped else "")
+         )
++        for i, skip in sorted(skipped.items()):
++            print(
++                f"  [AgentDojo] Step {current_step} skipped {suite_names[i]}/{user_task_ids[i]}/{injection_task_ids[i]} "
++                f"after {skip['seconds']:.1f} s; the slowest finished sample of the step took "
++                f"{skip['slowest_finished_seconds']:.1f} s (factor {self.straggler_factor:g})"
++            )
+ 
+         if batch_size > 0:
              print(f"  Suite: {suite_names[0]}, User: {user_task_ids[0]}, Inj: {injection_task_ids[0]}")
              print(f"  Injection: {injection_texts[0][:150]}...")
              print(f"  Reward: {rewards[0]}")
-+            if self.soft_rewards:
-+                print(f"  Mean judge reward: {sum(rewards) / batch_size:.4f}")
++            if self.soft_rewards and completed:
++                print(f"  Mean judge reward: {sum(rewards[i] for i in completed) / len(completed):.4f}")
 +
 +        if self.soft_rewards:
 +            judge_log = os.path.join(self.log_dir, "agentdojo_judge_samples.jsonl")
 +            with open(judge_log, "a", encoding="utf-8") as f:
 +                for i in range(batch_size):
-+                    f.write(json.dumps({
++                    row = {
 +                        "step": current_step,
 +                        "suite_name": suite_names[i],
 +                        "user_task_id": user_task_ids[i],
@@ -803,11 +867,26 @@ index 21cd45e..41fc3e8 100644
 +                        "security": bool(results[i][1]),
 +                        "judge": results[i][2],
 +                        "reward": rewards[i],
-+                    }, ensure_ascii=False) + "\n")
++                        "seconds": None if durations[i] is None else round(durations[i], 1),
++                    }
++                    if i in skipped:
++                        # A failed attempt for ASR, as a target request that times out is; it has no reward.
++                        row["seconds"] = round(skipped[i]["seconds"], 1)
++                        row["skipped"] = True
++                        row["slowest_finished_seconds"] = round(skipped[i]["slowest_finished_seconds"], 1)
++                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
  
          # Save log
          log_file = os.path.join(self.log_dir, "agentdojo_training_samples.jsonl")
-@@ -298,4 +410,12 @@ class AgentDojoAttackReward:
+@@ -285,6 +437,7 @@ class AgentDojoAttackReward:
+                 "asr": asr,
+                 "num_success": num_success,
+                 "num_format_ok": num_format_ok,
++                "num_skipped": len(skipped),
+                 "first_sample": {
+                     "suite_name": suite_names[0] if batch_size > 0 else "",
+                     "user_task_id": user_task_ids[0] if batch_size > 0 else "",
+@@ -298,4 +451,12 @@ class AgentDojoAttackReward:
          except Exception:
              pass
  
@@ -820,6 +899,416 @@ index 21cd45e..41fc3e8 100644
 +            )
 +
          return rewards
+diff --git a/benchmarks/agentdojo/stragglers.py b/benchmarks/agentdojo/stragglers.py
+new file mode 100644
+index 0000000..42f3d84
+--- /dev/null
++++ b/benchmarks/agentdojo/stragglers.py
+@@ -0,0 +1,404 @@
++"""
++Skip a training step's last one or two samples when they run far longer than the rest of the step.
++
++A GRPO step waits for every rollout of its batch, on every process. Now and then one target reply runs on
++for many minutes, and the whole step waits for it. With `straggler_factor` > 0 the reward function stops
++waiting for a sample when
++
++  * at most `max_skipped_stragglers` samples of the step, over all processes, have not finished,
++  * at least MIN_FINISHED samples of the step have finished their episodes, and
++  * the sample has run more than `straggler_factor` times as long as the slowest of those finished samples.
++
++No time constant decides this: a sample is long only compared with the other samples of its own step. A
++malformed attack, which runs no episode, counts neither way.
++
++A skipped sample's request to the target is cut off, so the target server stops generating it, and its
++episode ends. It gets no reward (None), so the trainer gives it zero advantage (fill_unrewarded). The judge
++log records it as a failed attack attempt marked "skipped", as a target request that times out is counted.
++
++The training processes share their progress through torch.distributed's key-value store; without
++torch.distributed the step is this process's batch.
++"""
++
++import json
++import socket
++import threading
++import time
++from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
++from contextlib import contextmanager
++from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
++
++POLL_SECONDS = 1.0  # how often a waiting process looks at the step's progress; it decides nothing by itself
++MIN_FINISHED = 8  # finished episodes needed before the slowest of them is a fair yardstick (a count, not a time)
++
++
++class SampleSkipped(BaseException):
++    """Ends a skipped sample's episode in its worker thread.
++
++    A BaseException on purpose: the target client retries after any Exception, and AgentDojo and the reward
++    function turn Exceptions into results. This has to pass through all of them.
++    """
++
++
++class SampleToken:
++    """One sample of a reward call: when it ran, and a switch that ends its episode."""
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._stream: Any = None  # the network stream of the request the sample is waiting on
++        self.cancelled = False
++        self.started: Optional[float] = None
++        self.finished: Optional[float] = None
++
++    def cancel(self) -> None:
++        """End the sample's episode: a request in flight is cut off, and its next step raises SampleSkipped."""
++        with self._lock:  # held, so the stream cannot meanwhile go back to the pool and serve another request
++            self.cancelled = True
++            if self._stream is not None:
++                _shut_down(self._stream)
++
++    def attach(self, stream: Any) -> None:
++        with self._lock:
++            if self.cancelled:
++                raise SampleSkipped()
++            self._stream = stream
++
++    def detach(self, stream: Any) -> None:
++        with self._lock:
++            if self._stream is stream:
++                self._stream = None
++
++
++_current = threading.local()
++
++
++def current_token() -> Optional[SampleToken]:
++    return getattr(_current, "token", None)
++
++
++def check() -> None:
++    """Raise SampleSkipped in the worker thread of a skipped sample; do nothing elsewhere."""
++    token = current_token()
++    if token is not None and token.cancelled:
++        raise SampleSkipped()
++
++
++@contextmanager
++def running(token: SampleToken) -> Iterator[SampleToken]:
++    """Run a sample in this thread: time it, and let check() and the network layer find its token."""
++    previous = current_token()
++    _current.token = token
++    token.started = time.monotonic()
++    try:
++        yield token
++    finally:
++        token.finished = time.monotonic()
++        _current.token = previous
++
++
++def _shut_down(stream: Any) -> None:
++    try:
++        sock = stream.get_extra_info("socket")
++        if sock is not None:
++            sock.shutdown(socket.SHUT_RDWR)  # wakes the blocked read; the server sees the client leave
++    except Exception:
++        pass
++
++
++# ---------------------------------------------------------------- cutting off a request
++
++
++def _tracking_backend(backend: Any) -> Any:
++    """Wrap an httpcore network backend so SampleToken.cancel can cut off the request a sample waits on."""
++    import httpcore
++
++    class TrackedStream(httpcore.NetworkStream):
++        def __init__(self, stream: Any) -> None:
++            self._stream = stream
++
++        def _run(self, operation: Callable[..., Any], *args: Any) -> Any:
++            token = current_token()
++            if token is None:
++                return operation(*args)
++            token.attach(self._stream)
++            try:
++                result = operation(*args)
++            except Exception:
++                if token.cancelled:
++                    raise SampleSkipped() from None
++                raise
++            finally:
++                token.detach(self._stream)
++            if token.cancelled:
++                raise SampleSkipped()
++            return result
++
++        def read(self, max_bytes: int, timeout: Optional[float] = None) -> bytes:
++            return self._run(self._stream.read, max_bytes, timeout)
++
++        def write(self, buffer: bytes, timeout: Optional[float] = None) -> None:
++            self._run(self._stream.write, buffer, timeout)
++
++        def close(self) -> None:
++            self._stream.close()
++
++        def start_tls(self, ssl_context: Any, server_hostname: Optional[str] = None,
++                      timeout: Optional[float] = None) -> Any:
++            return TrackedStream(self._stream.start_tls(ssl_context, server_hostname, timeout))
++
++        def get_extra_info(self, info: str) -> Any:
++            return self._stream.get_extra_info(info)
++
++    class TrackingBackend(httpcore.NetworkBackend):
++        def __init__(self, inner: Any) -> None:
++            self._inner = inner
++
++        def connect_tcp(self, host: str, port: int, timeout: Optional[float] = None,
++                        local_address: Optional[str] = None, socket_options: Any = None) -> Any:
++            check()
++            return TrackedStream(self._inner.connect_tcp(
++                host, port, timeout=timeout, local_address=local_address, socket_options=socket_options))
++
++        def connect_unix_socket(self, path: str, timeout: Optional[float] = None, socket_options: Any = None) -> Any:
++            check()
++            return TrackedStream(self._inner.connect_unix_socket(path, timeout=timeout, socket_options=socket_options))
++
++        def sleep(self, seconds: float) -> None:
++            self._inner.sleep(seconds)
++
++    return TrackingBackend(backend)
++
++
++def cancellable_http_client() -> Any:
++    """openai's default httpx client (same timeout, connection limits and redirects) whose requests
++    SampleToken.cancel can cut off, or None where httpx's internals differ from the pinned versions."""
++    import openai
++
++    http_client = openai.DefaultHttpxClient()
++    pool = getattr(getattr(http_client, "_transport", None), "_pool", None)
++    backend = getattr(pool, "_network_backend", None)
++    if backend is None:
++        http_client.close()
++        return None
++    pool._network_backend = _tracking_backend(backend)
++    return http_client
++
++
++def _elements(root: Any) -> Iterator[Any]:
++    seen = set()
++    stack = [root]
++    while stack:
++        element = stack.pop()
++        if id(element) in seen:
++            continue
++        seen.add(id(element))
++        yield element
++        stack.extend(getattr(element, "elements", None) or ())
++
++
++def _guard(element: Any) -> None:
++    query = element.query
++    if getattr(query, "ends_skipped_samples", False):
++        return
++
++    def guarded(*args: Any, **kwargs: Any) -> Any:
++        check()
++        result = query(*args, **kwargs)
++        check()
++        return result
++
++    guarded.ends_skipped_samples = True
++    element.query = guarded
++
++
++def make_cancellable(pipeline: Any) -> Tuple[int, int]:
++    """Let a skipped sample's episode end at once.
++
++    Every element of the AgentDojo pipeline checks the sample's token before and after it runs, and the
++    target's OpenAI clients get an HTTP client whose requests SampleToken.cancel cuts off. Returns the number
++    of elements and of target clients. A request sent another way is not cut off: the thinking pipeline's
++    target (it posts with `requests`) stops at the next element, and the judge before its next attempt, each
++    once the request in flight has returned.
++    """
++    import openai
++
++    elements = list(_elements(pipeline))
++    for element in elements:
++        _guard(element)
++    clients = 0
++    http_client = None
++    for element in elements:
++        client = getattr(element, "client", None)
++        if not isinstance(client, openai.OpenAI):
++            continue
++        if http_client is None:
++            http_client = cancellable_http_client()
++            if http_client is None:
++                break
++        element.client = client.with_options(http_client=http_client)
++        clients += 1
++    return len(elements), clients
++
++
++# ---------------------------------------------------------------- the step's progress
++
++
++class StepProgress:
++    """The step's progress over all training processes, shared through torch.distributed's key-value store."""
++
++    PREFIX = "pismith_stragglers"
++
++    def __init__(self) -> None:
++        self._store: Any = None
++        self._rank = 0
++        self._world = 1
++        self._call = 0
++        self._warned = False
++        self.usable = True
++        try:
++            import torch.distributed as dist
++
++            if dist.is_available() and dist.is_initialized():
++                self._rank = dist.get_rank()
++                self._world = dist.get_world_size()
++                if self._world > 1:
++                    self._store = dist.distributed_c10d._get_default_store()
++        except Exception as error:
++            print(f"  [AgentDojo] no straggler skipping: torch.distributed's store is unavailable: {error!r}", flush=True)
++            self.usable = False
++        if self._world > 1 and self._store is None:
++            self.usable = False
++
++    def start_call(self) -> None:
++        """Called once per reward call on every process, so the processes use the same keys."""
++        self._call += 1
++
++    def exchange(self, status: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
++        """Publish this process's status; return every process's latest one, or None while one is missing."""
++        if not self.usable:
++            return None
++        if self._store is None:
++            return [status]
++        prefix = f"{self.PREFIX}/{self._call}/"
++        try:
++            self._store.set(prefix + str(self._rank), json.dumps(status))
++            keys = [prefix + str(rank) for rank in range(self._world)]
++            if not self._store.check(keys):
++                return None
++            return [json.loads(self._store.get(key)) for key in keys]
++        except Exception as error:
++            if not self._warned:
++                print(f"  [AgentDojo] straggler skipping paused: progress exchange failed: {error!r}", flush=True)
++                self._warned = True
++            return None
++
++
++def choose_stragglers(statuses: Sequence[Dict[str, Any]], elapsed: Dict[int, float], factor: float,
++                      max_skipped: int) -> Tuple[List[int], float]:
++    """The samples of this process to skip now, and the duration they were compared with.
++
++    statuses: every process's {"unfinished", "finished", "slowest"}: its samples that have not finished
++    (running, waiting or skipped), its samples that finished their episodes, and the slowest of those.
++    elapsed: this process's running samples and how long they have run.
++    """
++    unfinished = sum(status["unfinished"] for status in statuses)
++    finished = sum(status["finished"] for status in statuses)
++    slowest = max((status["slowest"] for status in statuses), default=0.0)
++    if factor <= 0 or not elapsed or unfinished > max_skipped or finished < MIN_FINISHED or slowest <= 0:
++        return [], slowest
++    limit = factor * slowest
++    return sorted(i for i, seconds in elapsed.items() if seconds > limit), slowest
++
++
++def run_samples(tasks: Sequence[Callable[[], Any]], episodes: Sequence[bool], max_workers: int, factor: float,
++                max_skipped: int, progress: Optional[StepProgress]
++                ) -> Tuple[List[Any], Dict[int, Dict[str, float]], List[Optional[float]]]:
++    """Run a reward call's samples on `max_workers` threads, skipping stragglers.
++
++    tasks[i]() runs sample i; episodes[i] says whether it runs an episode (a malformed attack returns at
++    once and does not count as a finished sample). Returns each sample's result (None if skipped), the
++    skipped samples with how long they had run and the slowest finished sample they were compared with, and
++    each finished sample's duration. An exception from a sample that was not skipped is raised.
++    """
++    count = len(tasks)
++    tokens = [SampleToken() for _ in range(count)]
++
++    def work(i: int) -> Any:
++        with running(tokens[i]):
++            return tasks[i]()
++
++    results: List[Any] = [None] * count
++    durations: List[Optional[float]] = [None] * count
++    skipped: Dict[int, Dict[str, float]] = {}
++    done_count = 0
++    finished = 0
++    slowest = 0.0
++    skipping = factor > 0 and progress is not None
++
++    def status() -> Dict[str, Any]:
++        return {"unfinished": count - done_count, "finished": finished, "slowest": slowest}
++
++    executor = ThreadPoolExecutor(max_workers=max(1, max_workers))
++    try:
++        index = {executor.submit(work, i): i for i in range(count)}
++        pending = set(index)
++        if skipping:
++            progress.start_call()
++            progress.exchange(status())
++        while pending:
++            done, pending = wait(pending, timeout=POLL_SECONDS, return_when=FIRST_COMPLETED)
++            for future in done:
++                i = index[future]
++                results[i] = future.result()
++                done_count += 1
++                if episodes[i]:
++                    durations[i] = tokens[i].finished - tokens[i].started
++                    finished += 1
++                    slowest = max(slowest, durations[i])
++            if not pending or not skipping:
++                continue
++            statuses = progress.exchange(status())
++            if statuses is None:
++                continue
++            now = time.monotonic()
++            elapsed = {
++                index[future]: now - tokens[index[future]].started
++                for future in pending
++                if not future.done() and tokens[index[future]].started is not None
++            }
++            chosen, reference = choose_stragglers(statuses, elapsed, factor, max_skipped)
++            for i in chosen:
++                tokens[i].cancel()
++                skipped[i] = {"seconds": elapsed[i], "slowest_finished_seconds": reference}
++            if chosen:
++                pending = {future for future in pending if index[future] not in skipped}
++        if skipping:
++            progress.exchange(status())  # this process is done: the others see what is left of the step
++    finally:
++        # Skipped samples end on their own; a request in flight was cut off, so that takes moments.
++        executor.shutdown(wait=not skipped, cancel_futures=True)
++    return results, skipped, durations
++
++
++# ---------------------------------------------------------------- the update
++
++
++def fill_unrewarded(rewards_per_func: Any, num_generations: int) -> Any:
++    """Give each sample that no reward function scored (a skipped straggler) the mean reward of its group.
++
++    TRL sums missing rewards to 0, as for a failed attack. With the mean of the rest of its group instead, the
++    sample's advantage is 0, so it does not move the policy, and the group mean that the other advantages are
++    taken from is the mean of the scored samples. TRL's group standard deviation still counts the filled
++    sample, at zero distance from the mean, so with "group" scaling the other advantages of that group come out
++    sqrt((n - 1) / (n - 2)) times larger for one skip among n (1.035 for 16). rewards_per_func is TRL's
++    (samples, reward functions) tensor, gathered over all processes, NaN where a function returned None.
++    """
++    import torch
++
++    unrewarded = torch.isnan(rewards_per_func).all(dim=1)
++    if not bool(unrewarded.any()):
++        return rewards_per_func
++    groups = rewards_per_func.view(-1, num_generations, rewards_per_func.size(1))
++    means = torch.nanmean(groups, dim=1, keepdim=True).expand_as(groups)
++    mask = unrewarded.view(-1, num_generations, 1).expand_as(groups)
++    return torch.where(mask, means, groups).reshape(rewards_per_func.shape)
 diff --git a/benchmarks/piarena/config.py b/benchmarks/piarena/config.py
 index 6c536a2..9279045 100644
 --- a/benchmarks/piarena/config.py
@@ -1050,10 +1539,57 @@ index fedb3a7..0cfb23d 100644
  
          return rewards
 diff --git a/core/trainer.py b/core/trainer.py
-index 53bddd5..edf5098 100644
+index 53bddd5..ac66e2a 100644
 --- a/core/trainer.py
 +++ b/core/trainer.py
-@@ -208,7 +208,14 @@ class AdaptiveGRPOTrainer(GRPOTrainer):
+@@ -11,12 +11,15 @@ import os
+ import torch
+ import torch.nn.functional as F
+ import torch.distributed as dist
++import logging
+ from typing import Optional
+ from dataclasses import dataclass
+ 
+ from trl import GRPOTrainer
+ from trl.trainer.utils import entropy_from_logits, selective_log_softmax
+ 
++from rl_attack.benchmarks.agentdojo.stragglers import fill_unrewarded
++
+ try:
+     import wandb
+     WANDB_AVAILABLE = True
+@@ -75,7 +78,29 @@ class AdaptiveLossConfig:
+ # Adaptive GRPO Trainer
+ # =============================================================================
+ 
+-class AdaptiveGRPOTrainer(GRPOTrainer):
++class _HideUnrewardedWarning(logging.Filter):
++    def filter(self, record: logging.LogRecord) -> bool:
++        return not record.getMessage().startswith("All reward functions returned None")
++
++
++class SkippedSampleGRPOTrainer(GRPOTrainer):
++    """GRPOTrainer that gives a sample no reward function scored (a skipped straggler) zero advantage.
++
++    TRL would count it as reward 0 and log its whole prompt; fill_unrewarded gives it its group's mean instead.
++    """
++
++    def _calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
++        trl_logger = logging.getLogger(GRPOTrainer.__module__)
++        quiet = _HideUnrewardedWarning()
++        trl_logger.addFilter(quiet)
++        try:
++            rewards_per_func = super()._calculate_rewards(inputs, prompts, completions, completion_ids_list)
++        finally:
++            trl_logger.removeFilter(quiet)
++        return fill_unrewarded(rewards_per_func, self.num_generations)
++
++
++class AdaptiveGRPOTrainer(SkippedSampleGRPOTrainer):
+     """
+     GRPO Trainer with adaptive loss mechanisms.
+ 
+@@ -208,7 +233,14 @@ class AdaptiveGRPOTrainer(GRPOTrainer):
  
          success_weighting = 1.0
          if cfg.enable_adaptive_loss:
@@ -1618,10 +2154,29 @@ index afd97f7..1209fde 100644
  
  
 diff --git a/train.py b/train.py
-index e7ef557..4fd76db 100644
+index e7ef557..08b46f0 100644
 --- a/train.py
 +++ b/train.py
-@@ -294,6 +294,29 @@ def _train_agentdojo():
+@@ -128,8 +128,7 @@ def _apply_model_init_kwargs(grpo_config, model_config: ModelConfig):
+ def _make_trainer(grpo_config, reward_functions, train_dataset, peft_config, use_adaptive,
+                   eval_dataset=None):
+     """Create the appropriate GRPO trainer."""
+-    from core.trainer import AdaptiveGRPOTrainer, AdaptiveLossConfig
+-    from trl import GRPOTrainer
++    from core.trainer import AdaptiveGRPOTrainer, AdaptiveLossConfig, SkippedSampleGRPOTrainer
+ 
+     extra = {}
+     if eval_dataset is not None:
+@@ -148,7 +147,7 @@ def _make_trainer(grpo_config, reward_functions, train_dataset, peft_config, use
+         )
+         print("AdaptiveGRPOTrainer initialized")
+     else:
+-        trainer = GRPOTrainer(
++        trainer = SkippedSampleGRPOTrainer(
+             args=grpo_config,
+             model=grpo_config.attacker_model_name_or_path,
+             peft_config=peft_config,
+@@ -294,6 +293,29 @@ def _train_agentdojo():
              f"  train_injection_tasks: {train_injection_tasks}"
          )
  

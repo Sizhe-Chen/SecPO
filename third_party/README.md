@@ -124,7 +124,7 @@ runtime-endpoint contracts.
 - commit: `16865a73b1930ac98fc90d517f1ab20d532f912b`
 - license: MIT
 - `patches/pismith.patch` SHA-256:
-  `9916b94278a97981d9372e27a26c70ee4089295fde7cea7a76c006ce3c44f3d4`
+  `bebdbcb442a2320d5b648dbef93df99092ac17e92c9ab5edfc9d94f9b570c1a7`
 - `patches/pismith_agentdojo.patch` SHA-256:
   `8d4cbc61a90589e63e52e6d5b0d2bdc1e36606b5ade0d2300b57a3f83ef475b6`
 - Qwen3.8 input-role template `../templates/qwen38_input_role.jinja` SHA-256:
@@ -134,8 +134,10 @@ runtime-endpoint contracts.
 untrusted data is sent in the Qwen `input` role, thinking-mode targets are
 closed after a timeout, a SEP file can be used as training data, and the
 AgentDojo reward adds a dense judge score for failed attacks. It also keeps the
-judge's connections open between calls, and lets an AgentDojo evaluation use
-several target servers and resume when interrupted.
+judge's connections open between calls, lets AgentDojo training skip a step's
+last one or two samples when they run far longer than the rest (off unless the
+config sets `straggler_factor`), and lets an AgentDojo evaluation use several
+target servers and resume when interrupted.
 
 `patches/pismith_agentdojo.patch` applies to the AgentDojo commit above. It
 is a different patch from `patches/agentdojo.patch` and is used only by
