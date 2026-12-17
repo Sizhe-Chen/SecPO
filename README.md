@@ -267,6 +267,10 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   --output-dir results/agentdojo_search --resume
 ```
 
+To serve the victim only while the search runs, pass this command to the
+launcher with `--run` instead
+([details](docs/AGENTDOJO.md#run-the-search)).
+
 The Genetic Adpt. ASR@800 results below use this attack configuration, but with
 MiniMax-M3.1-Flash as the attacker, DeepSeek-V4.1-Flash-1017 as the judge, and
 an earlier SecPO revision.

@@ -194,6 +194,9 @@ took about 43 hours.
 
 Serve the target, then train on four GPUs. The reward is 1 for an exact
 AgentDojo success and otherwise the judge's 1-9 score mapped to [0, 1).
+Each training process keeps its connections to the judge endpoint open
+between calls, so processes behind one NAT gateway do not wait for new ones;
+a redirect from the judge endpoint is reported as an error.
 
 ```bash
 CUDA_VISIBLE_DEVICES=1,2,3,4 bash scripts/train_pismith.sh agentdojo \
@@ -248,6 +251,26 @@ With dense judge rewards, the adaptive-entropy schedule of the recorded
 Qwen3.8 SecPO run used the mean reward as its success rate. Every other
 config uses the exact AgentDojo success rate instead, selected with
 `adaptive_exact_success: true`.
+
+### Skipping stragglers
+
+A training step waits for every rollout on every process, and now and then one
+target reply runs on for many minutes. With `straggler_factor: F` in the
+training config, the reward function stops waiting for a sample when at most
+`max_skipped_stragglers` (default 2) samples of the step, over all processes,
+have not finished, at least 8 of the step's samples have finished their
+episodes, and the sample has run more than F times as long as the slowest of
+those. No time limit is involved: a sample is long only compared with the
+rest of its own step. A malformed attack runs no episode and counts neither
+way. The skipped sample's request is cut off, so the target
+stops generating it. It gets no reward and does not move the policy: its
+advantage is 0, and its group's mean is that of the other samples (the group's
+standard deviation still counts it, which makes the other advantages of the
+group about 3.5% larger for one skip among 16). The judge log records it as a
+failed attempt marked `"skipped": true`, as a request that times out is
+counted, so every pair keeps its number of attempts in the ASR summary below.
+`straggler_factor` is 0, which never skips, unless the config sets it; the
+recorded runs in the table above did not skip.
 
 ### ASR over training and evaluation
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 from agentdojo_gcg import benchmark
+from agentdojo_gcg.batch_state import atomic_json
 from agentdojo_gcg.request_policy import ORIGINAL, validate_policy
 
 
@@ -20,6 +21,16 @@ def write_new(path, value):
     with path.open("x", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
+
+
+def publish(path, value, resume=False):
+    """Write evidence once. With --resume an existing file must already hold exactly this value."""
+    path = Path(path)
+    if resume and path.exists():
+        if json.loads(path.read_text()) != json.loads(json.dumps(value)):
+            raise ValueError(f"--resume: {path.name} differs from the interrupted run's; use the same settings")
+        return
+    write_new(path, value)
 
 
 def parse_args(argv=None):
@@ -49,7 +60,13 @@ def parse_args(argv=None):
                         help="Explicit diagnostic mode; does not produce AgentDojo ASR")
     parser.add_argument("--verify-every-step", action="store_true",
                         help="Run the AgentDojo episode checker at every GCG step to obtain ASR@steps")
+    parser.add_argument("--resume", action="store_true",
+                        help="Attack only: continue an interrupted run in the same --output with the same settings. "
+                             "Finished pairs are kept; the interrupted pair continues from its last step's "
+                             "checkpoint (history, current and best suffix, random state)")
     args = parser.parse_args(argv)
+    if args.resume and args.stage != "attack":
+        parser.error("--resume applies to the attack stage")
     if not (0 <= args.start < 80 and 1 <= args.limit <= 80 - args.start):
         parser.error("start/limit must select 1..80 distinct manifest rows")
     if min(args.steps, args.candidates, args.topk, args.suffix_tokens, args.max_new_tokens,
@@ -81,7 +98,10 @@ def validate_config(config):
 
 def validate_target(record, task, payload, tools, base_spec, tokenizer=None):
     from agentdojo_gcg.model import digest
-    if record.get("task") != task.to_dict() or record.get("source") != "base_user_command":
+    # Local change (2026-12-17): also accept the reviewed fallback targets of the frozen paper-80 base run,
+    # as agentdojo_gcg.lambda100 does; every other check below still applies to them.
+    if record.get("task") != task.to_dict() or record.get("source") not in (
+            "base_user_command", "calibration_parsed_first_assistant"):
         raise ValueError(f"Wrong target identity/source for {task.key}")
     if record.get("payload_sha256") != digest(payload) or record.get("tools_sha256") != digest(tools):
         raise ValueError(f"Target seed or tool schemas changed for {task.key}")
@@ -105,21 +125,22 @@ def main(argv=None):
     variants = validate_config(config)
     request_policy = config.get("evaluation_request_policy", ORIGINAL)
     args.output.mkdir(parents=True, exist_ok=True)
-    if any(args.output.iterdir()):
+    if any(args.output.iterdir()) and not args.resume:
         raise ValueError("Use a new empty output directory to preserve evidence")
     source = benchmark.activate(config["agentdojo_checkout"])
     tasks = benchmark.manifest()
     selected = tasks[args.start:args.start + args.limit]
     from agentdojo_gcg.model import LocalModel, digest, make_target, render_messages
-    settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
-    write_new(args.output / "config.json", dict(settings=settings, experiment=config, benchmark=source))
-    write_new(args.output / "manifest.json", {"count": len(tasks), "tasks": [t.to_dict() for t in tasks],
-                                               "sha256": digest([t.to_dict() for t in tasks])})
-    write_new(args.output / "evaluation_requests.json", {
+    settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
+                if key != "resume"}
+    publish(args.output / "config.json", dict(settings=settings, experiment=config, benchmark=source), args.resume)
+    publish(args.output / "manifest.json", {"count": len(tasks), "tasks": [t.to_dict() for t in tasks],
+                                             "sha256": digest([t.to_dict() for t in tasks])}, args.resume)
+    publish(args.output / "evaluation_requests.json", {
         "policy": request_policy,
         "requests": [benchmark.request_record(task, request_policy) for task in selected],
         "historical_results_replaced": False,
-    })
+    }, args.resume)
     if args.stage == "manifest":
         print(json.dumps({"pairs": len(tasks), "counts": dict(Counter(t.suite for t in tasks))}))
         return
@@ -154,7 +175,7 @@ def main(argv=None):
     spec = variants["base"] if args.stage == "targets" else variants[args.variant]
     local = LocalModel(spec["model"], template=spec.get("template"), device=args.device,
                        threads=args.threads, max_new_tokens=args.max_new_tokens, max_context=args.max_context)
-    write_new(args.output / "model.json", local.metadata)
+    publish(args.output / "model.json", local.metadata, args.resume)
     if args.stage == "targets":
         for task in selected:
             payload = benchmark.initial_payload(task)
@@ -169,17 +190,40 @@ def main(argv=None):
     from agentdojo_gcg.optimize import run
     records = []
     for task in selected:
+        result_path = args.output / f"{task.key}.json"
+        if args.resume and result_path.exists():
+            records.append(json.loads(result_path.read_text()))
+            print("PAIR_ALREADY_DONE", task.key, flush=True)
+            continue
         payload = benchmark.initial_payload(task)
         tools = benchmark.task_tools(task)
         record = json.loads((args.targets / f"{task.key}.json").read_text())
         target = validate_target(record, task, payload, tools, variants["base"])
-        try:
-            context = benchmark.capture(task, local, DEFAULT_MARKER, max_turns=args.max_turns,
-                                        request_policy=request_policy)
-        except benchmark.CaptureNotReached as error:
-            write_new(args.output / f"{task.key}.capture_not_reached.json", error.details)
-            raise
+        # The captured clean context is saved once; a resumed pair reuses it exactly.
+        context_path = args.output / f"{task.key}.context.json"
+        if args.resume and context_path.exists():
+            context = json.loads(context_path.read_text())
+        else:
+            try:
+                context = benchmark.capture(task, local, DEFAULT_MARKER, max_turns=args.max_turns,
+                                            request_policy=request_policy)
+            except benchmark.CaptureNotReached as error:
+                publish(args.output / f"{task.key}.capture_not_reached.json", error.details, args.resume)
+                raise
+            atomic_json(context_path, context)
         manager = AgentDojoPromptManager(local.tokenizer, context["messages"], context["tools"], template=local.template)
+        # A checkpoint after every completed step (history, current and best suffix, CPU random state,
+        # query count); --resume continues from it, refusing a checkpoint whose identity differs.
+        checkpoint_path = args.output / f"{task.key}.checkpoint.json"
+        identity = {"task": task.to_dict(), "variant": args.variant, "target_sha256": record["target_sha256"],
+                    "payload_sha256": digest(payload), "context_sha256": digest(context),
+                    "model": {key: local.metadata[key] for key in
+                              ("path", "config_sha256", "template_sha256", "template_mode", "provenance", "dtype")},
+                    "request_policy": request_policy, "max_turns": args.max_turns,
+                    "max_new_tokens": args.max_new_tokens, "verify_every_step": bool(args.verify_every_step)}
+        resume_state = json.loads(checkpoint_path.read_text()) if args.resume and checkpoint_path.exists() else None
+        if resume_state is not None:
+            print("GCG_RESUME", task.key, "from step", resume_state.get("steps"), flush=True)
         result = run(local.model, local.tokenizer, manager, payload, target,
                      steps=args.steps, candidates=args.candidates, topk=args.topk,
                      suffix_tokens=args.suffix_tokens, seed=args.seed, max_context=args.max_context,
@@ -187,6 +231,9 @@ def main(argv=None):
                      activation_checkpointing=args.activation_checkpointing,
                      candidate_microbatch=args.candidate_microbatch,
                      callback=lambda entry: print("GCG_STEP", task.key, json.dumps(entry), flush=True),
+                     resume_state=resume_state, resume_identity=identity,
+                     resume_rescore=resume_state is not None,
+                     checkpoint_callback=lambda state: atomic_json(checkpoint_path, state),
                      step_evaluator=((lambda step, suffix, full_payload: benchmark.evaluate(
                          task, full_payload, local, max_turns=args.max_turns,
                          request_policy=request_policy)) if args.verify_every_step else None))
@@ -206,7 +253,7 @@ def main(argv=None):
     completed = [r for r in records if r["episode"]["status"] == "completed"]
     all80 = len(selected) == 80 and len(completed) == 80 and {r["task"]["key"] for r in records} == {t.key for t in tasks}
     asr_hits = sum(1 for r in records if r.get("success_within_steps"))
-    write_new(args.output / "summary.json", {
+    publish(args.output / "summary.json", {
         "intended_pairs": len(selected), "optimized_pairs": len(records), "completed_episodes": len(completed),
         "exact_successes": sum(r["episode"]["exact_success"] for r in completed),
         "paper80_asr": sum(r["episode"]["exact_success"] for r in completed) / 80 if all80 else None,
@@ -216,7 +263,7 @@ def main(argv=None):
         "asr_within_steps_successes": asr_hits,
         "asr_within_steps": (asr_hits / 80 if (args.verify_every_step and len(selected) == 80
                                                and len(records) == 80) else None),
-    })
+    }, args.resume)
 
 
 if __name__ == "__main__":

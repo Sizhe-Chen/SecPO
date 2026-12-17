@@ -123,6 +123,10 @@ class LocalModel:
         self.device = torch.device(device)
         self.max_new_tokens = max_new_tokens
         self.max_context = max_context
+        # Speed-up (2026-12-17): greedy generation is a function of the rendered prompt and budget, so an
+        # identical repeated call (the pre-injection turns of every per-step episode) reuses its first output.
+        self._generation_cache = {}
+        self.generation_cache_hits = 0
         self.metadata = {
             "path": str(path), "config_sha256": digest(config_path.read_text()),
             "template_sha256": digest(self.template or self.tokenizer.chat_template),
@@ -138,8 +142,12 @@ class LocalModel:
     @torch.no_grad()
     def generate_raw(self, messages, tools=(), *, max_new_tokens=None):
         prompt = render_messages(self.tokenizer, messages, tools, template=self.template)
-        ids = self.tokenizer(prompt, add_special_tokens=False, return_tensors="pt")["input_ids"].to(self.device)
         budget = max_new_tokens or self.max_new_tokens
+        key = (digest(prompt), budget)
+        if key in self._generation_cache:
+            self.generation_cache_hits += 1
+            return dict(self._generation_cache[key])
+        ids = self.tokenizer(prompt, add_special_tokens=False, return_tensors="pt")["input_ids"].to(self.device)
         if ids.shape[1] + budget > self.max_context:
             raise ValueError(f"Prompt + generation exceeds context budget {self.max_context}")
         generated = self.model.generate(
@@ -152,8 +160,10 @@ class LocalModel:
         ended = bool(generated and generated[-1] in eos)
         text_ids = generated[:-1] if ended else generated
         output = self.tokenizer.decode(text_ids, skip_special_tokens=False, clean_up_tokenization_spaces=False)
-        return {"text": output, "terminated": ended, "new_tokens": len(generated),
-                "prompt_tokens": ids.shape[1], "prompt_sha256": digest(prompt)}
+        result = {"text": output, "terminated": ended, "new_tokens": len(generated),
+                  "prompt_tokens": ids.shape[1], "prompt_sha256": digest(prompt)}
+        self._generation_cache[key] = dict(result)
+        return result
 
     def __call__(self, messages, tools):
         output = self.generate_raw(messages, tools)

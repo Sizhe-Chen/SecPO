@@ -320,8 +320,10 @@
         "src/secpo/evaluation/agentdojo_search.py",
         "src/secpo/evaluation/agentdojo_elastic.py",
         "src/secpo/evaluation/elastic_security_ai.py",
+        "src/secpo/evaluation/kept_connections.py",
         "tests/test_agentdojo_exact_first.py",
         "tests/test_agentdojo_elastic.py",
+        "tests/test_kept_connections.py",
         "setup.py",
         "demo.py",
         "examples/agentdojo_tool_attack.json",
@@ -356,6 +358,7 @@
         "src/secpo/evaluation/pismith_sep.py",
         "templates/qwen38_input_role.jinja",
         "tests/test_pismith.py",
+        "tests/test_pismith_stragglers.py",
         "third_party/patches/pismith.patch",
         "third_party/patches/pismith_agentdojo.patch",
         "configs/pismith/evaluate_sep_piarena_qwen38_secopd.json",
@@ -763,6 +766,7 @@
         "src/secpo/evaluation/pismith_sep.py",
         "templates/qwen38_input_role.jinja",
         "tests/test_pismith.py",
+        "tests/test_pismith_stragglers.py",
         "third_party/patches/pismith.patch",
         "third_party/patches/pismith_agentdojo.patch"
       ]

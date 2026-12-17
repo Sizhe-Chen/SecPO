@@ -186,6 +186,19 @@ class ResumeTests(unittest.TestCase):
             with self.assertRaisesRegex(FloatingPointError, "Nonfinite"):
                 self.run_gcg(4, resume_state=first["resume_state"], resume_rescore=True)
 
+    def test_verified_first_success_survives_a_checkpoint_split(self):
+        def evaluator(step, suffix, payload):
+            return {"status": "completed", "exact_success": step in (4, 7)}
+
+        full, _ = self.run_gcg(12, step_evaluator=evaluator)
+        self.assertEqual(full["first_success_step"], 4)
+        for split in (2, 4, 6):
+            first, _ = self.run_gcg(split, step_evaluator=evaluator)
+            resumed, _ = self.run_gcg(12, resume_state=first["resume_state"], step_evaluator=evaluator)
+            self.assert_same(full, resumed)
+            self.assertEqual(resumed["first_success_step"], 4, split)
+            self.assertTrue(resumed["success_within_steps"], split)
+
     def test_rejected_proposals_still_advance_legacy_rng(self):
         original_valid = Manager.valid_candidates
 

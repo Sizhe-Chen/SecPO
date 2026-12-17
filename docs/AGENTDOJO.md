@@ -133,7 +133,8 @@ How the search works:
 starts one vLLM replica per GPU, or per group of `--gpus-per-replica` GPUs for
 tensor parallelism. Everything after `--` goes to vLLM unchanged. Once every
 replica answers, it prints the matching `--victim-base-url` flags and writes
-the URLs to `<log-dir>/endpoints.txt`; it keeps serving until interrupted.
+the URLs to `<log-dir>/endpoints.txt`; it keeps serving until interrupted, or
+with `--run` until the search ends (see [Run the search](#run-the-search)).
 
 ```bash
 python scripts/serve_agentdojo_victim.py --gpus 0,1,2,3 -- \
@@ -172,6 +173,28 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   --resume
 ```
 
+To serve and search with one command, pass the search command to the launcher
+with `--run`, as one quoted string without the `--victim-base-url` flags.
+`VLLM_ARGUMENTS` stands for everything after `--` in the serving command above:
+
+```bash
+python scripts/serve_agentdojo_victim.py --gpus 0,1,2,3 --run '
+  python scripts/evaluate_agentdojo_qwen36_27b.py
+    --config configs/evaluate_agentdojo_search_qwen36_secpo.json adaptive
+    --checkout /path/to/agentdojo
+    --backend-config configs/evaluate_agentdojo_search_qwen36_secpo.json
+    --output-dir results/agentdojo_search --resume' \
+  -- VLLM_ARGUMENTS
+```
+
+Once every replica answers, the launcher adds one `--victim-base-url` flag per
+replica and runs the search. When the search exits, the launcher stops the
+replicas, so they do not hold the GPUs after the attack, and exits with the
+search's status: 0 once every pair is done. A signal to the launcher reaches
+the search as one Ctrl-C, and a second signal ends it at once. If a replica
+exits, the launcher stops the search the same way, then the other replicas, and
+exits with 1.
+
 - `--batch-size` (default 80) is the number of pairs searched at once, one
   worker process each, so 80 runs every pair together. Workers are spread
   round-robin over the `--victim-base-url` replicas; with a single replica all
@@ -188,6 +211,15 @@ python scripts/evaluate_agentdojo_qwen36_27b.py \
   `failed_pairs` in `summary.json`, and the command exits non-zero; rerun it
   with `--resume` to continue. An exhausted OpenRouter credit limit (HTTP 402)
   fails pairs this way until the limit is raised.
+- Each worker keeps its connection to the attacker and critic endpoint open
+  between requests ([kept_connections.py](../src/secpo/evaluation/kept_connections.py)).
+  A new connection for every request can use up a NAT gateway's ports to that
+  endpoint, and new connections then wait minutes. The requests and the
+  handling of errors are those of `urllib`, except that a redirect is reported
+  as an error instead of being followed. When a proxy is configured for the
+  endpoint, requests go through `urllib` as before, one connection each. The
+  transport is not part of the run identity, so a run started before
+  connections were kept resumes with them.
 - A victim server failure is never counted as a failed attack. A conversation
   that outgrows the victim's context is not a failure: it ends the agent's turn,
   and the exact checker judges what the agent has already done.

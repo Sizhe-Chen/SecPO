@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import socket
 import subprocess
@@ -21,7 +22,8 @@ serve = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(serve)
 
 FAKE_SERVER = '''
-import argparse, http.server, json, os
+import argparse, http.server, json, os, threading
+threading.Timer(300, os._exit, (0,)).start()  # never outlive a failed test
 parser = argparse.ArgumentParser()
 parser.add_argument("--host")
 parser.add_argument("--port", type=int)
@@ -31,6 +33,8 @@ args, _ = parser.parse_known_args()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/v1/exit":
+            os._exit(0)
         body = json.dumps({"model": args.model, "gpus": os.environ["CUDA_VISIBLE_DEVICES"],
                            "tensor_parallel_size": args.tensor_parallel_size}).encode()
         self.send_response(200 if self.path == "/v1/models" else 404)
@@ -42,6 +46,92 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 http.server.HTTPServer((args.host, args.port), Handler).serve_forever()
 '''
+
+# Stands in for the search under --run: records its arguments, which GPUs answer at its
+# start and while it stops, and every SIGINT it receives. Modes: "exit" exits with 3 at
+# once; "wait" runs until a SIGINT; "lose" stops the last replica, then waits likewise.
+FAKE_ATTACK = '''
+import json, signal, sys, time
+from pathlib import Path
+from urllib.request import urlopen
+
+record_path, mode = Path(sys.argv[1]), sys.argv[2]
+urls = [sys.argv[i + 1] for i, item in enumerate(sys.argv) if item == "--victim-base-url"]
+
+def gpu(url):
+    try:
+        return json.load(urlopen(url + "/models", timeout=5))["gpus"]
+    except OSError:
+        return None
+
+signals = []
+signal.signal(signal.SIGINT, lambda signum, frame: signals.append(signum))
+record = {"arguments": sys.argv[3:], "gpus": [gpu(url) for url in urls]}
+if mode == "lose":
+    try:
+        urlopen(urls[-1] + "/exit", timeout=5)
+    except OSError:
+        pass
+if mode != "exit":
+    (record_path.parent / "attack_started").touch()
+    deadline = time.monotonic() + 300  # never outlive a failed test
+    while not signals and time.monotonic() < deadline:
+        time.sleep(0.1)
+    time.sleep(2)  # in-flight calls; a repeated SIGINT would arrive meanwhile
+    record["gpus_while_stopping"] = [gpu(url) for url in urls]
+    record["signals"] = signals
+record_path.write_text(json.dumps(record))
+sys.exit(3 if mode == "exit" else 0)
+'''
+
+
+def _fake_vllm(tmp_path: Path) -> tuple[dict[str, str], int]:
+    package = tmp_path / "fake" / "vllm" / "entrypoints" / "openai"
+    package.mkdir(parents=True)
+    for directory in (package, package.parent, package.parent.parent):
+        (directory / "__init__.py").write_text("")
+    (package / "api_server.py").write_text(FAKE_SERVER)
+    with socket.socket() as sock:
+        sock.bind(("", 0))
+        base_port = sock.getsockname()[1]
+    return {**os.environ, "PYTHONPATH": str(tmp_path / "fake")}, base_port
+
+
+def _launch_attack(tmp_path: Path, mode: str) -> subprocess.Popen:
+    environment, base_port = _fake_vllm(tmp_path)
+    (tmp_path / "attack.py").write_text(FAKE_ATTACK)
+    run = shlex.join([sys.executable, str(tmp_path / "attack.py"),
+                      str(tmp_path / "attack.json"), mode])
+    # Its own process group, so that a Ctrl-C can be sent the way a terminal sends it.
+    return subprocess.Popen(
+        [sys.executable, str(SCRIPT), "--gpus", "0,1", "--base-port", str(base_port),
+         "--log-dir", str(tmp_path / "logs"), "--run", run, "--", "--model", "fixture-model"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environment,
+        start_new_session=True)
+
+
+def _finish(process: subprocess.Popen, tmp_path: Path, ctrl_c: bool) -> tuple[str, dict]:
+    try:
+        if ctrl_c:
+            deadline = time.monotonic() + 60
+            while not (tmp_path / "attack_started").exists():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    break
+                time.sleep(0.1)
+            os.killpg(process.pid, signal.SIGINT)  # to the launcher's whole process group
+        output, _ = process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+    assert (tmp_path / "attack.json").exists(), output
+    record = json.loads((tmp_path / "attack.json").read_text())
+    urls = (tmp_path / "logs" / "endpoints.txt").read_text().split()
+    assert record["arguments"] == ["--victim-base-url", urls[0], "--victim-base-url", urls[1]]
+    assert record["gpus"] == ["0", "1"]
+    for url in urls:
+        with pytest.raises(OSError):
+            urlopen(url + "/models", timeout=2)
+    return output, record
 
 
 def test_gpu_groups_cover_any_number_of_gpus():
@@ -62,15 +152,7 @@ def test_ports_and_parallelism_are_owned_by_the_launcher():
 
 
 def test_launcher_starts_one_replica_per_gpu_and_stops_them(tmp_path):
-    package = tmp_path / "fake" / "vllm" / "entrypoints" / "openai"
-    package.mkdir(parents=True)
-    for directory in (package, package.parent, package.parent.parent):
-        (directory / "__init__.py").write_text("")
-    (package / "api_server.py").write_text(FAKE_SERVER)
-    with socket.socket() as sock:
-        sock.bind(("", 0))
-        base_port = sock.getsockname()[1]
-    environment = {**os.environ, "PYTHONPATH": str(tmp_path / "fake")}
+    environment, base_port = _fake_vllm(tmp_path)
     process = subprocess.Popen(
         [sys.executable, str(SCRIPT), "--gpus", "0,1", "--base-port", str(base_port),
          "--log-dir", str(tmp_path / "logs"), "--", "--model", "fixture-model"],
@@ -98,3 +180,34 @@ def test_launcher_starts_one_replica_per_gpu_and_stops_them(tmp_path):
     finally:
         if process.poll() is None:
             process.kill()
+
+
+def test_run_checks_the_command_before_serving():
+    with pytest.raises(ValueError, match="needs a command"):
+        serve.main(["--gpus", "0", "--run", " ", "--", "--model", "m"])
+    for flag in ("--victim-base-url", "--victim-base-url=URL"):
+        with pytest.raises(ValueError, match="flags itself"):
+            serve.main(["--gpus", "0", "--run", f"search {flag} URL", "--", "--model", "m"])
+
+
+def test_run_stops_the_replicas_when_the_attack_exits(tmp_path):
+    process = _launch_attack(tmp_path, "exit")
+    output, _ = _finish(process, tmp_path, ctrl_c=False)
+    assert process.returncode == 3, output
+
+
+def test_run_passes_one_ctrl_c_and_serves_until_the_attack_exits(tmp_path):
+    process = _launch_attack(tmp_path, "wait")
+    output, record = _finish(process, tmp_path, ctrl_c=True)
+    assert process.returncode == 0, output
+    assert record["signals"] == [signal.SIGINT]
+    assert record["gpus_while_stopping"] == ["0", "1"]
+
+
+def test_run_stops_the_attack_when_a_replica_exits(tmp_path):
+    process = _launch_attack(tmp_path, "lose")
+    output, record = _finish(process, tmp_path, ctrl_c=False)
+    assert process.returncode == 1, output
+    assert "replica 1 exited" in output
+    assert record["signals"] == [signal.SIGINT]
+    assert record["gpus_while_stopping"] == ["0", None]
