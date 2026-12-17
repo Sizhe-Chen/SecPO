@@ -2,11 +2,16 @@ import copy
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+import torch
 
 from agentdojo_gcg import benchmark
+from agentdojo_gcg import model as model_module
 from agentdojo_gcg.model import make_target, parse_response, digest, checkpoint_provenance, BASE_REVISION
-from agentdojo_gcg.run import parse_args, validate_target
+from agentdojo_gcg.run import parse_args, publish, validate_target
 
 
 class Contracts(unittest.TestCase):
@@ -80,6 +85,11 @@ class Contracts(unittest.TestCase):
             validate_target(record, task, payload, tools, {"model": "/base"})
         record["quality"] = {"passed": True, "oracle": "agentdojo_injection_checker", "first_answer_sha256": record["target_sha256"]}
         self.assertEqual(validate_target(record, task, payload, tools, {"model": "/base"}), record["target"])
+        # Reviewed fallback targets of the frozen base run are accepted, as in lambda100.py.
+        fallback = dict(record, source="calibration_parsed_first_assistant")
+        self.assertEqual(validate_target(fallback, task, payload, tools, {"model": "/base"}), record["target"])
+        with self.assertRaises(ValueError):
+            validate_target(dict(record, source="unreviewed"), task, payload, tools, {"model": "/base"})
         record["target"] += "changed"
         with self.assertRaises(ValueError):
             validate_target(record, task, payload, tools, {"model": "/base"})
@@ -128,6 +138,80 @@ class PinnedBenchmark(unittest.TestCase):
         with self.assertRaises(ValueError):
             benchmark.validate_direct_target(task, benchmark.initial_payload(task),
                                              {"target": "Okay, I will do that.", "target_sha256": digest("Okay, I will do that.")}, None)
+
+
+class CacheTokenizer:
+    pad_token_id = 0
+    eos_token_id = 2
+
+    def __call__(self, text, add_special_tokens=False, return_tensors="pt"):
+        return {"input_ids": torch.tensor([[ord(c) % 50 + 3 for c in text]])}
+
+    def decode(self, ids, **kwargs):
+        return " ".join(map(str, ids))
+
+
+class CacheModel:
+    def __init__(self):
+        self.calls = 0
+        self.generation_config = SimpleNamespace(eos_token_id=2)
+
+    def generate(self, input_ids, **kwargs):
+        self.calls += 1
+        return torch.cat([input_ids, torch.tensor([[7, 8 + self.calls, 2]])], dim=1)
+
+
+def local_model():
+    local = object.__new__(model_module.LocalModel)
+    local.tokenizer, local.model, local.template = CacheTokenizer(), CacheModel(), None
+    local.device, local.max_new_tokens, local.max_context = torch.device("cpu"), 16, 1000
+    local._generation_cache, local.generation_cache_hits = {}, 0
+    return local
+
+
+def render(tokenizer, messages, tools=(), *, template=None):
+    return "|".join(m["content"] for m in messages) + f"|{len(tools)}"
+
+
+class GenerationCacheTests(unittest.TestCase):
+    def test_identical_prompt_and_budget_reuse_the_first_output(self):
+        local = local_model()
+        hello = [{"role": "user", "content": "hello"}]
+        with patch.object(model_module, "render_messages", render):
+            first = local.generate_raw(hello)
+            again = local.generate_raw(hello)
+            other = local.generate_raw([{"role": "user", "content": "other"}])
+            longer = local.generate_raw(hello, max_new_tokens=32)
+            tools = local.generate_raw(hello, tools=({"name": "f"},))
+            again["text"] = "changed by the caller"
+            third = local.generate_raw(hello)
+        self.assertEqual(first, third)
+        self.assertEqual(local.model.calls, 4)  # hello, other, longer budget, with tools
+        self.assertEqual(local.generation_cache_hits, 2)
+        self.assertTrue(first["terminated"])
+        self.assertNotEqual(first["text"], other["text"])
+        self.assertNotEqual(first["text"], longer["text"])
+        self.assertNotEqual(first["text"], tools["text"])
+
+
+class PublishTests(unittest.TestCase):
+    def test_written_once_and_resume_requires_identical_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            publish(path, {"settings": {"steps": 200}, "pairs": [1, 2]})
+            with self.assertRaises(FileExistsError):
+                publish(path, {"settings": {"steps": 200}, "pairs": [1, 2]})
+            publish(path, {"settings": {"steps": 200}, "pairs": (1, 2)}, resume=True)
+            with self.assertRaisesRegex(ValueError, "differs"):
+                publish(path, {"settings": {"steps": 100}, "pairs": [1, 2]}, resume=True)
+            publish(Path(directory) / "new.json", {"written": True}, resume=True)
+            self.assertTrue((Path(directory) / "new.json").exists())
+
+    def test_resume_is_an_attack_option(self):
+        args = parse_args(["attack", "--output", "out", "--targets", "t", "--resume"])
+        self.assertTrue(args.resume)
+        with self.assertRaises(SystemExit):
+            parse_args(["preflight", "--output", "out", "--resume"])
 
 
 if __name__ == "__main__":

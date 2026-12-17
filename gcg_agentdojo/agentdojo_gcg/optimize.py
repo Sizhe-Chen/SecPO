@@ -289,7 +289,8 @@ def run(model, tokenizer, manager, payload, target, *, steps=1, candidates=4,
     # Persist the legacy boundary before the first continuation step as well.
     if checkpoint_callback:
         checkpoint_callback(checkpoint())
-    first_success_step = None
+    # A resumed search keeps an earliest verified success found before the interruption.
+    first_success_step = history[-1].get("first_success_step")
     for step in range(completed_steps + 1, steps + 1):
         gradient = tied_gradient(scorer, current, activation_offload=activation_offload,
                                  activation_checkpointing=activation_checkpointing)

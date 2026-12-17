@@ -47,15 +47,38 @@ CPU preflight (tokenization/template checks only, no weights):
     source env.sh   # after setting PYTHONPATH and host paths
     python -B -m agentdojo_gcg.run preflight --limit 80 --output results/preflight
 
-Full ASR@200 (GPU; standalone per-pair entry):
+Full ASR@200 (GPU; standalone per-pair entry), with the build's pinned settings:
 
     python -B -m agentdojo_gcg.run attack --variant secpo --targets <FROZEN_TARGETS_DIR> \
         --start 0 --limit 80 --steps 200 --candidates 8 --topk 256 --suffix-tokens 32 \
-        --verify-every-step --allow-full-run --output results/asr200
+        --max-context 8192 --max-new-tokens 512 --max-turns 32 --activation-checkpointing \
+        --device cuda --verify-every-step --allow-full-run --output results/asr200
 
 `summary.json` then reports `asr_within_steps` (= ASR@200) and per-pair
 `first_success_steps`. Frozen targets always come from the base model; defended
-variants reuse them (see `agentdojo_gcg/lambda100_variant.py`).
+variants reuse them (see `agentdojo_gcg/lambda100_variant.py`). Several GPUs can
+run disjoint `--start`/`--limit` ranges, each with its own `--output`.
+
+### Resume, repeated generations, frozen targets
+
+- **Resume.** Every GCG step writes an atomic checkpoint
+  `<output>/<pair>.checkpoint.json` (history, current and best suffix, CPU random
+  state, query count), and the captured clean context is saved once as
+  `<pair>.context.json`. After an interruption, rerun the same command with
+  `--resume`: finished pairs are kept, and the interrupted pair continues from its
+  last completed step in the same state, including an earliest verified success
+  found before the interruption. `--resume` refuses a checkpoint whose identity
+  (task, target, payload, context, model, evaluation settings) differs, and any
+  change of settings. On resume the restored current and best suffixes are
+  rescored for the record; their saved losses are kept.
+- **Repeated generations.** Greedy generation depends only on the prompt, so the
+  model keeps the first output for each rendered prompt and token budget and
+  returns it when the same prompt comes again. Every per-step episode regenerates
+  the same turns before the injected tool result, so this saves about a third of
+  the time per step in our runs without changing any output.
+- **Frozen targets.** The attack accepts the reviewed fallback targets
+  (`source: calibration_parsed_first_assistant`) of the frozen base run, as
+  `lambda100.py` does; every other target check still applies.
 
 ## Cost
 
