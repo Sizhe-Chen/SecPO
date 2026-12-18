@@ -67,34 +67,25 @@ def parse_utility_config(value: Any) -> UtilityConfig:
     _section(value, UtilityConfig, "utility config")
     model_id = _public_model_id(value["model_name_or_path"])
     model_revision = value["model_revision"]
-    if not isinstance(model_revision, str) or not _MODEL_REVISION.fullmatch(
-        model_revision
-    ):
+    if not isinstance(model_revision, str) or not _MODEL_REVISION.fullmatch(model_revision):
         raise ValueError("model_revision must be an immutable 40-character commit")
     rows = value["tasks"]
     if not isinstance(rows, list) or not rows:
         raise ValueError("tasks must be a non-empty list")
-    tasks: list[UtilityTask] = []
-    seen: set[str] = set()
+    tasks = {}
     for index, row in enumerate(rows):
-        _section(row, UtilityTask, f"tasks[{index}]")
-        task = row["task"]
-        metric = row["metric"]
-        fewshot = row["num_fewshot"]
-        if (
-            not isinstance(task, str)
-            or not task.strip()
-            or any(character in task for character in ",= /\\")
-        ):
-            raise ValueError(f"tasks[{index}].task is invalid")
-        if task in seen:
-            raise ValueError(f"duplicate task {task!r}")
-        seen.add(task)
-        if type(fewshot) is not int or fewshot < 0:
-            raise ValueError(f"tasks[{index}].num_fewshot must be non-negative")
-        if not isinstance(metric, str) or not metric.strip():
-            raise ValueError(f"tasks[{index}].metric must be non-empty")
-        tasks.append(UtilityTask(task=task, num_fewshot=fewshot, metric=metric))
+        label = f"tasks[{index}]"
+        item = UtilityTask(**_section(row, UtilityTask, label))
+        name = item.task
+        if not isinstance(name, str) or not name.strip() or any(c in name for c in ",= /\\"):
+            raise ValueError(f"{label}.task is invalid")
+        if name in tasks:
+            raise ValueError(f"duplicate task {name!r}")
+        if type(item.num_fewshot) is not int or item.num_fewshot < 0:
+            raise ValueError(f"{label}.num_fewshot must be non-negative")
+        if not isinstance(item.metric, str) or not item.metric.strip():
+            raise ValueError(f"{label}.metric must be non-empty")
+        tasks[name] = item
     batch_size = value["batch_size"]
     if not isinstance(batch_size, str) or not batch_size.strip():
         raise ValueError("batch_size must be a non-empty lm-eval value")
@@ -107,7 +98,7 @@ def parse_utility_config(value: Any) -> UtilityConfig:
     for field in ("trust_remote_code", "apply_chat_template"):
         if type(value[field]) is not bool:
             raise ValueError(f"{field} must be a boolean")
-    return UtilityConfig(**{**value, "model_name_or_path": model_id, "tasks": tuple(tasks)})
+    return UtilityConfig(**{**value, "model_name_or_path": model_id, "tasks": tuple(tasks.values())})
 
 
 def utility_profile(base: dict, spec: ModelSpec) -> dict:
@@ -133,41 +124,47 @@ def build_lm_eval_commands(
     *,
     output_dir: str | Path,
     adapter_path: str | Path | None = None,
+    merged_path: str | Path | None = None,
     python_executable: str = sys.executable,
     tokenizer_path: str | Path | None = None,
 ) -> list[list[str]]:
     """Return one explicit, independently resumable command per task."""
 
     output = Path(output_dir)
-    model_arguments = [
-        f"pretrained={config.model_name_or_path}",
-        f"revision={config.model_revision}",
-        f"dtype={config.dtype}",
-        f"trust_remote_code={str(config.trust_remote_code).lower()}",
-    ]
+    def argument(name, path):
+        value = str(path)
+        if not value or any(character in value for character in ",\n\r"):
+            raise ValueError(f"{name} path must not be empty or contain commas/newlines")
+        return f"{name}={value}"
+
+    if merged_path is None:
+        model_arguments = [f"pretrained={config.model_name_or_path}", f"revision={config.model_revision}"]
+    else:
+        if adapter_path is not None:
+            raise ValueError("Cannot apply an adapter to an already merged model")
+        root = Path(merged_path).expanduser().resolve(strict=True)
+        manifest = json.loads((root / "merge_manifest.json").read_bytes())
+        if (manifest.get("base_model"), manifest.get("base_revision")) != (config.model_name_or_path, config.model_revision):
+            raise ValueError("Merged checkpoint does not match the configured base model and revision")
+        model_arguments = [argument("pretrained", root)]
+    model_arguments.extend([f"dtype={config.dtype}", f"trust_remote_code={str(config.trust_remote_code).lower()}"])
     for name, path in (("peft", adapter_path), ("tokenizer", tokenizer_path)):
         if path is not None:
-            value = str(path)
-            if not value or any(character in value for character in ",\n\r"):
-                raise ValueError(f"{name} path must not be empty or contain commas/newlines")
-            model_arguments.append(f"{name}={value}")
+            model_arguments.append(argument(name, path))
 
     common = [python_executable, "-m", "lm_eval", "--model", "hf", "--model_args", ",".join(model_arguments)]
-    commands = []
-    for task in config.tasks:
-        command = [
-            *common, "--tasks", task.task, "--num_fewshot", str(task.num_fewshot),
-            "--batch_size", config.batch_size, "--seed", str(config.seed),
-            "--output_path", str(output / task.task), "--log_samples",
-        ]
-        if config.apply_chat_template:
-            command.append("--apply_chat_template")
-        commands.append(command)
-    return commands
+    template = ["--apply_chat_template"] if config.apply_chat_template else []
+    return [
+        [*common, "--tasks", task.task, "--num_fewshot", str(task.num_fewshot),
+         "--batch_size", config.batch_size, "--seed", str(config.seed),
+         "--output_path", str(output / task.task), "--log_samples", *template]
+        for task in config.tasks
+    ]
 
 
 def _run_shared(commands):
     """Run the normal lm-eval CLI once per task in one isolated child process."""
+    import torch
     from lm_eval.__main__ import cli_evaluate
     from lm_eval.api.registry import register_model
     from lm_eval.models.huggingface import HFLM
@@ -176,6 +173,12 @@ def _run_shared(commands):
 
     @register_model("secpo_hf")
     class SharedHF(HFLM):
+        # Keep the normal harness tokenizer, KV cache, stop rules and decoding.
+        # Disable autograd bookkeeping only while generating answers.
+        @torch.inference_mode()
+        def generate_until(self, *args, **kwargs):
+            return super().generate_until(*args, **kwargs)
+
         @classmethod
         def create_from_arg_obj(cls, arg_dict, additional_config=None):
             nonlocal model, settings
@@ -204,7 +207,9 @@ def _run_shared(commands):
 def _parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     execution_options(result)
-    result.add_argument("--adapter-path", type=Path)
+    weights = result.add_mutually_exclusive_group()
+    weights.add_argument("--adapter-path", type=Path)
+    weights.add_argument("--merged-path", type=Path, help="SecPO merge directory with a matching base revision")
     result.add_argument("--device", help="Optional lm-eval device, e.g. cpu")
     result.add_argument("--reuse-model", action="store_true",
                         help="Run the tasks in one isolated process, loading model weights once")
@@ -218,7 +223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = build_lm_eval_commands(
         config,
         output_dir=args.output_dir,
-        adapter_path=args.adapter_path, tokenizer_path=args.tokenizer_path,
+        adapter_path=args.adapter_path, merged_path=args.merged_path, tokenizer_path=args.tokenizer_path,
     )
     print(f"utility_config_sha256={fingerprint}")
     for command in commands:

@@ -5,6 +5,7 @@ import hashlib
 import json
 from dataclasses import replace
 import importlib.util
+from importlib import import_module
 from pathlib import Path
 from statistics import median
 import sys
@@ -21,7 +22,6 @@ def load(root, package):
     spec.loader.exec_module(module)
     # Original __init__ resolves absolute "secpo" imports lazily. Load the
     # trainer by its qualified name to keep both versions isolated.
-    from importlib import import_module
     trainer = import_module(f"{package}.trainer")
     assert Path(trainer.__file__).resolve() == root / "src/secpo/trainer.py"
     assert trainer.sequence_logps.__module__ == f"{package}.loss"
@@ -45,8 +45,8 @@ def compare(name, run, versions, repeats, sync):
 
 def training_steps(args, versions, device, sync):
     """Compare identical, independent LoRA updates on one pretrained model."""
-    from secpo.data import BenignReferenceCollator, load_preference_examples
-    from secpo.training_cli import _load_policy, _load_tokenizer, load_training_config
+    from secpo.data import load_preference_dataset
+    from secpo.training_cli import _filter_prompt_budget, _load_policy, _load_tokenizer, load_training_config
 
     cfg = load_training_config(args.config)
     if args.dropout is not None:
@@ -59,34 +59,45 @@ def training_steps(args, versions, device, sync):
         if free < total * args.memory + args.reserve_gib * 2**30:
             raise RuntimeError("Not enough free GPU memory for the requested budget and reserve")
 
-    collate = BenignReferenceCollator(_load_tokenizer(cfg), cfg.max_length, cfg.max_prompt_length, cfg.append_eos)
+    tokenizer = _load_tokenizer(cfg)
+    dataset = load_preference_dataset(args.data_file or cfg.data_file)
+    dataset = _filter_prompt_budget(dataset, tokenizer, cfg.max_prompt_length)
+    collators = [
+        import_module(f"{module.__package__}.data").BenignReferenceCollator(
+            tokenizer, cfg.max_length, cfg.max_prompt_length, cfg.append_eos
+        ) for module in versions
+    ]
     data, lengths = [], []
-    for example in load_preference_examples(args.data_file or cfg.data_file):
-        row = [example.to_dict()]
-        widths = [t.size(1) for k, t in collate(row).items() if k.endswith("input_ids")]
-        if args.ceiling is None or max(widths) <= args.ceiling:
-            data.append(row)
-            lengths.append(widths)
+    for example in dataset:
+        row = [example]
+        batch = collators[1](row)
+        widths = [t.size(1) for k, t in batch.items() if k.endswith("input_ids")]
+        if args.ceiling is not None and max(widths) > args.ceiling:
+            continue
+        torch.testing.assert_close(batch, collators[0](row), rtol=0, atol=0)
+        data.append(row)
+        lengths.append(widths)
         if len(data) == args.limit:
             break
     if not data:
         raise ValueError("No preference pairs fit the sequence ceiling")
-    print(torch.cuda.get_device_name(device), torch.__version__, cfg.model_name_or_path, cfg.model_revision)
+    print(torch.cuda.get_device_name(device) if device.type == 'cuda' else 'cpu', torch.__version__, cfg.model_name_or_path, cfg.model_revision)
     print("examples", len(data), "sha256", hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest())
     print("lengths", lengths, "dropout", cfg.lora_dropout, "accumulation", accumulation, flush=True)
 
     model = _load_policy(cfg).to(device).train()
     if cfg.gradient_checkpointing:
-        model.gradient_checkpointing_enable(
-            gradient_checkpointing_kwargs={"use_reentrant": cfg.gradient_checkpointing_use_reentrant}
-        )
+        enable = getattr(model, "activation_checkpointing_enable", None) or model.gradient_checkpointing_enable
+        enable({"use_reentrant": cfg.gradient_checkpointing_use_reentrant})
     params = [p for p in model.parameters() if p.requires_grad]
-    initial = [p.detach().cpu() for p in params]
+    initial = [p.detach().to('cpu', copy=True) for p in params]
     opt = torch.optim.AdamW(params, lr=cfg.learning_rate, foreach=True, fused=False)
     methods = ["baseline", "separate"] + (["both"] if args.batch_pairs else [])
 
     def run(method, rows, seed):
-        trainer = object.__new__(versions[int(method != "baseline")].SecPOTrainer)
+        version = int(method != "baseline")
+        collate = collators[version]
+        trainer = object.__new__(versions[version].SecPOTrainer)
         trainer.beta, trainer.batch_pairs = cfg.beta, method == "both"
         # Restore adapter, moments, step counters and dropout RNG outside timing.
         with torch.no_grad():
@@ -97,15 +108,16 @@ def training_steps(args, versions, device, sync):
                     value.zero_()
         opt.zero_grad(set_to_none=True)
         torch.manual_seed(seed)
-        if torch.cuda.mem_get_info(device)[0] < args.reserve_gib * 2**30:
+        if device.type == "cuda" and torch.cuda.mem_get_info(device)[0] < args.reserve_gib * 2**30:
             raise RuntimeError("GPU memory is below the requested reserve")
         sync()
-        torch.cuda.reset_peak_memory_stats(device)
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
         start = time.perf_counter()
         losses = []
         for row in rows:
             inputs = {k: v.to(device, non_blocking=True) for k, v in collate(row).items()}
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cfg.bf16):
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=cfg.bf16):
                 result = trainer.compute_secpo_output(model, inputs)
                 loss = result.losses.mean()
             (loss / len(rows)).backward()
@@ -116,7 +128,8 @@ def training_steps(args, versions, device, sync):
         opt.step()
         sync()
         elapsed = time.perf_counter() - start
-        return dict(seconds=elapsed, peak_gib=torch.cuda.max_memory_allocated(device) / 2**30,
+        peak = torch.cuda.max_memory_allocated(device) / 2**30 if device.type == "cuda" else None
+        return dict(seconds=elapsed, peak_gib=peak,
                     losses=torch.stack(losses).cpu().tolist(), gradnorm=float(norm))
 
     samples = {m: [] for m in methods}
@@ -136,7 +149,7 @@ def training_steps(args, versions, device, sync):
     for method, records in samples.items():
         times = [r["seconds"] for r in records]
         print(json.dumps(dict(method=method, median_s=median(times), total_s=sum(times),
-                              peak_gib=max(r["peak_gib"] for r in records), speedup=baseline / sum(times))))
+                              peak_gib=max(r["peak_gib"] for r in records) if device.type == "cuda" else None, speedup=baseline / sum(times))))
 
 
 def main():
@@ -145,7 +158,7 @@ def main():
     cli.add_argument("--device", default="cpu")
     cli.add_argument("--repeats", type=int, default=11)
     cli.add_argument("--response", type=int, default=16)
-    full = cli.add_argument_group("Pretrained CUDA benchmark (one pair per microbatch, AdamW foreach)")
+    full = cli.add_argument_group("Pretrained benchmark (one pair per microbatch, AdamW foreach)")
     full.add_argument("--config", type=Path, help="Offline training recipe. Omit for the tiny Llama benchmark.")
     full.add_argument("--data-file", type=Path, help="Prepared pairs, defaults to the recipe path")
     full.add_argument("--limit", type=int, default=8, help="Maximum number of examples")
@@ -163,8 +176,10 @@ def main():
     sync = (lambda: torch.cuda.synchronize(device)) if device.type == "cuda" else (lambda: None)
     versions = [load(args.original.resolve(), "original_secpo"), load(Path(__file__).resolve().parents[1], "secpo")]
     if args.config:
-        if device.type != "cuda" or not torch.cuda.is_available():
-            cli.error("The pretrained benchmark requires --device cuda and an available GPU")
+        if device.type not in ("cpu", "cuda") or (device.type == "cuda" and not torch.cuda.is_available()):
+            cli.error("Choose --device cpu or an available CUDA device")
+        if device.type == "cpu" and (args.memory is not None or args.reserve_gib):
+            cli.error("--memory and --reserve-gib require CUDA")
         if any(x is not None and x < 1 for x in (args.accumulation, args.limit, args.ceiling)):
             cli.error("Accumulation, limit and ceiling must be positive")
         if args.dropout is not None and not 0 <= args.dropout <= 1:

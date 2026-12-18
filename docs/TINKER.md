@@ -83,4 +83,5 @@ recipes contain the same settings except for `objective` and `output_dir`.
 | `beta`, `learning_rate`, `num_epochs`, `batch_size`, `warmup_ratio`, `lr_scheduler_type` | Objective and schedule (`linear`, `cosine`, or `constant`) |
 | `lora_rank`, `train_mlp`, `train_attn`, `train_unembed` | Tinker LoRA settings |
 | `seed`, `adam_*`, `weight_decay`, `grad_clip_norm` | Shuffling, LoRA initialization, and AdamW |
+| `prefetch_reference` | Score one frozen batch ahead. Default is false. See [cost and ordering](../src/secpo/tinker/README.md#when-should-i-overlap-reference-scoring). |
 | `save_every`, `checkpoint_ttl_seconds`, `max_steps` | Checkpointing and early stop |

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from secpo.training_config import config_values, for_model, integer, number
+from secpo.training_config import config_values, integer, number, read_config
 
 OBJECTIVES = ("secpo", "dpo")
 LR_SCHEDULES = ("linear", "cosine", "constant")
@@ -59,6 +58,7 @@ class TinkerTrainingConfig:
     save_every: int = 0
     checkpoint_ttl_seconds: int | None = None
     max_steps: int | None = None
+    prefetch_reference: bool = False
 
     @property
     def is_dpo(self) -> bool:
@@ -126,7 +126,7 @@ def parse_tinker_config(raw: Any) -> TinkerTrainingConfig:
         number(name, values[name], allow_zero=True)
     if values["lr_scheduler_type"] not in LR_SCHEDULES:
         raise ValueError(f"lr_scheduler_type must be one of {list(LR_SCHEDULES)}")
-    for name in ("append_eos", "train_mlp", "train_attn", "train_unembed"):
+    for name in ("append_eos", "train_mlp", "train_attn", "train_unembed", "prefetch_reference"):
         if type(values[name]) is not bool:
             raise ValueError(f"{name} must be a boolean")
     if not (values["train_mlp"] or values["train_attn"] or values["train_unembed"]):
@@ -137,9 +137,4 @@ def parse_tinker_config(raw: Any) -> TinkerTrainingConfig:
 def load_tinker_config(path: str | Path, *, model: str | None = None) -> TinkerTrainingConfig:
     """Load and validate a JSON configuration file."""
 
-    source = Path(path).expanduser()
-    try:
-        raw = json.loads(source.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError(f"invalid Tinker training JSON in {source}: {error.msg}") from error
-    return parse_tinker_config(for_model(raw, model) if model else raw)
+    return parse_tinker_config(read_config(path, model))

@@ -15,6 +15,8 @@ import torch.nn.functional as F
 
 from .constants import IGNORE_INDEX
 
+_SOFTMAX_ELEMENTS = 1 << 26  # 256 MiB at float32
+
 
 @dataclass(frozen=True)
 class SecPOLossOutput:
@@ -84,7 +86,16 @@ def _response_indices(labels, ignore_index, vocabulary):
 
 def _sum_response(logits, ids, batch, positions, shape):
     """Preserve the original sequence reduction order without a dense softmax."""
-    scores = F.log_softmax(logits, dim=-1).gather(1, ids[:, None].to(logits.device, non_blocking=True))
+    targets = ids[:, None].to(logits.device, non_blocking=True)
+    # Bound temporary vocabulary-sized tensors. Each token still uses the
+    # same log_softmax, and sequence summation occurs only after concatenation.
+    if logits.numel() > _SOFTMAX_ELEMENTS:
+        scores = torch.cat([
+            F.log_softmax(chunk, dim=-1).gather(1, target)
+            for chunk, target in zip(logits.split(256), targets.split(256), strict=True)
+        ])
+    else:
+        scores = F.log_softmax(logits, dim=-1).gather(1, targets)
     per_token = scores.new_zeros((shape[0], shape[1] - 1))
     per_token[batch, positions] = scores.flatten()
     return per_token.sum(dim=1)
@@ -105,12 +116,7 @@ def secpo_loss(
     and dtypes otherwise remain under the caller's control.
     """
 
-    tensors = (
-        policy_chosen_logps,
-        policy_rejected_logps,
-        reference_chosen_logps,
-        reference_rejected_logps,
-    )
+    tensors = (policy_chosen_logps, policy_rejected_logps, reference_chosen_logps, reference_rejected_logps)
     if any(not isinstance(value, torch.Tensor) for value in tensors):
         raise TypeError("all log-probability arguments must be torch tensors")
     shape = policy_chosen_logps.shape
@@ -119,11 +125,8 @@ def secpo_loss(
             "all log-probability tensors must have the same shape; got "
             + ", ".join(str(tuple(value.shape)) for value in tensors)
         )
-    if policy_chosen_logps.ndim != 1:
-        raise ValueError(
-            "log-probability tensors must have shape [batch], got "
-            f"{tuple(policy_chosen_logps.shape)}"
-        )
+    if len(shape) != 1:
+        raise ValueError(f"log-probability tensors must have shape [batch], got {tuple(shape)}")
     if not math.isfinite(beta) or beta <= 0:
         raise ValueError(f"beta must be finite and positive, got {beta!r}")
 

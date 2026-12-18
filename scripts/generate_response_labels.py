@@ -19,10 +19,15 @@ import argparse
 import json
 import math
 import os
-import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+
+if __name__ == "__main__" and not __package__:
+    import prepare_preferences as preferences
+else:
+    from scripts import prepare_preferences as preferences
 
 
 class LabelGenerationError(ValueError):
@@ -30,20 +35,11 @@ class LabelGenerationError(ValueError):
 
 
 def load_records(source: Path) -> list[dict[str, Any]]:
-    text = source.read_text(encoding="utf-8")
-    if not text.strip():
-        raise LabelGenerationError("input contains no records")
     try:
-        decoded = json.loads(text)
-    except json.JSONDecodeError:
-        decoded = [json.loads(line) for line in text.splitlines() if line.strip()]
-    if isinstance(decoded, dict):
-        decoded = [decoded]
-    if not isinstance(decoded, list) or not decoded:
-        raise LabelGenerationError("input must be a JSON object, array, or JSONL")
+        decoded = preferences._load_records(source, strict=False)
+    except preferences.PreferenceDataError as error:
+        raise LabelGenerationError(str(error)) from error
     for index, row in enumerate(decoded):
-        if not isinstance(row, dict):
-            raise LabelGenerationError(f"record {index} must be an object")
         for key in ("prompt", "chosen_input", "rejected_input"):
             value = row.get(key)
             if not isinstance(value, str) or not value.strip() or "\0" in value:
@@ -91,12 +87,7 @@ class TransformersLabelGenerator:
     def __init__(self, args: argparse.Namespace):
         # Keep --help, data validation, and unit tests independent of GPU packages.
         import torch
-        from transformers import (
-            AutoConfig,
-            AutoModelForCausalLM,
-            AutoTokenizer,
-            set_seed,
-        )
+        from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, set_seed
 
         from secpo.models import load_hf_tokenizer
         from secpo.training_config import known_model
@@ -120,10 +111,9 @@ class TransformersLabelGenerator:
             loader = AutoModelForImageTextToText
         else:
             loader = AutoModelForCausalLM
-        tokenizer_options = common.copy()
-        if profile and profile.tokenizer_subfolder:
-            tokenizer_options["subfolder"] = profile.tokenizer_subfolder
-        self.tokenizer = load_hf_tokenizer(AutoTokenizer, model_id, **tokenizer_options)
+        self.tokenizer = load_hf_tokenizer(
+            AutoTokenizer, model_id, subfolder=profile.tokenizer_subfolder if profile else "", **common,
+        )
         if args.chat_template is not None:
             self.tokenizer.chat_template = args.chat_template.read_text(encoding="utf-8")
         if not self.tokenizer.chat_template:
@@ -138,10 +128,8 @@ class TransformersLabelGenerator:
             device_map=args.device_map, use_kernels=False, **common,
         ).eval()
         configured_eos = self.model.generation_config.eos_token_id
-        self.eos_ids = list(dict.fromkeys(
-            ([configured_eos] if isinstance(configured_eos, int) else list(configured_eos or []))
-            + [self.tokenizer.eos_token_id]
-        ))
+        stop_ids = [configured_eos] if isinstance(configured_eos, int) else list(configured_eos or [])
+        self.eos_ids = list(dict.fromkeys([*stop_ids, self.tokenizer.eos_token_id]))
         self.generation = {
             "max_new_tokens": args.max_new_tokens,
             "do_sample": args.temperature > 0,
@@ -191,29 +179,7 @@ class TransformersLabelGenerator:
 
 
 def write_records(records: Sequence[dict[str, Any]], destination: Path) -> None:
-    """Publish a complete UTF-8 file without ever replacing an existing path."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", delete=False,
-            dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp",
-        ) as handle:
-            temporary = Path(handle.name)
-            if destination.suffix.lower() == ".jsonl":
-                for row in records:
-                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-            else:
-                json.dump(list(records), handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        # Same-directory hard-link publication is atomic and refuses overwrite,
-        # including a destination created while model generation was running.
-        os.link(temporary, destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    preferences.write_raw_records(destination, records, jsonl=destination.suffix.lower() == ".jsonl", indent=2)
 
 
 def parser() -> argparse.ArgumentParser:

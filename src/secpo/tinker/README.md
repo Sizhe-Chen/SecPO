@@ -127,7 +127,24 @@ pinned SDK it asks for the last 25 scores in this example. Tinker still sees
 the full context and may reuse the prompt prefix. A missing or non-finite
 answer score stops the step before the policy update. After validation,
 the SDK queues the custom backward pass and its AdamW step in order. The
-trainer waits for both before moving to the next batch.
+trainer waits for both before the next policy update.
+
+### When should I overlap reference scoring?
+
+If the training client spends time waiting for the frozen reference, add
+`--prefetch-reference` to the training command. On step 1 the runner submits
+the two answers for each pair in step 2 while the policy updates on step 1.
+Only one future batch is in flight. The sampling client sees the same frozen
+weights throughout training. A failed reference batch never updates the
+policy and the runner writes metrics in step order.
+
+Leave this off when testing a configuration or working against a tight
+budget. Stopping early or failing during an update can still incur the
+reference cost of **one additional batch**. Use `--no-prefetch-reference`
+to override a recipe that enables it. Preflight never sends scoring requests.
+A service with a shared queue may see little benefit from overlap.
+
+### What gets cached?
 
 Two local caches save repeated work during training.
 

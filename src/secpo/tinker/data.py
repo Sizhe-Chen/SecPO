@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from secpo.data import (
+    _batch_engine,
     PreferenceExample,
     load_preference_examples,
     prompt_budget,
@@ -105,13 +106,6 @@ def tokenize_response(tokenizer: Any, text: str, *, append_eos: bool) -> list[in
     return tokens
 
 
-_BATCH_TOKENIZERS = {
-    ("transformers.tokenization_utils_tokenizers", "TokenizersBackend"),
-    ("transformers.models.qwen2.tokenization_qwen2", "Qwen2Tokenizer"),
-    ("transformers.models.qwen3_5.tokenization_qwen3_5", "Qwen3_5Tokenizer"),
-}
-
-
 class TrainingTokens:
     """Reuse raw preflight IDs for this run only, before EOS and truncation.
 
@@ -128,18 +122,6 @@ class TrainingTokens:
         if self.remaining >= 4 * len(encoding) and text not in self.ids:
             self.ids[text] = array("I", encoding.ids)
             self.remaining -= 4 * len(encoding)
-
-
-def _batch_engine(tokenizer):
-    """Only known raw-text backends with deterministic, unpadded encoding."""
-    engine = getattr(tokenizer, "backend_tokenizer", None)
-    if ((type(tokenizer).__module__, type(tokenizer).__name__) in _BATCH_TOKENIZERS
-            and hasattr(engine, "encode_batch_fast")
-            and not getattr(engine.model, "dropout", None)
-            and engine.padding is None and engine.truncation is None
-            and engine.encode_special_tokens == tokenizer.split_special_tokens):
-        return engine
-    return None
 
 
 def paired_lengths(tokenizer, examples, *, responses=False, append_eos=False):

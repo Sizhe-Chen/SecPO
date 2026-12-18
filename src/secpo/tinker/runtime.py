@@ -170,8 +170,12 @@ def score_reference(
         omit = limited and values[:seq.prompt_length] == [None] * seq.prompt_length
         start = seq.prompt_length if omit else 1
         shifted = values[start:]
-        if any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v)
-               for v in shifted):
+        # The SDK returns plain Python numbers. Preserve the original scalar
+        # checks for numeric subclasses without paying for them per token.
+        numeric = set(map(type, shifted)) <= {float, int} or all(
+            isinstance(v, (float, int)) and not isinstance(v, bool) for v in shifted
+        )
+        if not numeric or not all(map(math.isfinite, shifted)):
             raise ValueError(f"reference[{i}] contains a missing or non-finite logprob")
         scores.append(torch.tensor([0.0] * (start - 1) + shifted, dtype=torch.float32))
     return scores
@@ -221,6 +225,7 @@ def train_step(
     step: int,
     total_steps: int,
     tinker_module: Any | None = None,
+    reference_logprobs: Sequence[torch.Tensor] | None = None,
 ) -> StepResult:
     """Score the reference, run the custom backward pass, and apply one AdamW update."""
 
@@ -229,7 +234,8 @@ def train_step(
     tinker = tinker_sdk(tinker_module)
     policy = _ordered(pairs, reference=False)
     datums = [to_datum(sequence, tinker) for sequence in policy]
-    reference_logprobs = _reference_batch(pairs, clients, tinker)
+    if reference_logprobs is None:
+        reference_logprobs = _reference_batch(pairs, clients, tinker)
     callback = make_loss_callback(pairs, reference_logprobs, beta=config.beta)
     learning_rate = scheduled_learning_rate(
         config.learning_rate,

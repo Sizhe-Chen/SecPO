@@ -50,10 +50,17 @@ revision for comparisons. A task with the same name can change upstream.
 * Run `python -m lm_eval ls tasks` in the same Python environment to
   confirm the tasks are installed. We checked the launcher with lm-eval
   0.4.11. The Transformers build must recognize the target architecture.
-* Use `--adapter-path "$ADAPTER"` for a PEFT adapter paired with its correct
-  base revision. For a full public checkpoint, put the full Hub ID and
-  40-character revision in a separate config. The wrapper rejects arbitrary
-  private paths in the base model field.
+* For a public checkpoint, put its Hub ID and 40-character revision in
+  the config. Leave both weight options out to measure the base model.
+* For a PEFT adapter, add `--adapter-path "$ADAPTER"`. lm-eval loads the
+  configured base revision and applies the adapter during evaluation.
+* For a [SecPO merge directory](../TRAINING.md#qwen-model-merge), add
+  `--merged-path "$MERGED"`. Keep the original Hub ID and revision in
+  the config. Before launching, the wrapper checks that `base_model` and
+  `base_revision` in `$MERGED/merge_manifest.json` match those two fields.
+  If the manifest lacks a revision, repeat the merge from the pinned Hub
+  snapshot. The two weight options are mutually exclusive. Use different
+  output directories for the base model, adapter and merged weights.
 * Use `--tokenizer-path "$MODEL_DIR/tokenizer-compat"` to select a local
   Qwen4 tokenizer from the same revision. Avoid using a different model's
   chat template. The harness controls rendering, so inspect the saved samples
@@ -94,6 +101,70 @@ of four local tasks had four examples. The few-shot counts were 0, 1,
 tokens. Scores and shot counts agreed and all sample files matched
 byte for byte. This measures one short run dominated by startup. The
 benefit on full datasets depends on how much time goes into inference.
+
+### Reproduce one full GPQA Diamond run
+
+The default batch size is `"auto"`. lm-eval 0.4.11 probes generation at the
+model's maximum context length. On a long-context model that probe can
+run out of memory even when the real prompts fit. Use a copy of the
+generated config to set a fixed batch size. This example keeps every
+question, the zero-shot chat prompt, extraction rules and seed 42.
+
+```bash
+python scripts/model_configs.py --model qwen3_4b
+python - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("outputs/configs/qwen3_4b/utility.json")
+config = json.loads(path.read_text())
+config["tasks"] = [t for t in config["tasks"] if t["task"] == "gpqa_diamond_cot_zeroshot"]
+config["batch_size"] = "8"
+path.with_name("gpqa.json").write_text(json.dumps(config, indent=2) + "\n")
+PY
+
+python scripts/evaluate_lm_eval_utility.py \
+  --config outputs/configs/qwen3_4b/gpqa.json \
+  --output-dir outputs/utility/qwen3_4b/gpqa --reuse-model --execute
+```
+
+For an offline run, cache the checkpoint and the authorized
+`Idavidrein/gpqa` Diamond split first. We used dataset revision
+`83022cefff930aea54f654c0b282e74b9eeda5c6`. Set `HF_HUB_OFFLINE=1` and
+`USE_HUB_KERNELS=0` in the environment and append
+`--pass-env HF_HUB_OFFLINE --pass-env USE_HUB_KERNELS` to the launcher.
+The second setting keeps Transformers from fetching optional GPU kernels.
+Pass `HF_DATASETS_CACHE` by name too if you keep the dataset outside
+the default cache.
+
+We ran all **198 questions** with Qwen3-4B-Instruct-2507, BF16, the
+model's chat template, and the harness's default 256-token generation
+budget. The task logs a row per filter. Its 396 logged rows cover 198
+distinct `doc_id` values. The two runs gave 20/198 on `flexible-extract`
+and 0/198 on `strict-match`. Check the `max_gen_toks` setting before
+comparing with runs that give the model more room for reasoning.
+
+| HF runner | Wall time | Matching raw responses |
+| --- | ---: | ---: |
+| Original launcher at `1484318` | 280.09 s | Reference |
+| Shared model with PyTorch inference mode | 282.76 s | 198/198 |
+
+Each run used one shared H100 with the PyTorch allocator limited to
+17.8% of device memory. Timing includes harness startup, loading, inference
+and scoring after CUDA initialization. We used lm-eval 0.4.11, Transformers
+5.27.1 and PyTorch 2.14.0. The two `samples*.jsonl` files matched byte for
+byte (SHA-256 `0b91b0f03c15ff118fd1fba8ae0a47f8f8a592282aa83f4828ff7a4e179f909e`).
+The single task loads the checkpoint once either way. These two timings
+show no single-task speedup.
+
+**Why keep Hugging Face for this comparison?** We also tried local vLLM
+(`0.36.0rc1.dev353+gfdda72d65`, eager, one GPU, batch 8) for the decoding
+step, keeping the same harness tokenizer, question order, prompts, greedy
+generation budget and answer extraction. It finished in 225.38 s. Only
+28 of 198 raw responses matched. The flexible extractor agreed on 164
+answers and the correctness decision changed on 13 questions, leaving
+17/198 correct. We kept this experiment out of the launcher because the
+change in outputs would affect comparisons between defenses.
 
 ## AlpacaEval2 and SEP Utility
 

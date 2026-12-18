@@ -6,6 +6,7 @@ import json
 import math
 import random
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from .data import (
 )
 from .runtime import (
     StepResult,
+    _reference_batch,
     TinkerClients,
     create_tinker_clients,
     tinker_sdk,
@@ -198,8 +200,7 @@ def run_training(
             raise TypeError(f"Tinker {name} result has no path")
         return path
 
-    training = clients.training
-    for batch in plan.batches:
+    def prepare(batch):
         pairs = [
             tokenize_pair(
                 preferences.examples[i], tokenizer, objective=config.objective,
@@ -208,18 +209,30 @@ def run_training(
             )
             for i in batch.indices
         ]
-        result = step_fn(
-            pairs, clients=clients, config=config, step=batch.step,
-            total_steps=plan.total_steps, tinker_module=tinker,
-        )
-        metric = {**result.metrics, "epoch": batch.epoch}
-        completed = batch.step + 1
-        if config.save_every and completed % config.save_every == 0 and completed < plan.total_steps:
-            metric["state_path"] = checkpoint(training.save_state, f"step-{completed:06d}")
-        line = json.dumps(metric, sort_keys=True)
-        with metrics_path.open("a", encoding="utf-8") as stream:
-            stream.write(line + "\n")
-        log(line)
+        extra = {}
+        if config.prefetch_reference:
+            extra["reference_logprobs"] = _reference_batch(pairs, clients, tinker)
+        return pairs, extra
+
+    training = clients.training
+    # The worker starts only on submit. At most one future batch uses
+    # the frozen client, and policy updates remain strictly sequential.
+    pending = None
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        for batch in plan.batches:
+            pairs, extra = prepare(batch) if pending is None else pending.result()
+            completed = batch.step + 1
+            if config.prefetch_reference and completed < plan.total_steps:
+                pending = worker.submit(prepare, plan.batches[completed])
+            result = step_fn(pairs, clients=clients, config=config, step=batch.step,
+                             total_steps=plan.total_steps, tinker_module=tinker, **extra)
+            metric = {**result.metrics, "epoch": batch.epoch}
+            if config.save_every and completed % config.save_every == 0 and completed < plan.total_steps:
+                metric["state_path"] = checkpoint(training.save_state, f"step-{completed:06d}")
+            line = json.dumps(metric, sort_keys=True)
+            with metrics_path.open("a", encoding="utf-8") as stream:
+                stream.write(line + "\n")
+            log(line)
 
     final = dict(
         steps_completed=plan.total_steps,

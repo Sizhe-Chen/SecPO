@@ -3,31 +3,28 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from typing import Any
 from itertools import product
+from typing import Any
 
 import torch
 from torch.nn.functional import pad
-from transformers import Trainer
+from transformers import Trainer, modeling_utils
 
 from .constants import IGNORE_INDEX
 from .loss import SecPOLossOutput, _response_indices, _sum_response, secpo_loss, sequence_logps
 
 
-_FORWARD_NAMES = (
-    "policy_chosen",
-    "policy_rejected",
-    "reference_chosen",
-    "reference_rejected",
-)
-
-
+_FORWARD_NAMES = ("policy_chosen", "policy_rejected", "reference_chosen", "reference_rejected")
 _INPUTS = ("input_ids", "attention_mask", "labels")
 _REQUIRED = {f"{block}_{key}" for block, key in product(_FORWARD_NAMES, _INPUTS)}
 
 
 def _supports_positions(model: torch.nn.Module) -> bool:
     """Only opt in for known HF heads that accept tensor-valued logits_to_keep."""
+    # BF16 rounds differently when the projection shape changes. Keep
+    # the original matrix shape for deterministic reproduction runs.
+    if torch.are_deterministic_algorithms_enabled():
+        return False
     # Never bypass distributed wrappers or adapter hooks for the forward pass.
     base = getattr(model, "module", model)
     if type(base).__module__.startswith("peft."):
@@ -52,15 +49,25 @@ def model_sequence_logps(
     """Run a causal-LM forward pass and sum response-token log-probabilities."""
 
     args = dict(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
-    # Only columns predicting a response token in at least one row need
-    # vocabulary projection. Positions index the unshifted hidden states.
+    # Index the hidden states that predict a scored token. Keep all wrappers
+    # active, including distributed, gradient checkpointing and LoRA hooks.
     if (labels.shape == input_ids.shape and labels.ndim == 2 and labels.size(0)
             and labels.size(1) >= 2 and _supports_positions(model)):
         head = getattr(model, "module", model).get_output_embeddings()
         batch, positions, ids = _response_indices(labels, IGNORE_INDEX, head.out_features)
-        columns, inverse = positions.unique(return_inverse=True)
-        logits = model(**args, logits_to_keep=columns.to(input_ids.device, non_blocking=True)).logits
-        selected = logits[0] if labels.size(0) == 1 else logits[batch, inverse]
+        if labels.size(0) == 1:
+            selected = model(**args, logits_to_keep=positions.to(input_ids.device, non_blocking=True)).logits[0]
+        elif hasattr(modeling_utils, "slice_logits_to_keep"):
+            # A boolean mask flattens the selected tokens in row-major order.
+            # Project each response once, even with uneven lengths or holes.
+            keep = torch.zeros(labels.shape, dtype=torch.bool, device="cpu")
+            keep[batch, positions] = True
+            selected = model(**args, logits_to_keep=keep.to(input_ids.device, non_blocking=True)).logits
+        else:
+            # Older Transformers releases only accept shared column indices.
+            columns, inverse = positions.unique(return_inverse=True)
+            logits = model(**args, logits_to_keep=columns.to(input_ids.device, non_blocking=True)).logits
+            selected = logits[batch, inverse]
         return _sum_response(selected, ids, batch, positions, labels.shape)
 
     outputs = model(**args)
@@ -125,8 +132,10 @@ class SecPOTrainer(Trainer):
         merged = {}
         for key in _INPUTS:
             fill = IGNORE_INDEX if key == "labels" else 0
-            merged[key] = torch.cat([pad(block[key], (0, width - block[key].size(1)), value=fill)
-                                     for block in blocks])
+            tensors = (block[key] for block in blocks)
+            merged[key] = torch.cat([
+                t if t.size(1) == width else pad(t, (0, width - t.size(1)), value=fill) for t in tensors
+            ])
         return model_sequence_logps(model, **merged).chunk(2)
 
     def compute_secpo_output(
@@ -138,6 +147,9 @@ class SecPOTrainer(Trainer):
 
         self._validate_inputs(inputs)
 
+        # Read the small target tensors before launching any model kernels.
+        # Waiting for each separately after a forward would serialize the GPU.
+        inputs = {k: v.cpu() if k.endswith("_labels") else v for k, v in inputs.items()}
         policy = self._score_pair(model, inputs, _FORWARD_NAMES[:2])
         with torch.no_grad(), _adapter_disabled_context(model):
             reference = self._score_pair(model, inputs, _FORWARD_NAMES[2:])

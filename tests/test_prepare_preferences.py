@@ -243,3 +243,80 @@ def test_loader_rejects_malformed_gzip_as_schema_error(tmp_path) -> None:
 
     with pytest.raises(PreferenceSchemaError, match="could not read preference file"):
         load_preference_dataset(source)
+
+
+def test_raw_and_prepared_records_use_physical_jsonl_boundaries(tmp_path):
+    from scripts import generate_response_labels as labels, prepare_preferences as prep
+    from scripts import render_preferences as render
+
+    rows = [{**_source_record(), "id": str(i), "chosen_input": "a\u2028b", "rejected_input": "c\u0085d"}
+            for i in range(2)]
+    path = tmp_path / "rows.jsonl"
+    render.write_records(path, rows)
+    assert prep._load_records(path) == labels.load_records(path) == render.load_records(path) == rows
+    path.write_text(path.read_text(encoding="utf-8").replace("\n", "\n\n"), encoding="utf-8")
+    assert labels.load_records(path) == render.load_records(path) == rows
+    with pytest.raises(prep.PreferenceDataError, match="blank JSONL"):
+        prep._load_records(path)
+
+
+def test_loader_checks_pretty_printed_objects_arrays_and_duplicate_keys(tmp_path):
+    from scripts.prepare_preferences import PreferenceDataError, _load_records
+
+    path = tmp_path / "rows.json"
+    row = _source_record()
+    for data in (row, [row, row]):
+        path.write_text("\n" + json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        assert _load_records(path) == ([row] if isinstance(data, dict) else data)
+    path.write_text('{"id":"a"}\n{"id":"b","id":"c"}\n', encoding="utf-8")
+    with pytest.raises(PreferenceDataError, match="duplicate JSON key"):
+        _load_records(path)
+
+
+def test_pipeline_preserves_deterministic_single_stream_across_blocks(tmp_path):
+    from scripts.prepare_preferences import _write_jsonl
+
+    rows = [{"id": str(i), "chosen": "café"} for i in range(1050)]
+    target, reference = tmp_path / "out.gz", tmp_path / "serial.gz"
+    with reference.open("wb") as raw, gzip.GzipFile(
+        filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0
+    ) as stream:
+        for row in rows:
+            stream.write((json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
+        stream.flush()
+    _write_jsonl(rows, target)
+    assert target.read_bytes() == reference.read_bytes()
+
+
+def test_background_writer_failure_preserves_output_and_cleans_up(tmp_path, monkeypatch):
+    from scripts.prepare_preferences import PreferenceDataError, _write_jsonl
+
+    target = tmp_path / "out.gz"
+    target.write_bytes(b"old")
+
+    def fail(self, block):
+        raise OSError("write failed")
+
+    monkeypatch.setattr(gzip.GzipFile, "write", fail)
+    with pytest.raises(PreferenceDataError, match="write failed"):
+        _write_jsonl([{"id": "one"}], target)
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("suffix", [".jsonl", ".jsonl.gz"])
+def test_late_validation_failure_cannot_publish_partial_data(tmp_path, suffix):
+    from scripts import prepare_preferences as prep
+
+    source, out = tmp_path / "input.jsonl", tmp_path / ("out" + suffix)
+    source.write_text("".join(json.dumps({**_source_record(), "id": str(i)}) + "\n"
+                              for i in range(520)), encoding="utf-8")
+    out.write_bytes(b"original")
+    for tail, reason in (("", "expected 521"), ('{"id":"0"}\n', "missing required field")):
+        with source.open("a", encoding="utf-8") as handle:
+            handle.write(tail)
+        records = prep._validated(prep._iter_records(source), online_pair=False)
+        with pytest.raises(prep.PreferenceDataError, match=reason):
+            prep._write_jsonl(records, out, expected=521)
+        assert out.read_bytes() == b"original"
+        assert set(tmp_path.iterdir()) == {source, out}

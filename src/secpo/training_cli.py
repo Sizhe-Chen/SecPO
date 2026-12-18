@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 from collections.abc import Sequence
@@ -18,14 +17,14 @@ os.environ["DISABLE_TELEMETRY"] = "1"
 
 import torch
 from peft import LoraConfig, TaskType, get_peft_model
-from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments
+from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, set_seed
 
 from .models import load_hf_tokenizer
 
-from .data import BenignReferenceCollator, load_preference_dataset
+from .data import BenignReferenceCollator, _batch_engine, load_preference_dataset
 from .online_training import FileAttackExchange, OnlineAttackCollator
 from .trainer import SecPOTrainer
-from .training_config import config_values, for_model, integer, known_model, number
+from .training_config import config_values, integer, known_model, number, read_config
 
 
 @dataclass(frozen=True)
@@ -72,6 +71,8 @@ class SecPOTrainingConfig:
     online_poll_seconds: float = 1.0
     online_retain_files: bool = False
     batch_pairs: bool = False
+    deterministic: bool = False
+    use_cpu: bool = False
 
 
 def _public_model_id(value: Any) -> str:
@@ -134,7 +135,7 @@ def parse_training_config(raw: dict[str, Any]) -> SecPOTrainingConfig:
 
     for name in ("bf16", "gradient_checkpointing", "gradient_checkpointing_use_reentrant",
                  "ddp_find_unused_parameters", "append_eos", "trust_remote_code",
-                 "online_retain_files", "dataloader_drop_last", "batch_pairs"):
+                 "online_retain_files", "dataloader_drop_last", "batch_pairs", "deterministic", "use_cpu"):
         if type(values[name]) is not bool:
             raise ValueError(f"{name} must be a boolean")
     for name in ("optim", "attn_implementation", "online_exchange_dir"):
@@ -178,16 +179,7 @@ def parse_training_config(raw: dict[str, Any]) -> SecPOTrainingConfig:
 def load_training_config(path: str | Path, *, model: str | None = None) -> SecPOTrainingConfig:
     """Read and strictly validate a SecPO model/training JSON file."""
 
-    config_path = Path(path).expanduser()
-    if not config_path.is_file():
-        raise FileNotFoundError(f"training config does not exist: {config_path}")
-    try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError(
-            f"invalid JSON in training config {config_path}: {error.msg}"
-        ) from error
-    return parse_training_config(for_model(raw, model) if model else raw)
+    return parse_training_config(read_config(path, model))
 
 
 def _torch_dtype(name: str) -> torch.dtype:
@@ -255,9 +247,14 @@ def _filter_prompt_budget(
     if max_prompt_length is None:
         return dataset
 
+    engine = _batch_engine(tokenizer)
+
     def within_budget(batch):
         prompts = batch["prompt"] + batch["clean_prompt"]
-        if getattr(tokenizer, "is_fast", False):
+        if engine is not None:
+            # Length checks need no Python lists of token IDs or offsets.
+            encoded = engine.encode_batch_fast(prompts, add_special_tokens=False)
+        elif getattr(tokenizer, "is_fast", False):
             encoded = tokenizer(prompts, add_special_tokens=False)["input_ids"]
         else:
             encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in prompts]
@@ -290,14 +287,17 @@ def _build_training_arguments(config: SecPOTrainingConfig) -> TrainingArguments:
 
     forwarded = (
         "output_dir", "learning_rate", "per_device_train_batch_size", "gradient_accumulation_steps",
-        "num_train_epochs", "bf16", "gradient_checkpointing", "optim",
+        "num_train_epochs", "bf16", "optim", "use_cpu",
         "lr_scheduler_type", "max_grad_norm", "logging_steps", "save_strategy", "save_steps",
         "ddp_find_unused_parameters", "seed", "dataloader_drop_last", "max_steps",
     )
+    # Transformers renamed this pair of arguments within the 5.x series.
+    key = "activation_checkpointing" if hasattr(TrainingArguments, "activation_checkpointing") else "gradient_checkpointing"
+    checkpointing = {key: config.gradient_checkpointing,
+                     f"{key}_kwargs": {"use_reentrant": config.gradient_checkpointing_use_reentrant}}
     return TrainingArguments(
-        **{name: getattr(config, name) for name in forwarded},
+        **{name: getattr(config, name) for name in forwarded}, **checkpointing,
         warmup_steps=config.warmup_ratio, fp16=False, report_to="none", remove_unused_columns=False,
-        gradient_checkpointing_kwargs={"use_reentrant": config.gradient_checkpointing_use_reentrant},
         data_seed=config.seed if config.data_seed is None else config.data_seed,
     )
 
@@ -309,6 +309,11 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
     # the online current-policy publication invariant at construction too.
     _validate_online_checkpoint_publication(config)
 
+    # Trainer sets the seed after constructing the policy. Seed the LoRA
+    # initialization too, before the first random parameter is allocated.
+    if config.deterministic:
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    set_seed(config.seed, deterministic=config.deterministic)
     tokenizer = _load_tokenizer(config)
     dataset = load_preference_dataset(config.data_file)
     dataset = _filter_prompt_budget(dataset, tokenizer, config.max_prompt_length)
@@ -348,6 +353,10 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train the benign-reference SecPO objective.")
     parser.add_argument("--config", required=True, help="SecPO training JSON file")
+    parser.add_argument("--use-cpu", action=argparse.BooleanOptionalAction, default=None,
+                        help="Run the local trainer on CPU, including BF16 on supported CPUs")
+    parser.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=None,
+                        help="Request deterministic PyTorch kernels and preserve full projection shapes")
     parser.add_argument("--batch-pairs", action=argparse.BooleanOptionalAction, default=None,
                         help="Batch chosen and rejected rows together. Changes padding and dropout draws.")
     parser.add_argument("--data-file", help="Override the prepared preference path")

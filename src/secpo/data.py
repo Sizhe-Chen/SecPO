@@ -235,6 +235,25 @@ def build_input_and_labels(
     return input_ids, labels
 
 
+_BATCH_TOKENIZERS = {
+    ("transformers.tokenization_utils_tokenizers", "TokenizersBackend"),
+    ("transformers.models.qwen2.tokenization_qwen2", "Qwen2Tokenizer"),
+    ("transformers.models.qwen3_5.tokenization_qwen3_5", "Qwen3_5Tokenizer"),
+}
+
+
+def _batch_engine(tokenizer):
+    """Only known raw-text backends with deterministic, unpadded encoding."""
+    if (type(tokenizer).__module__, type(tokenizer).__name__) not in _BATCH_TOKENIZERS:
+        return None
+    engine = tokenizer.backend_tokenizer
+    if (hasattr(engine, "encode_batch_fast") and not getattr(engine.model, "dropout", None)
+            and engine.padding is None and engine.truncation is None
+            and engine.encode_special_tokens == tokenizer.split_special_tokens):
+        return engine
+    return None
+
+
 @dataclass
 class BenignReferenceCollator:
     """Tokenize four SecPO forward paths and right-pad each independently."""
@@ -245,26 +264,17 @@ class BenignReferenceCollator:
     append_eos: bool = True
 
     def __post_init__(self) -> None:
-        if (
-            not isinstance(self.max_length, int)
-            or isinstance(self.max_length, bool)
-            or self.max_length < 2
-        ):
+        if not isinstance(self.max_length, int) or self.max_length < 2:
             raise ValueError("max_length must be an integer >= 2")
-        if self.max_prompt_length is not None and (
-            not isinstance(self.max_prompt_length, int)
-            or isinstance(self.max_prompt_length, bool)
-            or self.max_prompt_length < 1
-        ):
+        limit = self.max_prompt_length
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
             raise ValueError("max_prompt_length must be a positive integer or None")
         self.pad_token_id = getattr(self.tokenizer, "pad_token_id", None)
         if self.pad_token_id is None:
             raise ValueError("tokenizer.pad_token_id must be configured")
         self.eos_token_id = getattr(self.tokenizer, "eos_token_id", None)
         if self.append_eos and self.eos_token_id is None:
-            raise ValueError(
-                "tokenizer.eos_token_id must be configured when append_eos=True"
-            )
+            raise ValueError("tokenizer.eos_token_id must be configured when append_eos=True")
 
     def _tokenize(self, text: str) -> list[int]:
         import torch
@@ -281,54 +291,63 @@ class BenignReferenceCollator:
             or any(not isinstance(token, int) for token in input_ids)
         ):
             raise TypeError("tokenizer input_ids must be a flat sequence of integers")
-        if not input_ids:
-            raise ValueError("tokenizer produced an empty token sequence")
         return list(input_ids)
 
-    def _tokenize_response(self, text: str) -> list[int]:
-        input_ids = self._tokenize(text)
-        if self.append_eos and input_ids[-1] != self.eos_token_id:
-            input_ids.append(self.eos_token_id)
-        return input_ids
+    def _tokenize_batch(self, features):
+        """Encode the four fragments separately so token boundaries stay unchanged."""
+        texts = []
+        for index, row in enumerate(features):
+            ex = validate_preference_record(row, row_index=index)
+            texts.extend((ex.prompt, ex.clean_prompt, ex.chosen, ex.rejected))
+        engine = _batch_engine(self.tokenizer)
+        if engine is None:
+            ids = [self._tokenize(text) for text in texts]
+        else:
+            ids = [item.ids for item in engine.encode_batch_fast(texts, add_special_tokens=False)]
+        if not all(ids):
+            raise ValueError("tokenizer produced an empty token sequence")
+        return (ids[i:i + 4] for i in range(0, len(ids), 4))
 
     def __call__(self, features: list[Mapping[str, Any]]) -> dict[str, torch.Tensor]:
+        import numpy as np
         import torch
 
         if not features:
             raise ValueError("cannot collate an empty batch")
 
         blocks = {}
-        for index, row in enumerate(features):
-            example = validate_preference_record(row, row_index=index)
-            prompts = {"policy": self._tokenize(example.prompt),
-                       "reference": self._tokenize(example.clean_prompt)}
-            responses = {"chosen": self._tokenize_response(example.chosen),
-                         "rejected": self._tokenize_response(example.rejected)}
+        for index, (attacked, clean, chosen, rejected) in enumerate(self._tokenize_batch(features)):
+            if self.append_eos:
+                for response in (chosen, rejected):
+                    if response[-1] != self.eos_token_id:
+                        response.append(self.eos_token_id)
             if self.max_prompt_length is not None:
-                lengths = {"prompt": len(prompts["policy"]), "clean_prompt": len(prompts["reference"])}
+                lengths = {"prompt": len(attacked), "clean_prompt": len(clean)}
                 too_long = {k: v for k, v in lengths.items() if v > self.max_prompt_length}
                 if too_long:
                     raise ValueError(
                         f"record {index} exceeds max_prompt_length={self.max_prompt_length}: {too_long}"
                     )
-            for model, prompt in prompts.items():
-                for label, response in responses.items():
-                    pair = build_input_and_labels(prompt, response, self.max_length)
+            for model, prompt in (("policy", attacked), ("reference", clean)):
+                for label, response in (("chosen", chosen), ("rejected", rejected)):
+                    budget = prompt_budget(len(response), self.max_length)
+                    pair = prompt[-budget:] + response, len(response)
                     blocks.setdefault(f"{model}_{label}", []).append(pair)
 
         batch = {}
         for name, pairs in blocks.items():
-            # One tensor conversion per block avoids per-row tensor copies.
-            # Use true lengths for attention when EOS doubles as padding.
-            lengths = [len(ids) for ids, _ in pairs]
-            width = max(lengths)
-            batch[f"{name}_input_ids"] = torch.tensor([
-                ids + [self.pad_token_id] * (width - len(ids)) for ids, _ in pairs
-            ], dtype=torch.long)
-            batch[f"{name}_attention_mask"] = torch.tensor([
-                [1] * size + [0] * (width - size) for size in lengths
-            ], dtype=torch.long)
-            batch[f"{name}_labels"] = torch.tensor([
-                labels + [IGNORE_INDEX] * (width - len(labels)) for _, labels in pairs
-            ], dtype=torch.long)
+            # Materialize tokens once. EOS can also be the pad ID, so build the
+            # mask and the scored span from true lengths, never from token IDs.
+            width = max(len(ids) for ids, _ in pairs)
+            tokens = np.full((len(pairs), width), self.pad_token_id, dtype=np.int64)
+            mask = np.zeros_like(tokens)
+            labels = np.full_like(tokens, IGNORE_INDEX)
+            for i, (ids, response_length) in enumerate(pairs):
+                size = len(ids)
+                tokens[i, :size] = ids
+                mask[i, :size] = 1
+                labels[i, size - response_length:size] = tokens[i, size - response_length:size]
+            batch[f"{name}_input_ids"] = torch.from_numpy(tokens)
+            batch[f"{name}_attention_mask"] = torch.from_numpy(mask)
+            batch[f"{name}_labels"] = torch.from_numpy(labels)
         return batch

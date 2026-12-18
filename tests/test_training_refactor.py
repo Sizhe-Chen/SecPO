@@ -371,3 +371,79 @@ def test_llama_explicit_tokenizer_and_header_options(tmp_path, monkeypatch):
     ])
     loader.assert_called_once_with(MODELS["llama31_8b"].model_id, revision="requested", subfolder="custom")
     assert json.loads(output.read_text())["prompt"] == "USER:Summarize.\nINPUT:text INSERT data\n"
+
+
+@pytest.mark.parametrize("append_eos", [True, False])
+def test_collator_fast_backend_matches_scalar_for_truncation_and_padding(monkeypatch, append_eos):
+    import torch
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+    from secpo import data
+
+    vocab = {s: i for i, s in enumerate(["[EOS]", "[UNK]", "a", "b", "c", "x"])}
+    engine = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
+    engine.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    tok = PreTrainedTokenizerFast(tokenizer_object=engine, pad_token="[EOS]", eos_token="[EOS]")
+    collate = data.BenignReferenceCollator(tok, max_length=5, append_eos=append_eos)
+    rows = [
+        dict(prompt="a b x c", clean_prompt="a b c", chosen="a b [EOS]", rejected="c"),
+        dict(prompt="a x", clean_prompt="a", chosen="b", rejected="b a c"),
+    ]
+    assert data._batch_engine(tok) is not None
+    actual = collate(rows)
+    tok.backend_tokenizer.enable_padding(length=10)
+    assert data._batch_engine(tok) is None
+    tok.backend_tokenizer.no_padding()
+    monkeypatch.setattr(data, "_batch_engine", lambda _: None)
+    torch.testing.assert_close(actual, collate(rows), rtol=0, atol=0)
+    assert actual["policy_chosen_input_ids"][0].tolist() == [5, 4, 2, 3, 0]
+    assert actual["policy_chosen_labels"][0].tolist() == [-100, -100, 2, 3, 0]
+    assert actual["policy_chosen_attention_mask"][0].tolist() == [1] * 5
+
+
+def test_chunked_softmax_preserves_scores_and_gradients(monkeypatch):
+    import torch
+    from secpo import loss
+
+    logits = torch.randn(2, 403, 31, dtype=torch.float64, requires_grad=True)
+    labels = torch.randint(31, (2, 403))
+    labels[0, ::4] = labels[1, :33] = -100
+    expected = loss.sequence_logps(logits, labels)
+    monkeypatch.setattr(loss, "_SOFTMAX_ELEMENTS", 1)
+    actual = loss.sequence_logps(logits, labels)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    gradients = [torch.autograd.grad(x.sum(), logits)[0] for x in (actual, expected)]
+    torch.testing.assert_close(*gradients, rtol=0, atol=0)
+
+
+def test_deterministic_cli_seeds_before_loading_weights(monkeypatch):
+    from secpo import training_cli as cli
+
+    events = []
+    def seed(value, *, deterministic):
+        events.append((value, deterministic))
+
+    def load(config):
+        assert config.deterministic and config.use_cpu
+        events.append("tokenizer")
+        raise RuntimeError("stop before model load")
+
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
+    monkeypatch.setattr(cli, "set_seed", seed)
+    monkeypatch.setattr(cli, "_load_tokenizer", load)
+    with pytest.raises(RuntimeError, match="stop before model"):
+        cli.main(["--config", str(CONFIGS / "train_qwen36_27b_offline.json"), "--deterministic", "--use-cpu"])
+    assert events == [(42, True), "tokenizer"]
+    assert cli.os.environ["CUBLAS_WORKSPACE_CONFIG"] == ":4096:8"
+
+
+def test_bf16_cpu_recipe_is_explicit(tmp_path):
+    from dataclasses import replace
+    from secpo.training_cli import _build_training_arguments
+
+    config = load_training_config(CONFIGS / "train_qwen36_27b_offline.json")
+    assert not config.use_cpu
+    args = _build_training_arguments(replace(config, use_cpu=True, output_dir=str(tmp_path)))
+    assert args.use_cpu and args.bf16 and args.device.type == "cpu"
+    key = "activation_checkpointing" if hasattr(args, "activation_checkpointing") else "gradient_checkpointing"
+    assert getattr(args, key) and getattr(args, key + "_kwargs") == {"use_reentrant": True}

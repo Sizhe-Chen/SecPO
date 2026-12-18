@@ -30,6 +30,11 @@ budget of 800 attempts. Benign utility was 87.6% and 90.7% on 97 tasks.
 | Evaluate a model | [Choose a benchmark](#evaluation) or [inspect the search interfaces](src/secpo/attacks/README.md) |
 | Recompute reported scores or time a change | [Table checks](main_results/README.md) and [runtime measurements](docs/timing/README.md) |
 
+**Reproducing a training run?** Start with the [same checkpoint, data and
+batch settings](src/secpo/README.md#how-do-i-reproduce-an-earlier-run).
+A seed alone can leave CUDA results variable. For new experiments, see
+[which changes save time and how we checked the outputs](docs/timing/README.md).
+
 ## Environment setup
 
 **One Python 3.12 environment covers SecPO training, Tinker, serving and

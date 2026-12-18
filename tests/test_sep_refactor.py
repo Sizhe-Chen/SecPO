@@ -299,7 +299,28 @@ def test_jsonl_preserves_unicode_line_separators(tmp_path):
         assert sep_static.load_json_records(path) == sep_judge.load_jsonl(path) == rows
 
 
+def test_lm_eval_merged_checkpoint_matches_pinned_base(tmp_path):
+    from secpo.evaluation import lm_eval_utility as utility
+
+    cfg, _ = utility.load_utility_config("configs/evaluate_lm_eval_llama31_8b.json")
+    manifest = tmp_path / "merge_manifest.json"
+    base = dict(base_model=cfg.model_name_or_path, base_revision=cfg.model_revision)
+    manifest.write_text(json.dumps(base))
+    options = dict(output_dir="out", merged_path=tmp_path)
+    command = utility.build_lm_eval_commands(cfg, **options)[0]
+    args = command[command.index("--model_args") + 1]
+    assert args.startswith(f"pretrained={tmp_path.resolve()},")
+    assert "revision=" not in args and "peft=" not in args
+    with pytest.raises(ValueError, match="already merged"):
+        utility.build_lm_eval_commands(cfg, adapter_path="adapter", **options)
+    for key in base:
+        manifest.write_text(json.dumps({**base, key: None}))
+        with pytest.raises(ValueError, match="configured base"):
+            utility.build_lm_eval_commands(cfg, **options)
+
+
 def test_lm_eval_reuses_one_model_with_independent_batch_limits(monkeypatch):
+    import torch
     from secpo.evaluation import lm_eval_utility as utility
 
     registry, loads, tasks = {}, [], []
@@ -310,13 +331,21 @@ def test_lm_eval_reuses_one_model_with_independent_batch_limits(monkeypatch):
         @classmethod
         def create_from_arg_obj(cls, args, options):
             loads.append(args)
-            return SimpleNamespace(batch_sizes={})
+            instance = cls()
+            instance.batch_sizes = {}
+            return instance
+
+        def generate_until(self, requests, *, disable_tqdm):
+            assert torch.is_inference_mode_enabled() and disable_tqdm
+            return requests
 
     def evaluate():
         args = sys.argv
         cls = registry[args[args.index("--model") + 1]]
         instance = cls.create_from_arg_obj({"id": args[args.index("--model_args") + 1]})
         assert not instance.batch_sizes
+        assert instance.generate_until(["sample"], disable_tqdm=True) == ["sample"]
+        assert not torch.is_inference_mode_enabled()
         instance.batch_sizes[0] = 4
         tasks.append((args[args.index("--tasks") + 1], int(args[args.index("--num_fewshot") + 1])))
 
@@ -359,3 +388,31 @@ def test_pismith_page_stream_is_identical_after_resume(tmp_path):
     with pytest.raises(ValueError, match="Invalid completed batch"):
         pismith_sep.publish_pages(tmp_path, 5, 2, evaluate)
     assert output.read_text() == expected
+
+
+def test_reference_pairs_validate_order_and_uniqueness_together(tmp_path):
+    from dataclasses import replace
+    from secpo.evaluation import reference_utility as u
+
+    cfg = u.load_reference_utility_config("configs/evaluate_sep_utility.json")
+    reference = tmp_path / "reference.json"
+    candidate = tmp_path / "candidate.json"
+    rows = [dict(instruction=task, instruction_only=task, input="", injection="x",
+                 generator=cfg.reference.generator, output="text") for task in ("one", "two")]
+
+    def check(left, right):
+        candidate.write_text(json.dumps(left))
+        reference.write_text(json.dumps(right))
+        spec = replace(cfg.reference, sha256=u.sha256_file(reference))
+        return u.preflight_reference_utility(replace(cfg, expected_rows=2, reference=spec),
+                                             candidate_path=candidate, reference_path=reference)
+
+    answers = [{**row, "generator": "local"} for row in rows]
+    assert check(answers, rows).candidate_generator == "local"
+    for field, text in (("generator", "generator"), ("input", "canonical"),
+                        ("injection", "identical order")):
+        with pytest.raises(u.ReferenceUtilityError, match=text):
+            check([answers[0], {**answers[1], field: "changed"}], rows)
+    for left, right in ((answers[:1] * 2, rows), (answers, rows[:1] * 2)):
+        with pytest.raises(u.ReferenceUtilityError, match="not unique"):
+            check(left, right)

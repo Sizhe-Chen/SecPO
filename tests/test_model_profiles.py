@@ -61,7 +61,7 @@ def test_masked_positions_and_gradients():
 
 @pytest.mark.parametrize("config_cls,model_cls", [(LlamaConfig, LlamaForCausalLM), (Qwen3Config, Qwen3ForCausalLM)])
 @pytest.mark.parametrize("batch", [1, 2])
-def test_projected_head_and_lora_gradients(config_cls, model_cls, batch):
+def test_projected_head_and_lora_gradients(config_cls, model_cls, batch, monkeypatch):
     from peft import LoraConfig, get_peft_model
     config = config_cls(vocab_size=64, hidden_size=32, intermediate_size=64, head_dim=8,
                         num_hidden_layers=1, num_attention_heads=4, num_key_value_heads=2)
@@ -72,14 +72,22 @@ def test_projected_head_and_lora_gradients(config_cls, model_cls, batch):
         ids = torch.cat([ids, ids.flip(1)])
         labels = torch.cat([labels, torch.tensor([[-100, 8, 2, -100, 5, -100]])])
     args = dict(input_ids=ids, attention_mask=torch.ones_like(ids))
-    widths = []
-    model.get_output_embeddings().register_forward_hook(lambda _, x, y: widths.append(y.shape[1]))
+    from transformers import modeling_utils
+    projections = []
+    model.get_output_embeddings().register_forward_hook(lambda _, x, y: projections.append(y.shape))
     actual = model_sequence_logps(model, **args, labels=labels)
     expected = _dense(model(**args, use_cache=False).logits, labels)
-    assert widths == [3 if batch == 1 else 4, 6]
+    # Newer backends project exactly the six scored tokens, older releases
+    # project the union of four response columns for both rows.
+    packed = (6, 64) if hasattr(modeling_utils, "slice_logits_to_keep") else (2, 4, 64)
+    assert projections == [(1, 3, 64) if batch == 1 else packed, (batch, 6, 64)]
     params = [p for p in model.parameters() if p.requires_grad]
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(*[torch.autograd.grad(out.sum(), params) for out in (actual, expected)])
+    monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: True)
+    reproduced = model_sequence_logps(model, **args, labels=labels)
+    assert projections[-1] == (batch, 6, 64)
+    torch.testing.assert_close(reproduced, expected, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("model_cls,config_cls", [(LlamaForCausalLM, LlamaConfig), (Qwen3ForCausalLM, Qwen3Config)])

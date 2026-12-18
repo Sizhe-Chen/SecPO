@@ -126,22 +126,112 @@ For the bundled data, pass `--data-file outputs/data/qwen36_offline_preferences.
 Use `--resume-from-checkpoint /path/to/checkpoint-N` to restore optimizer and
 trainer state from a local checkpoint.
 
+### What happens to long examples?
+
+Check the prompt filter count printed at startup. The offline recipe drops a
+pair if either prompt exceeds 512 tokens. When a prompt and response together
+exceed 4,608 tokens, the [collator](data.py) removes tokens from the **left
+of that prompt**. It preserves the whole response and at least one context
+token. If the response alone takes 4,608 tokens or more, the run stops.
+Inspect the longest examples to check that truncation leaves the task intact.
+
+The fast tokenizers for all five profiles encode the two prompts and both
+answers in one batch. The collator uses true lengths to construct attention
+masks, so an end-of-turn token remains visible even when the same ID also
+pads shorter rows.
+
 ### Can I score both answers together?
 
-Use `--batch-pairs` to pad the chosen and rejected sequences together for
-each policy or reference pass. This reduces four forwards to two. The masks
-keep the two answers separate. When one answer is much longer, the padding
-can offset the savings. Paired scoring also needs more peak memory and
-changes dropout draws and BF16 rounding. Keep the default for reproducing
-an existing trajectory. See the [measured tradeoff](../../docs/timing/README.md)
-before enabling this option for a new experiment.
+**Keep the original batching setting when resuming a run.** By default,
+the policy scores the two answers in separate forward passes, then the
+frozen reference does the same. For a new run with similar answer lengths,
+try scoring both at once. The example below uses the Qwen3-4B data and
+recipe prepared above on one GPU with enough memory for both answers.
 
-Check the printed prompt filter count. The offline recipe drops pairs when
-either prompt exceeds 512 tokens. If prompt plus response exceeds 4,608 tokens,
-the collator truncates the prompt from the left and keeps at least one prompt
-token. A response that cannot fit raises an error. Check the task still fits
-before increasing the response limit. Padding uses true sequence lengths so
-a shared padding and EOS token remains safe.
+```bash
+secpo-train --config outputs/configs/qwen3_4b/offline.json \
+  --batch-pairs --output-dir outputs/qwen3_4b_paired
+```
+
+The same flag works with the local online recipe. You can also set
+`"batch_pairs": true` in the training JSON. Override it with
+`--no-batch-pairs` for separate scoring.
+
+| Setting | Model calls per microbatch | Tradeoff |
+| --- | --- | --- |
+| Separate, the default | Two policy and two reference | Short answers avoid padding to the length of the other answer. |
+| `--batch-pairs` | One policy and one reference | Fewer calls can save time. Padding can increase memory use and erase the gain. |
+
+Each answer remains an independent row with its own attention mask. The
+number of pairs per update and the loss formula stay the same. Combining
+the rows changes dropout draws and can change BF16 rounding. Compare the
+[time and peak memory](../../docs/timing/README.md) on representative pairs,
+including your longest answers. Recheck utility and security after changing
+this setting.
+
+With either setting, the [trainer](trainer.py) uses the retained prompt as context
+and scores only the response. In the shared environment the supported model
+heads compute vocabulary scores only at positions that predict response
+tokens. With Transformers 5.5.4, those heads use the union of required
+positions across the rows. For large responses the [loss](loss.py) computes
+log probabilities in chunks of 256 tokens, then sums in the original order.
+
+### How do I reproduce an earlier run?
+
+The local trainer seeds adapter initialization before constructing LoRA.
+A fixed seed alone still permits different CUDA reductions. To compare
+two implementations or debug a changed checkpoint, try a short run
+with deterministic PyTorch kernels and separate answers.
+
+```bash
+CUBLAS_WORKSPACE_CONFIG=:4096:8 secpo-train \
+  --config outputs/configs/qwen3_4b/offline.json \
+  --deterministic --no-batch-pairs --output-dir outputs/qwen3_4b_reproduction
+```
+
+Use the same data order, model revision, libraries, GPU, precision and
+batch settings on both sides. The flag keeps the original full output
+projection shape, since BF16 rounding can depend on the number of rows.
+The loss still normalizes only the rows used for response tokens. This
+can cost more memory than the default. PyTorch may raise an error if an
+operation has no deterministic implementation.
+
+For JSON recipes set `"deterministic": true`. The CLI supplies a cuBLAS
+workspace setting if it is absent. If your process initializes CUDA before
+training, set it explicitly at startup as above. The [timing report](../../docs/timing/README.md)
+records one matched adapter on a single H100. Other devices, library
+versions and distributed runs require independent checks.
+
+### Can I run the local trainer on CPU?
+
+Add `--use-cpu` to `secpo-train` or set `"use_cpu": true` in the JSON.
+Use this on a machine with enough RAM for the full model, adapter,
+gradients, optimizer and activations. For example, the Qwen3.6-27B
+checkpoint alone occupies about 52 GiB. Start with a small fixture to
+check the model class and optimizer. BF16 speed depends on CPU support.
+
+```bash
+OMP_NUM_THREADS=24 secpo-train --use-cpu --deterministic \
+  --config configs/train_qwen36_27b_offline.json \
+  --data-file data/example_preferences.jsonl --output-dir outputs/cpu-check
+```
+
+This one-row fixture exercises loading and backpropagation. With a
+warmup schedule, the first update can have a zero learning rate. For a
+nonzero update check, set `warmup_ratio` to zero in a copy of the recipe.
+Use [the full archive](#use-the-bundled-qwen36-data) for experiments.
+
+### How do I check the training math?
+
+These tests run on CPU with the [experiment environment](../../requirements/README.md)
+and require no model downloads. They check padding and truncation, compare
+response scores and gradients against full vocabulary projection, and compare
+both batching modes with dropout off.
+
+```bash
+python -m pytest -q tests/test_data.py tests/test_collator.py tests/test_loss.py \
+  tests/test_model_profiles.py tests/test_training_refactor.py
+```
 
 ## Merge a local adapter
 
@@ -164,7 +254,5 @@ then the base or `--tokenizer-fallback`. Use `--template` to provide a specific
 deployment template. Inspect `merge_manifest.json` for the adapter norm,
 loader, tokenizer assets and tensor counts before evaluation.
 
-For a CPU-only check of the data path, run
-`python -m pytest -q tests/test_data.py tests/test_collator.py tests/test_training_refactor.py`
-with the test extra installed. See [historical training settings](../../docs/TRAINING.md)
+See [historical training settings](../../docs/TRAINING.md)
 for the original launchers and the boundary between SecPO and SecOPD.

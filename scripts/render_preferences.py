@@ -26,10 +26,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+if __name__ == "__main__" and not __package__:
+    import prepare_preferences as preferences
+else:
+    from scripts import prepare_preferences as preferences
 
 SOURCE_USER = "<|im_start|>user\n"
 SOURCE_INPUT = "<|im_end|>\n<|im_start|>input\n"
@@ -111,38 +115,22 @@ def render_records(
         except RenderError as error:
             raise RenderError(f"record {index}: {error}") from error
         kept = {key: value for key, value in record.items() if key not in STALE_FIELDS}
-        output.append({**kept, "prompt": prompt})
+        kept["prompt"] = prompt
+        output.append(kept)
     return output
 
 
 def load_records(path: Path) -> list[dict[str, Any]]:
-    text = path.read_text(encoding="utf-8")
     try:
-        value = json.loads(text)
-    except json.JSONDecodeError:
-        value = [json.loads(line) for line in text.splitlines() if line.strip()]
-    if isinstance(value, dict):
-        value = [value]
-    if not isinstance(value, list) or not value or not all(isinstance(row, dict) for row in value):
-        raise RenderError(f"{path} must hold a non-empty JSON array, object, or JSONL")
-    return value
+        return preferences._load_records(path, strict=False)
+    except preferences.PreferenceDataError as error:
+        raise RenderError(str(error)) from error
 
 
 def write_records(path: Path, records: Sequence[dict[str, Any]]) -> None:
-    if path.exists():
+    if os.path.lexists(path):
         raise FileExistsError(f"refusing to overwrite {path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.suffix == ".jsonl":
-        text = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
-    else:
-        text = json.dumps(list(records), ensure_ascii=False) + "\n"
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        os.link(temporary, path)
-    finally:
-        os.unlink(temporary)
+    preferences.write_raw_records(path, records, jsonl=path.suffix == ".jsonl")
 
 
 def build_parser() -> argparse.ArgumentParser:

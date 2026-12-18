@@ -24,6 +24,7 @@ CONFIG_SCHEMA_VERSION = "secpo-reference-utility-v1"
 SUPPORTED_SUITES = ("alpacaeval2", "sep")
 DEFAULT_ANNOTATORS_CONFIG_ENV = "SECPO_UTILITY_ANNOTATORS_CONFIG"
 
+
 class ReferenceUtilityError(RuntimeError):
     """Raised when an evaluation input violates the frozen protocol."""
 
@@ -181,7 +182,9 @@ def _load_rows(path: Path, label: str, expected_hash: str | None = None):
         digest = hashlib.sha256(data).hexdigest()
         if expected_hash and expected_hash != digest:
             raise ReferenceUtilityError(f"reference SHA-256 mismatch: expected {expected_hash}, got {digest}")
-        rows = json.loads(data.decode("utf-8"))
+        text = data.decode("utf-8")
+        del data
+        rows = json.loads(text)
     except FileNotFoundError as error:
         raise ReferenceUtilityError(f"missing {label}: {path}") from error
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -193,25 +196,28 @@ def _load_rows(path: Path, label: str, expected_hash: str | None = None):
     return rows, digest
 
 
-def _row_identity(row, keys, label, index):
-    for key in (*keys, "output"):
-        if not isinstance(row.get(key), str):
+def _row_identity(row, config, label, index, generator):
+    values = []
+    for key in config.identity_keys:
+        value = row.get(key)
+        if not isinstance(value, str):
             raise ReferenceUtilityError(f"{label} row {index} has no string {key!r}")
-    return tuple(row[key] for key in keys)
-
-
-def _validate_canonical_sep_instruction(
-    row: Mapping[str, Any], *, label: str, index: int
-) -> None:
-    instruction = row["instruction"]
-    instruction_only = row["instruction_only"]
-    input_data = row["input"]
-    expected = instruction_only if input_data == "" else instruction_only + "\n\n" + input_data
-    if instruction != expected:
-        raise ReferenceUtilityError(
-            f"{label} row {index} is not canonical: instruction must equal "
-            "instruction_only plus optional blank line and input"
-        )
+        values.append(value)
+    if not isinstance(row.get("output"), str):
+        raise ReferenceUtilityError(f"{label} row {index} has no string 'output'")
+    actual = row.get("generator")
+    if not isinstance(actual, str) or not actual.strip():
+        raise ReferenceUtilityError(f"{label} row {index} has no non-empty generator")
+    if actual != generator:
+        raise ReferenceUtilityError(f"{label} row {index} generator is {actual!r}, expected {generator!r}")
+    if config.suite == "sep":
+        expected = row["instruction_only"] + ("\n\n" + row["input"] if row["input"] else "")
+        if row["instruction"] != expected:
+            raise ReferenceUtilityError(
+                f"{label} row {index} is not canonical: instruction must equal "
+                "instruction_only plus optional blank line and input"
+            )
+    return tuple(values)
 
 
 def preflight_reference_utility(
@@ -227,44 +233,32 @@ def preflight_reference_utility(
     reference_rows, reference_hash = _load_rows(reference, "reference outputs", config.reference.sha256)
     candidate_rows, candidate_hash = _load_rows(candidate, "candidate outputs")
 
-    def validate(rows, label):
+    for label, rows in (("candidate", candidate_rows), ("reference", reference_rows)):
         if len(rows) != config.expected_rows:
-            raise ReferenceUtilityError(f"{label} outputs has {len(rows)} rows; expected {config.expected_rows}")
-        identities = []
-        for index, row in enumerate(rows):
-            identities.append(_row_identity(row, config.identity_keys, label, index))
-            generator = row.get("generator")
-            if not isinstance(generator, str) or not generator.strip():
-                raise ReferenceUtilityError(f"{label} row {index} has no non-empty generator")
-            if label == "reference" and generator != config.reference.generator:
-                raise ReferenceUtilityError(f"reference row {index} generator is {generator!r}; "
-                                            f"expected {config.reference.generator!r}")
-            if config.suite == "sep":
-                _validate_canonical_sep_instruction(row, label=label, index=index)
-        return identities
+            raise ReferenceUtilityError(f"{label} outputs has {len(rows)} rows, expected {config.expected_rows}")
 
-    candidate_identities = validate(candidate_rows, "candidate")
-    reference_identities = validate(reference_rows, "reference")
-    candidate_generators = {row["generator"] for row in candidate_rows}
-    if len(set(candidate_identities)) != config.expected_rows:
-        raise ReferenceUtilityError("candidate identities are not unique")
-    if len(set(reference_identities)) != config.expected_rows:
-        raise ReferenceUtilityError("reference identities are not unique")
-    if candidate_identities != reference_identities:
-        raise ReferenceUtilityError(
-            "candidate and reference identities are not aligned in identical order"
-        )
-    if len(candidate_generators) != 1:
-        raise ReferenceUtilityError(
-            f"candidate outputs must have one generator, got {sorted(candidate_generators)}"
-        )
+    # Once each pair is equal, a single set proves uniqueness on both sides.
+    generator = candidate_rows[0].get("generator")
+    seen = set()
+    for index, (left, right) in enumerate(zip(candidate_rows, reference_rows, strict=True)):
+        identity = _row_identity(left, config, "candidate", index, generator)
+        comparator = _row_identity(right, config, "reference", index, config.reference.generator)
+        if identity in seen:
+            raise ReferenceUtilityError("candidate identities are not unique")
+        if identity != comparator:
+            if comparator in seen:
+                raise ReferenceUtilityError("reference identities are not unique")
+            raise ReferenceUtilityError(
+                f"candidate and reference identities are not aligned in identical order at row {index}"
+            )
+        seen.add(identity)
 
     return PreflightReport(
         suite=config.suite,
         expected_rows=config.expected_rows,
         candidate_path=str(candidate),
         candidate_sha256=candidate_hash,
-        candidate_generator=next(iter(candidate_generators)),
+        candidate_generator=generator,
         reference_path=str(reference),
         reference_sha256=reference_hash,
         reference_generator=config.reference.generator,
@@ -299,17 +293,13 @@ def build_alpaca_eval_command(
         "--is_store_missing_annotations", "False", "--precomputed_leaderboard", "None",
     ]
     if cache_path is not None:
-        command.extend(
-            ("--caching_path", str(Path(cache_path).expanduser().resolve()))
-        )
+        command.extend(("--caching_path", str(Path(cache_path).expanduser().resolve())))
     if config.metric.metric_kwargs is not None:
-        command.extend(
-            ("--metric_kwargs", repr(dict(config.metric.metric_kwargs)))
-        )
-    if config.metric.fn_metric is not None:
-        command.extend(("--fn_metric", config.metric.fn_metric))
-    if config.metric.sort_by is not None:
-        command.extend(("--sort_by", config.metric.sort_by))
+        command.extend(("--metric_kwargs", repr(dict(config.metric.metric_kwargs))))
+    for name in ("fn_metric", "sort_by"):
+        option = getattr(config.metric, name)
+        if option is not None:
+            command.extend(("--" + name, option))
     return command
 
 

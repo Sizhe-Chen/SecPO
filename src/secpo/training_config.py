@@ -1,10 +1,23 @@
 """Validation shared by the local and hosted training configurations."""
 
+import json
 import math
 from dataclasses import MISSING, fields
+from pathlib import Path
 from typing import Any
 
 from .models import ModelSpec, resolve_model
+
+
+def read_config(path: str | Path, model: str | None) -> dict:
+    path = Path(path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"training config does not exist: {path}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"invalid JSON in training config {path}: {error.msg}") from error
+    return for_model(raw, model) if model else raw
 
 
 def config_values(schema: type, raw: Any) -> dict[str, Any]:
@@ -55,6 +68,10 @@ def for_model(raw: dict, name_or_id: str) -> dict:
     Config and CLI callers use this same function. Never inherit another
     model's data digest, tokenizer, weights revision or runtime directory.
     """
+    if not isinstance(raw, dict):
+        raise ValueError("the training configuration must be a JSON object")
+    if "model_name" in raw and "objective" not in raw:
+        raise ValueError("hosted training requires an objective")
     model = resolve_model(name_or_id)
     values = raw.copy()
     hosted = "model_name" in raw

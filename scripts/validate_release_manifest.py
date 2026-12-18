@@ -48,71 +48,69 @@ def load_manifest(path: Path) -> dict[str, Any]:
     return value
 
 
+def _text(item: Any) -> bool:
+    return isinstance(item, str) and bool(item)
+
+
+def _path_list(items: Any) -> bool:
+    return isinstance(items, list) and all(map(_text, items))
+
+
+def _wildcard(path: str) -> bool:
+    return any(character in path for character in "*?[")
+
+
+def _validate_policy(policy: Any) -> list[str]:
+    if not isinstance(policy, dict):
+        return ["policy must be an object"]
+    if policy.get("default_action") != "deny":
+        return ["policy.default_action must be 'deny'"]
+
+    errors = []
+    paths = policy.get("loopback_endpoint_exceptions", [])
+    if not _path_list(paths):
+        errors.append("policy.loopback_endpoint_exceptions must be a list of strings")
+    elif any(map(_wildcard, paths)):
+        errors.append("policy.loopback_endpoint_exceptions must contain exact paths only")
+
+    exceptions = policy.get("content_match_exceptions", [])
+    if not isinstance(exceptions, list):
+        return errors + ["policy.content_match_exceptions must be a list"]
+    fields = ("path", "rule", "match_sha256", "reason")
+    rules = {label for label, _ in _content_rules()}
+    seen = set()
+    for index, item in enumerate(exceptions):
+        where = f"policy.content_match_exceptions[{index}]"
+        if not isinstance(item, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        if item.keys() != set(fields):
+            errors.append(f"{where} must have exactly {sorted(fields)}")
+            continue
+        path, rule, digest, reason = (item[key] for key in fields)
+        if not _text(path):
+            errors.append(f"{where}.path must be a non-empty string")
+        elif _wildcard(path):
+            errors.append(f"{where}.path must be exact")
+        if not _text(rule) or rule not in rules:
+            errors.append(f"{where}.rule must name a content rule")
+        if not _text(digest) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            errors.append(f"{where}.match_sha256 must be lowercase SHA-256")
+        if not _text(reason) or not reason.strip():
+            errors.append(f"{where}.reason must be a non-empty string")
+        identity = (path, rule, digest)
+        if all(isinstance(value, str) for value in identity):
+            if identity in seen:
+                errors.append(f"duplicate content-match exception: {identity}")
+            seen.add(identity)
+    return errors
+
+
 def validate_manifest_schema(manifest: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if manifest.get("schema_version") != 1:
         errors.append("schema_version must be 1")
-
-    policy = manifest.get("policy")
-    if not isinstance(policy, dict):
-        errors.append("policy must be an object")
-    elif policy.get("default_action") != "deny":
-        errors.append("policy.default_action must be 'deny'")
-    else:
-        loopback_exceptions = policy.get("loopback_endpoint_exceptions", [])
-        if not isinstance(loopback_exceptions, list) or not all(
-            isinstance(item, str) and item for item in loopback_exceptions
-        ):
-            errors.append(
-                "policy.loopback_endpoint_exceptions must be a list of strings"
-            )
-        elif any(
-            any(character in path for character in "*?[")
-            for path in loopback_exceptions
-        ):
-            errors.append(
-                "policy.loopback_endpoint_exceptions must contain exact paths only"
-            )
-        content_exceptions = policy.get("content_match_exceptions", [])
-        if not isinstance(content_exceptions, list):
-            errors.append("policy.content_match_exceptions must be a list")
-        else:
-            expected_keys = {"path", "rule", "match_sha256", "reason"}
-            allowed_rules = {label for label, _ in _content_rules()}
-            seen_exceptions: set[tuple[str, str, str]] = set()
-            for index, exception in enumerate(content_exceptions):
-                where = f"policy.content_match_exceptions[{index}]"
-                if not isinstance(exception, dict):
-                    errors.append(f"{where} must be an object")
-                    continue
-                if set(exception) != expected_keys:
-                    errors.append(f"{where} must have exactly {sorted(expected_keys)}")
-                    continue
-                path = exception["path"]
-                rule = exception["rule"]
-                digest = exception["match_sha256"]
-                reason = exception["reason"]
-                if not isinstance(path, str) or not path:
-                    errors.append(f"{where}.path must be a non-empty string")
-                elif any(character in path for character in "*?["):
-                    errors.append(f"{where}.path must be exact")
-                if rule not in allowed_rules:
-                    errors.append(f"{where}.rule must name a content rule")
-                if not isinstance(digest, str) or re.fullmatch(
-                    r"[0-9a-f]{64}", digest
-                ) is None:
-                    errors.append(f"{where}.match_sha256 must be lowercase SHA-256")
-                if not isinstance(reason, str) or not reason.strip():
-                    errors.append(f"{where}.reason must be a non-empty string")
-                if (
-                    isinstance(path, str)
-                    and isinstance(rule, str)
-                    and isinstance(digest, str)
-                ):
-                    identity = (path, rule, digest)
-                    if identity in seen_exceptions:
-                        errors.append(f"duplicate content-match exception: {identity}")
-                    seen_exceptions.add(identity)
+    errors.extend(_validate_policy(manifest.get("policy")))
 
     profiles = manifest.get("profiles")
     if not isinstance(profiles, dict) or not profiles:
@@ -123,32 +121,25 @@ def validate_manifest_schema(manifest: dict[str, Any]) -> list[str]:
         errors.append("active_profile must name a declared profile")
 
     for name, profile in profiles.items():
-        if not isinstance(name, str) or not name:
+        if not _text(name):
             errors.append("profile names must be non-empty strings")
             continue
         if not isinstance(profile, dict):
             errors.append(f"profile {name!r} must be an object")
             continue
+        allowed = profile.get("allow_globs", [])
         for key in ("allow_globs", "required_paths"):
-            values = profile.get(key, [])
-            if not isinstance(values, list) or not all(
-                isinstance(item, str) and item for item in values
-            ):
+            if not _path_list(profile.get(key, [])):
                 errors.append(f"profile {name!r} {key} must be a list of strings")
-        allow_mode = profile.get("allow_mode", "glob")
-        if allow_mode not in ALLOW_MODES:
-            errors.append(
-                f"profile {name!r} allow_mode must be one of "
-                f"{sorted(ALLOW_MODES)}"
-            )
-        elif allow_mode == "exact":
-            for path in profile.get("allow_globs", []):
-                if any(character in path for character in "*?["):
-                    errors.append(
-                        f"profile {name!r} exact allowlist contains wildcard: {path}"
-                    )
+        mode = profile.get("allow_mode", "glob")
+        if not _text(mode) or mode not in ALLOW_MODES:
+            errors.append(f"profile {name!r} allow_mode must be one of {sorted(ALLOW_MODES)}")
+        elif mode == "exact" and isinstance(allowed, Iterable):
+            for path in allowed:
+                if _text(path) and _wildcard(path):
+                    errors.append(f"profile {name!r} exact allowlist contains wildcard: {path}")
         parent = profile.get("extends")
-        if parent is not None and parent not in profiles:
+        if parent is not None and (not isinstance(parent, str) or parent not in profiles):
             errors.append(f"profile {name!r} extends unknown profile {parent!r}")
 
     components = manifest.get("components")
@@ -162,19 +153,16 @@ def validate_manifest_schema(manifest: dict[str, Any]) -> list[str]:
             errors.append(f"{where} must be an object")
             continue
         component_id = component.get("id")
-        if not isinstance(component_id, str) or not component_id:
+        if not _text(component_id):
             errors.append(f"{where}.id must be a non-empty string")
         elif component_id in seen_ids:
             errors.append(f"duplicate component id: {component_id}")
         else:
             seen_ids.add(component_id)
         classification = component.get("classification")
-        if classification not in CLASSIFICATIONS:
-            errors.append(
-                f"{where}.classification must be one of "
-                f"{sorted(CLASSIFICATIONS)}"
-            )
-        if not isinstance(component.get("scope"), str) or not component["scope"]:
+        if not _text(classification) or classification not in CLASSIFICATIONS:
+            errors.append(f"{where}.classification must be one of {sorted(CLASSIFICATIONS)}")
+        if not _text(component.get("scope")):
             errors.append(f"{where}.scope must be a non-empty string")
     return errors
 
@@ -183,58 +171,43 @@ def resolve_profile(
     manifest: dict[str, Any], profile_name: str
 ) -> tuple[list[str], list[str]]:
     profiles = manifest["profiles"]
-    visiting: set[str] = set()
-    resolved: set[str] = set()
-    allow_globs: list[str] = []
-    required_paths: list[str] = []
-
-    def visit(name: str) -> None:
-        if name in resolved:
-            return
-        if name in visiting:
+    # Each profile has at most one parent. Merge in parent-first order,
+    # retaining the first occurrence of each path.
+    chain = {}
+    name = profile_name
+    while True:
+        if name in chain:
             raise ManifestError(f"profile inheritance cycle involving {name!r}")
         if name not in profiles:
             raise ManifestError(f"unknown profile {name!r}")
-        visiting.add(name)
-        profile = profiles[name]
-        parent = profile.get("extends")
-        if parent is not None:
-            visit(parent)
-        allow_globs.extend(profile.get("allow_globs", []))
-        required_paths.extend(profile.get("required_paths", []))
-        visiting.remove(name)
-        resolved.add(name)
+        chain[name] = profiles[name]
+        name = chain[name].get("extends")
+        if name is None:
+            break
 
-    visit(profile_name)
-    return list(dict.fromkeys(allow_globs)), list(dict.fromkeys(required_paths))
+    def merged(key):
+        paths = (path for profile in reversed(chain.values()) for path in profile.get(key, []))
+        return list(dict.fromkeys(paths))
+
+    return merged("allow_globs"), merged("required_paths")
 
 
 def _iter_tree(root: Path, ignored_globs: list[str]) -> tuple[list[str], list[str]]:
-    files: list[str] = []
-    symlinks: list[str] = []
+    files, symlinks = [], []
     for directory, names, filenames in os.walk(root, topdown=True, followlinks=False):
-        directory_path = Path(directory)
-        relative_directory = directory_path.relative_to(root)
-        kept_names: list[str] = []
-        for name in names:
-            candidate = directory_path / name
-            relative = candidate.relative_to(root).as_posix()
+        parent = Path(directory).relative_to(root)
+
+        def keep(name):
+            relative = (parent / name).as_posix()
             if _matches(relative, ignored_globs):
-                continue
-            if candidate.is_symlink():
+                return False
+            if (root / relative).is_symlink():
                 symlinks.append(relative)
-                continue
-            kept_names.append(name)
-        names[:] = kept_names
-        for name in filenames:
-            candidate = directory_path / name
-            relative = candidate.relative_to(root).as_posix()
-            if _matches(relative, ignored_globs):
-                continue
-            if candidate.is_symlink():
-                symlinks.append(relative)
-            else:
-                files.append(relative)
+                return False
+            return True
+
+        names[:] = [name for name in names if keep(name)]
+        files.extend((parent / name).as_posix() for name in filenames if keep(name))
     return sorted(files), sorted(symlinks)
 
 
@@ -255,53 +228,29 @@ def _size_limit(path: str, policy: dict[str, Any]) -> int:
 
 
 def _content_rules() -> list[tuple[str, re.Pattern[str]]]:
-    private_roots = (
-        "home",
-        "Users",
-        "lustre",
-        "scratch",
-        "checkpoint",
-        "gpfs",
-        "nfs",
-        "fsx",
-    )
-    private_path = re.compile("/(?:" + "|".join(private_roots) + r")(?:/|\\b)")
+    private_path = re.compile(r"/(?:home|Users|lustre|scratch|checkpoint|gpfs|nfs|fsx)(?:/|\\b)")
     email = re.compile(
         r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
         r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
         r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
     )
-    token_prefixes = ("hf_", "sk-", "ghp_", "glpat-", "nvapi-", "github_pat_")
     token = re.compile(
-        r"(?:"
-        + "|".join(re.escape(value) for value in token_prefixes)
-        + r")[A-Za-z0-9_-]{16,}"
-        + r"|AIza[A-Za-z0-9_-]{35}"
-        + r"|xox[baprs]-[A-Za-z0-9-]{10,}"
-        + r"|LLM\|[0-9]{8,}\|[A-Za-z0-9_-]{16,}"
+        r"(?:hf_|sk-|ghp_|glpat-|nvapi-|github_pat_)[A-Za-z0-9_-]{16,}"
+        r"|AIza[A-Za-z0-9_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}"
+        r"|LLM\|[0-9]{8,}\|[A-Za-z0-9_-]{16,}"
     )
     credential_name = r"(?:api[_-]?key|access[_-]?token|secret[_-]?key)"
     literal_assignment = re.compile(
         credential_name + r"\s*[:=]\s*['\"][^'\"${}<>]{8,}['\"]",
         re.IGNORECASE,
     )
-    loopback_name = "local" + "host"
-    loopback_address = "127" + r"\.0\.0\.1"
-    private_suffixes = "inter" + "nal|lo" + "cal"
     loopback_endpoint = re.compile(
-        r"(?:https?://)?(?:"
-        + loopback_name
-        + "|"
-        + loopback_address
-        + r")(?:[:/]|\b)",
-        re.IGNORECASE,
+        r"(?:https?://)?(?:local" + r"host|127\.0\.0\.1)(?:[:/]|\b)", re.IGNORECASE,
     )
     private_endpoint = re.compile(
         r"(?:https?://)?(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|"
-        + r"172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|"
-        + r"[A-Za-z0-9.-]+\.(?:"
-        + private_suffixes
-        + r"))(?:[:/]|\b)",
+        r"172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|"
+        r"[A-Za-z0-9.-]+\.(?:internal|local))(?:[:/]|\b)",
         re.IGNORECASE,
     )
     scheduler = re.compile(r"(?:^|\n)\s*#SBATCH\b|(?:^|\s)srun\s")
@@ -333,32 +282,32 @@ def validate_release_tree(
     files, symlinks = _iter_tree(root, ignored)
     errors.extend(f"symbolic link is not releasable: {path}" for path in symlinks)
 
-    loopback_exceptions = set(policy.get("loopback_endpoint_exceptions", []))
-    for path in sorted(loopback_exceptions):
+    def require_file(path, message):
         target = root / path
         if not target.is_file() or target.is_symlink():
-            errors.append(f"loopback endpoint exception path is missing: {path}")
+            errors.append(f"{message}: {path}")
+
+    loopback_exceptions = set(policy.get("loopback_endpoint_exceptions", []))
+    for path in sorted(loopback_exceptions):
+        require_file(path, "loopback endpoint exception path is missing")
     content_exceptions = {
         (item["path"], item["rule"], item["match_sha256"])
         for item in policy.get("content_match_exceptions", [])
     }
-    used_content_exceptions: set[tuple[str, str, str]] = set()
+    used_content_exceptions = set()
 
-    profile = manifest["profiles"][profile_name]
-    if profile.get("allow_mode", "glob") == "exact":
+    exact = manifest["profiles"][profile_name].get("allow_mode") == "exact"
+    if exact:
         for path in allow_globs:
-            if any(character in path for character in "*?["):
+            if _wildcard(path):
                 errors.append(f"effective exact allowlist contains wildcard: {path}")
-                continue
-            target = root / path
-            if not target.is_file() or target.is_symlink():
-                errors.append(f"exactly allowlisted release file is missing: {path}")
+                exact = False  # Continue collecting diagnostics for inherited globs.
+            else:
+                require_file(path, "exactly allowlisted release file is missing")
+    for path in required_paths:
+        require_file(path, "required release file is missing")
 
-    for required in required_paths:
-        target = root / required
-        if not target.is_file() or target.is_symlink():
-            errors.append(f"required release file is missing: {required}")
-
+    allowed = set(allow_globs) if exact else None
     scan_extensions = set(policy.get("content_scan_extensions", []))
     rules = _content_rules()
     for path in files:
@@ -366,7 +315,8 @@ def validate_release_tree(
         if reason is not None:
             errors.append(f"denied path ({reason}): {path}")
             continue
-        if not _matches(path, allow_globs):
+        listed = path in allowed if allowed is not None else _matches(path, allow_globs)
+        if not listed:
             errors.append(f"path is not allowlisted for profile {profile_name!r}: {path}")
             continue
         target = root / path
@@ -384,6 +334,8 @@ def validate_release_tree(
             errors.append(f"declared text file is not valid UTF-8: {path}")
             continue
         for label, pattern in rules:
+            if label == "email address" and "@" not in text:
+                continue
             if label == "loopback endpoint" and path in loopback_exceptions:
                 continue
             unapproved_match = False
@@ -396,9 +348,7 @@ def validate_release_tree(
                     unapproved_match = True
             if unapproved_match:
                 errors.append(f"content rule matched ({label}): {path}")
-    for path, label, digest in sorted(
-        content_exceptions - used_content_exceptions
-    ):
+    for path, label, digest in sorted(content_exceptions - used_content_exceptions):
         errors.append(
             "content-match exception is stale or unused: "
             f"{path} ({label}; sha256={digest})"

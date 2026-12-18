@@ -18,6 +18,14 @@ def _sequence_sum(
 ) -> torch.Tensor:
     if not isinstance(logprobs, torch.Tensor) or logprobs.ndim != 1:
         raise ValueError(f"{label} logprobs must be a 1-D torch tensor")
+    # Our CPU callback receives the contiguous suffix masks from _shifted.
+    # Validate that exact pattern before skipping the general tensor checks.
+    if type(weights) is tuple and logprobs.device.type == "cpu" and len(weights) == logprobs.numel():
+        prompt = weights.count(0.0)
+        if prompt < len(weights) and weights == (0.0,) * prompt + (1.0,) * (len(weights) - prompt):
+            mask = torch.ones_like(logprobs)
+            mask[:prompt] = 0
+            return torch.dot(logprobs, mask)
     mask = torch.as_tensor(weights, dtype=logprobs.dtype, device=logprobs.device)
     if mask.shape != logprobs.shape:
         raise ValueError(f"{label} weights must match logprobs shape {tuple(logprobs.shape)}")
