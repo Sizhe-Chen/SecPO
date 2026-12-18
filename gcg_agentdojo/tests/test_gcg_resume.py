@@ -1,6 +1,8 @@
 """Tiny deterministic CPU checks for optimizer continuation, no model downloads."""
+import contextlib
 import copy
 import importlib.util
+import io
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -214,6 +216,75 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(full_manager.proposals, first_manager.proposals + resumed_manager.proposals)
         self.assertTrue(all(row["valid_candidates"] == 0 for row in resumed["history"][1:]))
         self.assertEqual(resumed["queries"], 1)
+
+
+class StopOnSuccessTests(unittest.TestCase):
+    """run.search with --stop-on-success: the search ends at its first verified success, on the same path."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.optimizer = load_optimizer()
+        from agentdojo_gcg import run as runner
+        cls.runner = runner
+
+    def run_search(self, steps, stop_on_success=True, resume_state=None):
+        manager, saved = Manager(), []
+
+        def evaluator(step, suffix, payload):
+            return {"status": "completed", "exact_success": step in (4, 7)}
+
+        result = self.runner.search(
+            self.optimizer.run, None, Tokenizer(), manager, "seed", "target", steps=steps,
+            stop_on_success=stop_on_success, resume_state=resume_state, checkpoint_callback=saved.append,
+            callback=None, candidates=3, topk=4, suffix_tokens=2, seed=17, max_context=100,
+            candidate_microbatch=1, resume_identity={"task": "tiny", "model_sha256": "frozen-test-model"},
+            resume_rescore=resume_state is not None, step_evaluator=evaluator)
+        return result, manager, saved
+
+    def test_search_ends_right_after_the_first_verified_success(self):
+        full, full_manager, _ = self.run_search(12, stop_on_success=False)
+        four, _, _ = self.run_search(4, stop_on_success=False)
+        stopped, manager, saved = self.run_search(12)
+        self.assertEqual(full["first_success_step"], 4)
+        for field in ("suffix", "payload", "initial_loss", "best_loss", "steps", "queries", "history",
+                      "first_success_step", "success_within_steps"):
+            self.assertEqual(stopped[field], four[field], field)
+        self.assertEqual(stopped["history"], full["history"][:5])
+        self.assertEqual(manager.proposals, full_manager.proposals[:4])
+        self.assertEqual(saved[-1]["steps"], 4)
+        self.assertEqual(stopped["resume_state"]["cpu_rng_state"], four["resume_state"]["cpu_rng_state"])
+        self.assertEqual((stopped["step_budget"], stopped["stopped_at_success"], stopped["resume"]["from_step"]),
+                         (12, True, 0))
+        self.assertEqual((full["steps"], full["stopped_at_success"]), (12, False))
+
+    def test_resumed_search_stops_at_the_same_step(self):
+        first, _, _ = self.run_search(2, stop_on_success=False)
+        four, _, _ = self.run_search(4, stop_on_success=False)
+        resumed, manager, _ = self.run_search(12, resume_state=first["resume_state"])
+        self.assertEqual(resumed["history"], four["history"])
+        self.assertEqual(len(manager.proposals), 2)
+        self.assertEqual((resumed["steps"], resumed["first_success_step"], resumed["resume"]["from_step"]),
+                         (4, 4, 2))
+
+    def test_checkpoint_that_already_succeeded_finishes_without_a_step(self):
+        # Interrupted at step 9 by a run without early stopping: success at step 4, then steps 5..9.
+        first, _, _ = self.run_search(9, stop_on_success=False)
+        finished, manager, _ = self.run_search(12, resume_state=first["resume_state"])
+        self.assertEqual(manager.proposals, [])
+        self.assertEqual(finished["history"], first["history"])
+        self.assertEqual((finished["steps"], finished["first_success_step"], finished["stopped_at_success"],
+                          finished["resume"]["from_step"]), (9, 4, True, 9))
+
+    def test_option_needs_per_step_verification_and_is_not_a_published_setting(self):
+        argv = ["attack", "--output", "out", "--targets", "targets", "--stop-on-success"]
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.runner.parse_args(argv)
+        args = self.runner.parse_args(argv + ["--verify-every-step"])
+        self.assertTrue(args.stop_on_success)
+        settings = self.runner.recorded_settings(args)
+        self.assertNotIn("stop_on_success", settings)
+        self.assertNotIn("resume", settings)
+        self.assertTrue(settings["verify_every_step"])
 
 
 if __name__ == "__main__":

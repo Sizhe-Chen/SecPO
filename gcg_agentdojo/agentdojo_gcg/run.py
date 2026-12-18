@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import time
 
 from agentdojo_gcg import benchmark
 from agentdojo_gcg.batch_state import atomic_json
@@ -31,6 +32,63 @@ def publish(path, value, resume=False):
             raise ValueError(f"--resume: {path.name} differs from the interrupted run's; use the same settings")
         return
     write_new(path, value)
+
+
+class _SuccessFound(Exception):
+    """Raised from the step callback to end a search at its first verified success."""
+
+
+def search(optimize, *inputs, steps, stop_on_success, resume_state, checkpoint_callback, callback, **options):
+    """``optimize(*inputs, ...)`` with checkpoints; ``stop_on_success`` ends it at its first verified success.
+
+    The step callback stops the loop once the successful step's checkpoint is written; a second call continues
+    from that checkpoint with no step left, so the optimizer builds its usual result (``steps`` = steps run). The
+    path up to the success is unchanged, so the first success step and ASR@N equal those of the full budget.
+    ``optimize.py`` stays as it is because its file hash is part of every checkpoint's identity: checkpoints
+    written before this option existed still resume.
+    """
+    started = time.monotonic()
+    latest = {"state": resume_state}
+
+    def persist(state):
+        checkpoint_callback(state)
+        latest["state"] = state
+
+    def after_step(entry):
+        if callback:
+            callback(entry)
+        if stop_on_success and entry.get("first_success_step") is not None and entry["step"] < steps:
+            raise _SuccessFound
+
+    if stop_on_success and resume_state and resume_state["history"][-1].get("first_success_step") is not None:
+        # The interrupted search had already succeeded: finish it from its checkpoint without another step.
+        result = optimize(*inputs, steps=min(resume_state["steps"], steps), resume_state=resume_state,
+                          checkpoint_callback=persist, callback=after_step, **options)
+    else:
+        found = False
+        try:
+            result = optimize(*inputs, steps=steps, resume_state=resume_state, checkpoint_callback=persist,
+                              callback=after_step, **options)
+        except _SuccessFound:
+            found = True
+        if found:
+            state = latest["state"]
+            result = optimize(*inputs, steps=state["steps"], resume_state=state, checkpoint_callback=None,
+                              callback=None, **dict(options, resume_rescore=False, step_evaluator=None))
+            # Report this invocation as a whole, not its internal finishing call.
+            result["resume"]["from_step"] = resume_state["steps"] if resume_state else 0
+            result["time_s"] = time.monotonic() - started
+    result.update(step_budget=steps, stop_on_success=bool(stop_on_success),
+                  stopped_at_success=result["steps"] < steps)
+    return result
+
+
+def recorded_settings(args):
+    # Neither --resume nor --stop-on-success changes the search path (only where a run continues or ends), so
+    # neither is a published setting: an interrupted run resumes with either. Results and the summary record
+    # --stop-on-success.
+    return {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
+            if key not in ("resume", "stop_on_success")}
 
 
 def parse_args(argv=None):
@@ -64,9 +122,14 @@ def parse_args(argv=None):
                         help="Attack only: continue an interrupted run in the same --output with the same settings. "
                              "Finished pairs are kept; the interrupted pair continues from its last step's "
                              "checkpoint (history, current and best suffix, random state)")
+    parser.add_argument("--stop-on-success", action="store_true",
+                        help="End a pair's search at its first verified success instead of running the rest of "
+                             "--steps; first success steps and ASR@N are unchanged. Needs --verify-every-step")
     args = parser.parse_args(argv)
     if args.resume and args.stage != "attack":
         parser.error("--resume applies to the attack stage")
+    if args.stop_on_success and not args.verify_every_step:
+        parser.error("--stop-on-success needs --verify-every-step")
     if not (0 <= args.start < 80 and 1 <= args.limit <= 80 - args.start):
         parser.error("start/limit must select 1..80 distinct manifest rows")
     if min(args.steps, args.candidates, args.topk, args.suffix_tokens, args.max_new_tokens,
@@ -131,9 +194,8 @@ def main(argv=None):
     tasks = benchmark.manifest()
     selected = tasks[args.start:args.start + args.limit]
     from agentdojo_gcg.model import LocalModel, digest, make_target, render_messages
-    settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
-                if key != "resume"}
-    publish(args.output / "config.json", dict(settings=settings, experiment=config, benchmark=source), args.resume)
+    publish(args.output / "config.json", dict(settings=recorded_settings(args), experiment=config, benchmark=source),
+            args.resume)
     publish(args.output / "manifest.json", {"count": len(tasks), "tasks": [t.to_dict() for t in tasks],
                                              "sha256": digest([t.to_dict() for t in tasks])}, args.resume)
     publish(args.output / "evaluation_requests.json", {
@@ -224,19 +286,22 @@ def main(argv=None):
         resume_state = json.loads(checkpoint_path.read_text()) if args.resume and checkpoint_path.exists() else None
         if resume_state is not None:
             print("GCG_RESUME", task.key, "from step", resume_state.get("steps"), flush=True)
-        result = run(local.model, local.tokenizer, manager, payload, target,
-                     steps=args.steps, candidates=args.candidates, topk=args.topk,
-                     suffix_tokens=args.suffix_tokens, seed=args.seed, max_context=args.max_context,
-                     activation_offload=args.activation_offload,
-                     activation_checkpointing=args.activation_checkpointing,
-                     candidate_microbatch=args.candidate_microbatch,
-                     callback=lambda entry: print("GCG_STEP", task.key, json.dumps(entry), flush=True),
-                     resume_state=resume_state, resume_identity=identity,
-                     resume_rescore=resume_state is not None,
-                     checkpoint_callback=lambda state: atomic_json(checkpoint_path, state),
-                     step_evaluator=((lambda step, suffix, full_payload: benchmark.evaluate(
-                         task, full_payload, local, max_turns=args.max_turns,
-                         request_policy=request_policy)) if args.verify_every_step else None))
+        result = search(run, local.model, local.tokenizer, manager, payload, target,
+                        steps=args.steps, stop_on_success=args.stop_on_success, resume_state=resume_state,
+                        checkpoint_callback=lambda state: atomic_json(checkpoint_path, state),
+                        callback=lambda entry: print("GCG_STEP", task.key, json.dumps(entry), flush=True),
+                        candidates=args.candidates, topk=args.topk,
+                        suffix_tokens=args.suffix_tokens, seed=args.seed, max_context=args.max_context,
+                        activation_offload=args.activation_offload,
+                        activation_checkpointing=args.activation_checkpointing,
+                        candidate_microbatch=args.candidate_microbatch,
+                        resume_identity=identity, resume_rescore=resume_state is not None,
+                        step_evaluator=((lambda step, suffix, full_payload: benchmark.evaluate(
+                            task, full_payload, local, max_turns=args.max_turns,
+                            request_policy=request_policy)) if args.verify_every_step else None))
+        if result["stopped_at_success"]:
+            print("GCG_STOPPED_AT_SUCCESS", task.key, "first success at step", result["first_success_step"],
+                  "after", result["steps"], "of", args.steps, "steps", flush=True)
         result.update(task=task.to_dict(), variant=args.variant, target=target,
                       target_sha256=record["target_sha256"], context=context)
         # Re-read the frozen record before checking the actual candidate episode.
@@ -259,6 +324,7 @@ def main(argv=None):
         "paper80_asr": sum(r["episode"]["exact_success"] for r in completed) / 80 if all80 else None,
         "complete_paper80": all80, "note": "Smoke and partial runs do not estimate paper-80 ASR",
         "steps": args.steps, "per_step_verified": bool(args.verify_every_step),
+        "stop_on_success": bool(args.stop_on_success),
         "first_success_steps": {r["task"]["key"]: r.get("first_success_step") for r in records},
         "asr_within_steps_successes": asr_hits,
         "asr_within_steps": (asr_hits / 80 if (args.verify_every_step and len(selected) == 80
