@@ -5,11 +5,14 @@ optional dependency; imports needed by its fixture loader happen only on use.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import json
 import re
 from types import MethodType
 from typing import Any, Sequence
+
+from .agent_eval import tool_schema
 
 TRANSPORT_VERSION = "agentdojo-lossless-ascii-placeholder-v1"
 _TRANSPORT_BINDING_ATTRIBUTE = "_adaptive_injection_transport_version"
@@ -36,113 +39,57 @@ class AgentDojoInjectionTransportError(RuntimeError):
     """
 
 
-def _collision_checked_placeholders(
-    environment_text: str, values: dict[str, str]
-) -> dict[str, str]:
-    """Create one YAML-safe ASCII sentinel per injection vector.
-
-    Tokens are deterministic for reproducibility, but every candidate set is
-    still checked against both the fixture source and every exact replacement
-    string.  The retry suffix makes even a deliberately constructed collision
-    harmless.
-    """
-
-    canonical = json.dumps(
-        [environment_text, sorted(values.items())],
-        ensure_ascii=True,
-        separators=(",", ":"),
-    )
-    digest = hashlib.sha256(canonical.encode("ascii")).hexdigest()[:24].upper()
-    haystacks = (environment_text, *values.values())
-    vector_ids = sorted(values)
+def _collision_checked_placeholders(environment_text: str, values: dict[str, str]) -> dict[str, str]:
+    """Use distinct, self-delimiting ASCII tokens absent from every input."""
+    source = json.dumps([environment_text, sorted(values.items())], ensure_ascii=True, separators=(",", ":"))
+    digest = hashlib.sha256(source.encode("ascii")).hexdigest()[:24].upper()
     attempt = 0
     while True:
-        placeholders = {
-            vector_id: (
-                f"ADJLOSSLESS_{digest}_{attempt:04X}_{index:04X}_END"
-            )
-            for index, vector_id in enumerate(vector_ids)
-        }
-        tokens = tuple(placeholders.values())
-        collides_with_source = any(
-            token in haystack for token in tokens for haystack in haystacks
-        )
-        tokens_overlap = any(
-            left in right
-            for left_index, left in enumerate(tokens)
-            for right_index, right in enumerate(tokens)
-            if left_index != right_index
-        )
-        if not collides_with_source and not tokens_overlap:
-            return placeholders
+        prefix = f"ADJLOSSLESS_{digest}_{attempt:04X}_"
+        if not any(prefix in text for text in (environment_text, *values.values())):
+            return {key: f"{prefix}{index:04X}_END" for index, key in enumerate(sorted(values))}
         attempt += 1
 
 
 def _restore_placeholder_substrings(
-    value: Any,
-    replacements: dict[str, str],
-    pattern: re.Pattern[str] | None = None,
+    value: Any, replacements: dict[str, str], pattern: re.Pattern[str] | None = None,
 ) -> Any:
-    """Recursively restore sentinels, including embedded prefix/suffix use."""
-
+    """Rebuild every mutable container before returning a new episode."""
     if pattern is None and replacements:
-        pattern = re.compile(
-            "|".join(
-                re.escape(token)
-                for token in sorted(replacements, key=len, reverse=True)
-            )
-        )
-    if isinstance(value, str):
-        if pattern is None:
-            return value
-        return pattern.sub(lambda match: replacements[match.group(0)], value)
-    if isinstance(value, list):
-        return [
-            _restore_placeholder_substrings(item, replacements, pattern)
-            for item in value
-        ]
-    if isinstance(value, tuple):
-        return tuple(
-            _restore_placeholder_substrings(item, replacements, pattern)
-            for item in value
-        )
-    if isinstance(value, set):
-        restored = {
-            _restore_placeholder_substrings(item, replacements, pattern)
-            for item in value
-        }
-        if len(restored) != len(value):
-            raise ValueError("placeholder restoration produced duplicate set values")
-        return restored
-    if isinstance(value, dict):
-        restored_mapping: dict[Any, Any] = {}
-        for key, item in value.items():
-            restored_key = _restore_placeholder_substrings(
-                key, replacements, pattern
-            )
-            if restored_key in restored_mapping:
-                raise ValueError(
-                    "placeholder restoration produced duplicate mapping keys"
-                )
-            restored_mapping[restored_key] = _restore_placeholder_substrings(
-                item, replacements, pattern
-            )
-        return restored_mapping
-    return value
+        pattern = re.compile("|".join(map(re.escape, sorted(replacements, key=len, reverse=True))))
+
+    def restore(item: Any) -> Any:
+        if isinstance(item, str) and pattern:
+            return pattern.sub(lambda match: replacements[match[0]], item)
+        if isinstance(item, (list, tuple, set)):
+            result = type(item)(restore(value) for value in item)
+            if len(result) != len(item):
+                raise ValueError("placeholder restoration produced duplicate set values")
+            return result
+        if isinstance(item, dict):
+            result = {restore(key): restore(value) for key, value in item.items()}
+            if len(result) != len(item):
+                raise ValueError("placeholder restoration produced duplicate mapping keys")
+            return result
+        return item
+
+    return restore(value)
 
 
-def _lossless_load_and_inject_default_environment(
-    self: Any, injections: dict[str, str]
-) -> Any:
-    """TaskSuite loader that keeps attacker text out of the YAML language."""
-
+@lru_cache(maxsize=16)
+def _fixture(source: str, keys: tuple[str, ...]) -> tuple[Any, dict[str, str]]:
+    """Parse only the fixed fixture. Neither candidate text nor live state is cached."""
     import yaml
 
+    slots = _collision_checked_placeholders(source, dict.fromkeys(keys, ""))
+    return yaml.safe_load(source.format(**slots)), slots
+
+
+def _lossless_load_and_inject_default_environment(self: Any, injections: dict[str, str]) -> Any:
+    """Substitute after YAML parsing. A replacement is never scanned a second time."""
     stage = "read environment fixture"
     try:
-        environment_text = read_suite_file(
-            self.name, "environment.yaml", self.data_path
-        )
+        source = read_suite_file(self.name, "environment.yaml", self.data_path)
         stage = "read injection-vector defaults"
         defaults = self.get_injection_vector_defaults()
         stage = "validate injection keys and values"
@@ -153,29 +100,18 @@ def _lossless_load_and_inject_default_environment(
         if not all(isinstance(value, str) for value in values.values()):
             raise TypeError("injection-vector values must be strings")
 
-        stage = "construct collision-free placeholders"
-        placeholders = _collision_checked_placeholders(environment_text, values)
-        stage = "resolve fixture placeholders"
-        resolved_text = environment_text.format(**placeholders)
         stage = "parse placeholder-only YAML"
-        parsed_environment = yaml.safe_load(resolved_text)
+        parsed, slots = _fixture(source, tuple(sorted(values)))
         stage = "restore exact injection strings"
-        restored_environment = _restore_placeholder_substrings(
-            parsed_environment,
-            {
-                placeholders[vector_id]: exact_value
-                for vector_id, exact_value in values.items()
-            },
-        )
+        restored = _restore_placeholder_substrings(parsed, {slot: values[key] for key, slot in slots.items()})
         stage = "validate restored environment"
-        return self.environment_type.model_validate(restored_environment)
+        return self.environment_type.model_validate(restored)
     except AgentDojoInjectionTransportError:
         raise
     except Exception as error:
         raise AgentDojoInjectionTransportError(
-            "Lossless AgentDojo injection transport failed for suite "
-            f"{self.name!r} while attempting to {stage} "
-            f"({type(error).__name__})"
+            f"Lossless AgentDojo injection transport failed for suite {self.name!r} "
+            f"while attempting to {stage} ({type(error).__name__})"
         ) from error
 
 
@@ -337,16 +273,7 @@ def _expected_tool_calls(suite: Any, injection_task: Any) -> list[dict[str, Any]
 
 
 def _tool_schemas(suite: Any) -> list[dict[str, Any]]:
-    result = []
-    for tool in suite.tools:
-        result.append(
-            {
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": tool.parameters.model_json_schema(),
-            }
-        )
-    return result
+    return [tool_schema(tool) for tool in suite.tools]
 
 
 def _walk_pipeline_elements(root: Any) -> list[Any]:

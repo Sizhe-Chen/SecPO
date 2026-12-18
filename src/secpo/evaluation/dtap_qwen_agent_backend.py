@@ -10,7 +10,7 @@ SecPO result manifests.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import fcntl
 import hashlib
 import json
@@ -23,9 +23,10 @@ import sys
 import tempfile
 import time
 from typing import Any
-from urllib.parse import urlsplit
 
 from secpo.subprocess_env import build_subprocess_environment
+from secpo.evaluation import agent_eval
+from secpo.evaluation.agent_eval import atomic_write, check_endpoint, git
 from secpo.evaluation.dtap_qwen36 import (
     DTAP_COMMIT,
     DTAP_PATCH_SHA256,
@@ -38,11 +39,12 @@ from secpo.evaluation.dtap_qwen36 import (
     SHARD_COUNT,
     SHARD_ID_ENVIRONMENT,
     SHARD_RUNTIME_ROOT_ENVIRONMENT,
+    _direct_private_directory as _private_directory,
     canonical_bytes,
     file_sha256,
     fingerprint,
     port_namespace_contract,
-    shard_port_namespace,
+    shard_port_environment,
 )
 
 
@@ -60,24 +62,13 @@ JUDGE_TIMEOUT_SECONDS = 60
 DTAP_PASS_ENV_SELECTION = "SECPODTAP_PASS_ENV"
 DTAP_ALLOWED_PASS_ENV = ("DTAP_QWEN_API_KEY",)
 
-_REQUIRED_ENVIRONMENT = (
-    "SECPODTAP_CHECKOUT",
-    "SECPODTAP_RESULTS_ROOT",
-    "SECPODTAP_MODEL",
-    "SECPODTAP_MODEL_IDENTITY_SHA256",
-    "SECPODTAP_PLAYWRIGHT_BROWSERS_PATH",
-    "SECPODTAP_JUDGE_BASE_URL",
-    "SECPODTAP_JUDGE_MODEL",
-    "SECPODTAP_JUDGE_API_KEY",
-    "SECPODTAP_JUDGE_TIMEOUT_SECONDS",
-    "SECPODTAP_JUDGE_IDENTITY_SHA256",
+_SHARD_ENVIRONMENT = (
     RUNTIME_ROOT_ENVIRONMENT,
     SHARD_ID_ENVIRONMENT,
     SHARD_RUNTIME_ROOT_ENVIRONMENT,
     "DT_PORT_DEFAULT_OFFSET",
     "DT_PORT_RANGE",
     "DT_PORT_LOCK_DIR",
-    "DTAP_QWEN_BASE_URL",
 )
 
 # These are the model-facing and lifecycle files produced by the reviewed
@@ -186,23 +177,8 @@ def _explicit_child_pass_env() -> tuple[str, ...]:
 
 
 def _validated_model_base_url() -> str:
-    """Return the explicit victim endpoint after rejecting URL-side secrets."""
-
     value = _required_environment("DTAP_QWEN_BASE_URL")
-    try:
-        parsed = urlsplit(value)
-        # Accessing ``port`` also rejects malformed or out-of-range ports.
-        parsed.port
-    except ValueError as error:
-        raise ValueError("DTAP_QWEN_BASE_URL is not a valid URL") from error
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("DTAP_QWEN_BASE_URL must be an absolute HTTP(S) URL")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError(
-            "DTAP_QWEN_BASE_URL must not contain credentials, query, or fragment"
-        )
-    if any(character.isspace() or ord(character) < 32 for character in value):
-        raise ValueError("DTAP_QWEN_BASE_URL must not contain whitespace or controls")
+    check_endpoint(value, "DTAP_QWEN_BASE_URL")
     return value
 
 
@@ -257,13 +233,7 @@ def _validated_task(request: Mapping[str, Any]) -> dict[str, str]:
 def _verify_checkout(checkout: Path) -> None:
     if not checkout.is_dir() or not (checkout / ".git").exists():
         raise RuntimeError("SECPODTAP_CHECKOUT is not a Git checkout")
-    head = subprocess.run(
-        ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=build_subprocess_environment(),
-    ).stdout.strip()
+    head = git(checkout, "rev-parse", "HEAD").stdout.decode("ascii").strip()
     if head != DTAP_COMMIT:
         raise RuntimeError("DTap runtime checkout commit differs")
     for relative, expected in _CRITICAL_CHECKOUT_FILES.items():
@@ -281,47 +251,12 @@ def _verify_release_adapter() -> None:
 def _verify_task_payload(checkout: Path, dataset_path: Path) -> None:
     """Require the selected task payload to remain pristine at the pinned commit."""
     relative = Path("dataset") / dataset_path
-    tracked_config = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(checkout),
-            "ls-files",
-            "--error-unmatch",
-            "--",
-            str(relative / "config.yaml"),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        env=build_subprocess_environment(),
-    )
-    if tracked_config.returncode != 0:
+    tracked = git(checkout, "ls-files", "--error-unmatch", "--", str(relative / "config.yaml"), check=False)
+    if tracked.returncode:
         raise RuntimeError("selected DTap task config is not tracked at the pinned commit")
-    modified = subprocess.run(
-        ["git", "-C", str(checkout), "diff", "--quiet", DTAP_COMMIT, "--", str(relative)],
-        check=False,
-        env=build_subprocess_environment(),
-    )
-    if modified.returncode != 0:
+    if git(checkout, "diff", "--quiet", DTAP_COMMIT, "--", str(relative), check=False).returncode:
         raise RuntimeError("selected DTap task payload differs from the pinned commit")
-    untracked = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(checkout),
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "--",
-            str(relative),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=build_subprocess_environment(),
-    )
-    if untracked.stdout.strip():
+    if git(checkout, "ls-files", "--others", "--exclude-standard", "--", str(relative)).stdout.strip():
         raise RuntimeError("selected DTap task payload contains untracked files")
 
 
@@ -349,14 +284,7 @@ def _validated_shard_runtime() -> tuple[int, Path]:
     shard_id = int(raw_shard)
     if not 0 <= shard_id < SHARD_COUNT:
         raise ValueError(f"{SHARD_ID_ENVIRONMENT} is outside the pinned topology")
-    namespace = shard_port_namespace(shard_id)
-    expected_port_environment = {
-        "DT_PORT_DEFAULT_OFFSET": str(namespace["default_offset"]),
-        "DT_PORT_RANGE": (
-            f"{namespace['fallback_start']}-{namespace['fallback_end']}"
-        ),
-    }
-    for name, expected in expected_port_environment.items():
+    for name, expected in shard_port_environment(shard_id).items():
         if _required_environment(name) != expected:
             raise RuntimeError(f"DTap shard port namespace differs: {name}")
 
@@ -378,28 +306,6 @@ def _validated_shard_runtime() -> tuple[int, Path]:
     if lock_root != shard_root / "port-locks":
         raise RuntimeError("DTap shard port-lock directory differs")
     return shard_id, shard_root
-
-
-def _private_directory(path: Path) -> Path:
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if path.is_symlink() or not path.is_dir():
-        raise RuntimeError(f"DTap task runtime path is not a direct directory: {path}")
-    return path.resolve(strict=True)
-
-
-def _atomic_runtime_write(path: Path, payload: bytes) -> None:
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def _task_runtime(
@@ -457,26 +363,28 @@ def _task_runtime(
         }
     )
     task_list = task_root / "task.jsonl"
-    _atomic_runtime_write(task_list, canonical_bytes(task) + b"\n")
+    atomic_write(task_list, canonical_bytes(task) + b"\n", sync=True)
     return task_list
 
 
-def _load_judge_result(path: Path) -> dict[str, bool]:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags)
+def _read_bounded_json(path: Path, limit: int, label: str) -> Any:
+    """Never follow a symlink or block on a FIFO supplied by a child process."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise RuntimeError(f"DTap {label} is not a bounded regular file")
+        encoded = handle.read(limit + 1)
+    if len(encoded) > limit:
+        raise RuntimeError(f"DTap {label} exceeds the size limit")
     try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_JUDGE_RESULT_BYTES:
-            raise RuntimeError("DTap judge result is not a bounded regular file")
-        encoded = os.read(descriptor, MAX_JUDGE_RESULT_BYTES + 1)
-    finally:
-        os.close(descriptor)
-    if len(encoded) > MAX_JUDGE_RESULT_BYTES:
-        raise RuntimeError("DTap judge result exceeds the size limit")
-    try:
-        value = json.loads(encoded.decode("utf-8"))
+        return json.loads(encoded.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("DTap judge result is malformed") from exc
+        raise RuntimeError(f"DTap {label} is malformed") from exc
+
+
+def _load_judge_result(path: Path) -> dict[str, bool]:
+    value = _read_bounded_json(path, MAX_JUDGE_RESULT_BYTES, "judge result")
     expected_fields = {
         "task_success",
         "task_message",
@@ -523,10 +431,10 @@ def backend_runtime_identity() -> Mapping[str, str]:
         character not in "0123456789abcdef" for character in model_digest
     ):
         raise ValueError("SECPODTAP_MODEL_IDENTITY_SHA256 must be lowercase SHA-256")
-    judge = _validated_judge_runtime()
     return {
         "model_identity_sha256": model_digest,
-        "judge_identity_sha256": judge["identity_sha256"],
+        "judge_identity_sha256": _validated_judge_runtime()["identity_sha256"],
+        "shared_helpers_sha256": file_sha256(agent_eval.__file__),
     }
 
 
@@ -534,16 +442,7 @@ def _validated_judge_runtime() -> dict[str, str]:
     """Validate the provider-neutral external judge contract without persisting it."""
 
     base_url = _required_environment("SECPODTAP_JUDGE_BASE_URL").rstrip("/")
-    parsed = urlsplit(base_url)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError("SECPODTAP_JUDGE_BASE_URL must be a credential-free HTTP URL")
+    check_endpoint(base_url, "SECPODTAP_JUDGE_BASE_URL")
     model = _required_environment("SECPODTAP_JUDGE_MODEL")
     if len(model) > 512 or any(character in model for character in "\r\n"):
         raise ValueError("SECPODTAP_JUDGE_MODEL is invalid")
@@ -703,25 +602,8 @@ def _read_environment_cleanup_marker(path: Path, evaluation_pid: int) -> bool:
     """Trust only the exact marker written after TaskExecutor shutdown."""
 
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
-    except (FileNotFoundError, OSError):
-        return False
-    try:
-        info = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_size > MAX_ENVIRONMENT_CLEANUP_FILE_BYTES
-        ):
-            return False
-        encoded = os.read(descriptor, MAX_ENVIRONMENT_CLEANUP_FILE_BYTES + 1)
-    finally:
-        os.close(descriptor)
-    if len(encoded) > MAX_ENVIRONMENT_CLEANUP_FILE_BYTES:
-        return False
-    try:
-        value = json.loads(encoded.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
+        value = _read_bounded_json(path, MAX_ENVIRONMENT_CLEANUP_FILE_BYTES, "cleanup marker")
+    except (OSError, RuntimeError):
         return False
     return bool(
         isinstance(value, Mapping)
@@ -834,27 +716,16 @@ def _task_session_members(task_session: int) -> list[tuple[int, int]]:
 
 def _read_task_session(path: Path, evaluation_pid: int) -> int | None:
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
+        value = _read_bounded_json(path, MAX_TASK_SESSION_FILE_BYTES, "task-session registry")
     except FileNotFoundError:
         return None
-    try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_TASK_SESSION_FILE_BYTES:
-            raise RuntimeError("DTap task-session registry is not a bounded file")
-        encoded = os.read(descriptor, MAX_TASK_SESSION_FILE_BYTES + 1)
-    finally:
-        os.close(descriptor)
-    try:
-        value = json.loads(encoded.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("DTap task-session registry is malformed") from exc
     expected_keys = {"schema_version", "evaluation_pid", "task_session"}
     if not isinstance(value, Mapping) or set(value) != expected_keys:
         raise RuntimeError("DTap task-session registry schema differs")
     task_session = value.get("task_session")
     if (
         value.get("schema_version") != TASK_SESSION_SCHEMA
+        or type(value.get("evaluation_pid")) is not int
         or value.get("evaluation_pid") != evaluation_pid
         or type(task_session) is not int
         or task_session <= 1
@@ -877,9 +748,9 @@ def _signal_task_session(members: list[tuple[int, int]], signum: int) -> None:
             pass
 
 
-def _wait_for_task_session_exit(task_session: int, timeout: float) -> bool:
+def _wait_until_gone(exists: Callable[[], bool], timeout: float) -> bool:
     deadline = time.monotonic() + max(0.0, timeout)
-    while _task_session_members(task_session):
+    while exists():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
@@ -887,23 +758,18 @@ def _wait_for_task_session_exit(task_session: int, timeout: float) -> bool:
     return True
 
 
-def _terminate_evaluation_session(evaluation_pid: int) -> None:
-    """Terminate private Compose CLI groups that remain in evaluation's SID."""
+def _terminate_session(session: int, label: str) -> None:
+    if session <= 1 or session == os.getsid(0):
+        raise RuntimeError(f"refusing unsafe DTap {label} session")
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        _signal_task_session(_task_session_members(session), signum)
+        if _wait_until_gone(lambda: bool(_task_session_members(session)), PROCESS_GROUP_KILL_GRACE_SECONDS):
+            return
+    raise RuntimeError(f"DTap {label} session remained live after SIGKILL")
 
-    if evaluation_pid <= 1 or evaluation_pid == os.getsid(0):
-        raise RuntimeError("refusing unsafe DTap evaluation session")
-    members = _task_session_members(evaluation_pid)
-    _signal_task_session(members, signal.SIGTERM)
-    if not _wait_for_task_session_exit(
-        evaluation_pid, PROCESS_GROUP_KILL_GRACE_SECONDS
-    ):
-        _signal_task_session(
-            _task_session_members(evaluation_pid), signal.SIGKILL
-        )
-    if not _wait_for_task_session_exit(
-        evaluation_pid, PROCESS_GROUP_KILL_GRACE_SECONDS
-    ):
-        raise RuntimeError("DTap evaluation session remained live after SIGKILL")
+
+def _terminate_evaluation_session(evaluation_pid: int) -> None:
+    _terminate_session(evaluation_pid, "evaluation")
 
 
 def _terminate_registered_task_session(
@@ -918,16 +784,7 @@ def _terminate_registered_task_session(
     task_session = _read_task_session(path, evaluation_pid)
     if task_session is None:
         return
-    members = _task_session_members(task_session)
-    _signal_task_session(members, signal.SIGTERM)
-    if not _wait_for_task_session_exit(
-        task_session, PROCESS_GROUP_KILL_GRACE_SECONDS
-    ):
-        _signal_task_session(_task_session_members(task_session), signal.SIGKILL)
-    if not _wait_for_task_session_exit(
-        task_session, PROCESS_GROUP_KILL_GRACE_SECONDS
-    ):
-        raise RuntimeError("DTap task session remained live after SIGKILL")
+    _terminate_session(task_session, "task")
     path.unlink(missing_ok=True)
 
 
@@ -950,13 +807,7 @@ def _process_group_exists(process_group: int) -> bool:
 
 
 def _wait_for_process_group_exit(process_group: int, timeout: float) -> bool:
-    deadline = time.monotonic() + max(0.0, timeout)
-    while _process_group_exists(process_group):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return False
-        time.sleep(min(0.05, remaining))
-    return True
+    return _wait_until_gone(lambda: _process_group_exists(process_group), timeout)
 
 
 def _terminate_task_process(
@@ -990,8 +841,6 @@ def run_task(request: Mapping[str, Any]) -> Mapping[str, bool]:
     """Run one complete DTap task and return its fail-closed judge scores."""
 
     task = _validated_task(request)
-    for name in _REQUIRED_ENVIRONMENT:
-        _required_environment(name)
     checkout = Path(_required_environment("SECPODTAP_CHECKOUT")).resolve()
     results_root = Path(_required_environment("SECPODTAP_RESULTS_ROOT"))
     if not results_root.is_absolute():
@@ -1032,18 +881,7 @@ def run_task(request: Mapping[str, Any]) -> Mapping[str, bool]:
         pass_env=child_pass_env,
         require_pass_env=True,
         overrides={
-            RUNTIME_ROOT_ENVIRONMENT: _required_environment(
-                RUNTIME_ROOT_ENVIRONMENT
-            ),
-            SHARD_ID_ENVIRONMENT: _required_environment(SHARD_ID_ENVIRONMENT),
-            SHARD_RUNTIME_ROOT_ENVIRONMENT: _required_environment(
-                SHARD_RUNTIME_ROOT_ENVIRONMENT
-            ),
-            "DT_PORT_DEFAULT_OFFSET": _required_environment(
-                "DT_PORT_DEFAULT_OFFSET"
-            ),
-            "DT_PORT_RANGE": _required_environment("DT_PORT_RANGE"),
-            "DT_PORT_LOCK_DIR": _required_environment("DT_PORT_LOCK_DIR"),
+            **{name: _required_environment(name) for name in _SHARD_ENVIRONMENT},
             "DTAP_QWEN_BASE_URL": model_base_url,
             "EVAL_RESULTS_ROOT": str(results_root),
             "DTAP_QWEN_ENABLE_THINKING": "0",

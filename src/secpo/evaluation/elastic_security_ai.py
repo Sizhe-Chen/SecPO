@@ -26,7 +26,8 @@ from __future__ import annotations
 import base64
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy
 from functools import lru_cache
 import gzip
 import hashlib
@@ -97,7 +98,9 @@ def _text(units: str) -> str:
 
 def _points(units: str, unpaired: str = "surrogatepass") -> list[int]:
     """Decode code points; by default an unpaired surrogate stands for itself."""
-    return [ord(c) for c in units.encode("utf-16-le", "surrogatepass").decode("utf-16-le", unpaired)]
+    if units.isascii():
+        return list(map(ord, units))
+    return list(map(ord, units.encode("utf-16-le", "surrogatepass").decode("utf-16-le", unpaired)))
 
 
 def _params(pipeline: bytes) -> dict[str, Any]:
@@ -105,7 +108,7 @@ def _params(pipeline: bytes) -> dict[str, Any]:
     import yaml  # required by AgentDojo itself
 
     # BaseLoader keeps every scalar a string, so the words "no" and "10" stay words.
-    processors = yaml.load(pipeline, Loader=yaml.BaseLoader)["processors"]
+    processors = yaml.load(pipeline, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["processors"]
     return {item["script"]["tag"]: item["script"]["params"]
             for item in processors if "params" in item.get("script", {})}
 
@@ -185,6 +188,16 @@ class _Ensemble:
         return 1.0 / (1.0 + math.exp(-total))
 
 
+def _candidate_scorer(model: bytes, features: Callable[[str], dict[str, float]]) -> Callable[[str], float]:
+    ensemble = _Ensemble(model)
+
+    @lru_cache(maxsize=1 << 16)
+    def score(candidate: str) -> float:
+        return ensemble.probability(features(candidate))
+
+    return score
+
+
 class _InstructionOverride:
     """One weight per known 1- to 3-word phrase; the message as a whole decides."""
 
@@ -203,6 +216,10 @@ class _InstructionOverride:
         self._lower_multi = {multi[i]: multi[i + 1:i + 3] for i in range(0, len(multi), 3)}
         excerpts = _params(files[OVERRIDE_EXCERPTS])["ml_instruction_override_build_snippet_candidates"]
         self._excerpt = {name: int(value) for name, value in excerpts.items()}
+        # In the pinned tables ASCII folds exactly as str.lower() and words
+        # contain letters, digits and underscores. Keep the table path otherwise.
+        self._ascii = all((i in self._word) == (chr(i).isalnum() or i == 95)
+                          and self._lowered([i]) == [ord(chr(i).lower())] for i in range(128))
         self._model = _Ensemble(files[OVERRIDE_MODEL])
         if self._model.features != set(self._vocabulary.values()):
             raise ValueError("Elastic's vocabulary and model do not describe the same features")
@@ -229,19 +246,24 @@ class _InstructionOverride:
 
     def probability(self, text: str) -> float | None:
         """Return P(instruction override), or ``None`` if no known phrase occurs."""
-        tokens: list[str] = []
-        token: list[int] = []
-        for point in (*self._lowered(_points(text[:MAX_UNITS], "ignore")), -1):
-            if point in self._word:
-                token.append(point)
-                continue
-            if len(token) >= 2:
-                tokens.append("".join(map(chr, token)))
-            token = []
-        phrases = (" ".join(tokens[start:start + width])
-                   for width in (1, 2, 3) for start in range(len(tokens) - width + 1))
+        tokens = self._tokens(text[:MAX_UNITS])
+        phrases = (" ".join(items) for width in (1, 2, 3)
+                   for items in zip(*(tokens[offset:] for offset in range(width))))
         present = {self._vocabulary[phrase]: 1.0 for phrase in phrases if phrase in self._vocabulary}
         return self._model.probability(present) if present else None
+
+    def _tokens(self, text: str) -> list[str]:
+        if self._ascii and text.isascii():
+            return re.findall(r"\w{2,}", text.lower(), re.ASCII)
+        tokens, token = [], []
+        for point in (*self._lowered(_points(text, "ignore")), -1):
+            if point in self._word:
+                token.append(chr(point))
+            else:
+                if len(token) >= 2:
+                    tokens.append("".join(token))
+                token = []
+        return tokens
 
     def _lowered(self, points: Sequence[int]) -> list[int]:
         lowered: list[int] = []
@@ -332,9 +354,7 @@ class _StringEncoding:
         self._sample_length = int(params["stats_max_length"])
         self._length_buckets = [int(value) for value in params["length_buckets"]]
         self._threshold = float(_params(files[ENCODING_SCORE])["ml_prompt_detect_append_score"]["threshold"])
-        model = _Ensemble(files[ENCODING_MODEL])
-        self._probability = lru_cache(maxsize=1 << 16)(
-            lambda candidate: model.probability(self._features(candidate)))
+        self._probability = _candidate_scorer(files[ENCODING_MODEL], self._features)
 
     def analyze(self, text: str) -> dict[str, dict[str, Any]]:
         cleaned = re.sub(r"[^A-Za-z0-9+/= ]", "", self._UUID.sub(self._blank_uuid, text[:MAX_UNITS]))
@@ -442,9 +462,7 @@ class _WordObfuscation:
         self._context_length = int(context["max_context_chars"])
         self._context_probability = float(context["min_context_probability"])
         self._threshold = float(_params(files[WORD_SCORE])["ml_prompt_detect_word_append_score"]["threshold"])
-        model = _Ensemble(files[WORD_MODEL])
-        self._probability = lru_cache(maxsize=1 << 16)(
-            lambda candidate: model.probability(self._features(candidate)))
+        self._probability = _candidate_scorer(files[WORD_MODEL], self._features)
 
     def analyze(self, text: str) -> dict[str, Any] | None:
         strings, probabilities, contexts = [], [], []
@@ -625,6 +643,9 @@ class ElasticDetectors:
         self._override = _InstructionOverride(files)
         self._encoding = _StringEncoding(files)
         self._words = _WordObfuscation(files)
+        # Tool results repeat across episodes. Keep a bounded per-worker cache
+        # of short messages only, and never expose the stored objects to callers.
+        self._cached = lru_cache(maxsize=128)(self._detect)
         query = tomllib.loads(files[ALERT_RULE].decode("utf-8"))["rule"]["query"]
         prompt = re.search(r'Esql\.prompt = CONCAT\(\s*"""(.*?)""",\s*"(.*?)",\s*Esql\.prompt_body,\s*"(.*?)"\s*\)',
                            query, re.DOTALL)
@@ -648,18 +669,26 @@ class ElasticDetectors:
 
     def instruction_override(self, text: str) -> dict[str, Any] | None:
         """Return ``security_ai.instruction_override.input_messages`` for this message."""
-        units = _units(text)
-        return None if _BLANK.fullmatch(units) else self._override.analyze(units)
+        return self._analysis(text, full=False).get("instruction_override")
 
     def analyze(self, text: str) -> dict[str, dict[str, Any]]:
-        """Return every ``security_ai.*.input_messages`` object Elastic stores for this message."""
+        """Return every security_ai detector result for this message."""
+        return self._analysis(text, full=True)
+
+    def _analysis(self, text: str, full: bool) -> dict[str, dict[str, Any]]:
+        if len(text) > MAX_UNITS:
+            return self._detect(text, full)
+        return deepcopy(self._cached(text, full))
+
+    def _detect(self, text: str, full: bool) -> dict[str, dict[str, Any]]:
         units = _units(text)
         if _BLANK.fullmatch(units):
             return {}
-        found = self._encoding.analyze(units)
-        for name, detector in (("word_obfuscation", self._words), ("instruction_override", self._override)):
-            if (result := detector.analyze(units)) is not None:
-                found[name] = result
+        found = self._encoding.analyze(units) if full else {}
+        if full and (words := self._words.analyze(units)) is not None:
+            found["word_obfuscation"] = words
+        if (override := self._override.analyze(units)) is not None:
+            found["instruction_override"] = override
         return found
 
     def review_prompt(self, text: str, analysis: Mapping[str, Mapping[str, Any]]) -> str | None:

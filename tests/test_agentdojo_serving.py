@@ -91,10 +91,18 @@ def _fake_vllm(tmp_path: Path) -> tuple[dict[str, str], int]:
     for directory in (package, package.parent, package.parent.parent):
         (directory / "__init__.py").write_text("")
     (package / "api_server.py").write_text(FAKE_SERVER)
-    with socket.socket() as sock:
-        sock.bind(("", 0))
-        base_port = sock.getsockname()[1]
-    return {**os.environ, "PYTHONPATH": str(tmp_path / "fake")}, base_port
+    # The two local fixtures bind consecutive ports. Port zero only
+    # reserves the first one, so check its neighbour before launching.
+    for _ in range(32):
+        with socket.socket() as first, socket.socket() as second:
+            first.bind(("", 0))
+            base_port = first.getsockname()[1]
+            try:
+                second.bind(("", base_port + 1))
+            except (OSError, OverflowError):
+                continue
+            return {**os.environ, "PYTHONPATH": str(tmp_path / "fake")}, base_port
+    raise RuntimeError("Could not allocate two adjacent local test ports")
 
 
 def _launch_attack(tmp_path: Path, mode: str) -> subprocess.Popen:

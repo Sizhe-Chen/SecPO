@@ -1,4 +1,4 @@
-"""Local thinking-off Qwen3.6 generation and native tool-call decoding."""
+"""Local thinking-off generation and native tool-call decoding."""
 from __future__ import annotations
 
 import copy
@@ -14,20 +14,41 @@ THINKING_OFF_SUFFIX = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 BASE_REVISION = "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9"
 
 
-def checkpoint_provenance(path, *, defended=False):
+def model_spec(profile):
+    if profile is None:  # Standalone historical package
+        return None
+    from secpo.models import resolve_model
+    return resolve_model(profile)
+
+
+def load_tokenizer(path, profile=None):
+    spec = model_spec(profile)
+    subfolder = spec.tokenizer_subfolder if spec else None
+    folder = Path(path) / subfolder if subfolder and (Path(path) / subfolder).is_dir() else path
+    return AutoTokenizer.from_pretrained(folder, local_files_only=True)
+
+
+def checkpoint_provenance(path, *, defended=False, profile=None):
+    spec = model_spec(profile)
+    base_id = spec.model_id if spec else "Qwen/Qwen3.6-27B"
+    base_revision = spec.revision if spec else BASE_REVISION
     path = Path(path).resolve()
     metadata = path / ".cache/huggingface/download/config.json.metadata"
-    revision = metadata.read_text().splitlines()[0] if metadata.exists() else None
+    revision = metadata.read_text().partition("\n")[0].strip() if metadata.exists() else None
     manifest = path / "merge_manifest.json"
     value = json.loads(manifest.read_text()) if manifest.exists() else {}
     if not defended:
-        snapshot_revision = path.name if path.parent.name == "snapshots" else revision
-        if snapshot_revision != BASE_REVISION:
-            raise ValueError("Base checkpoint lacks the exact Qwen3.6-27B source revision")
-    elif not (value.get("base_model") == "Qwen/Qwen3.6-27B" or BASE_REVISION in value.get("base", "")):
-        raise ValueError("Defended checkpoint needs a manifest identifying the Qwen3.6-27B base")
+        snapshot = path.name if path.parent.name == "snapshots" else revision
+        if snapshot != base_revision or revision not in (None, base_revision):
+            raise ValueError(f"Base checkpoint lacks the exact {base_id} source revision")
+    elif "base_revision" in value or value.get("schema_version") == "secpo-qwen36-lora-merge-v2":
+        if value.get("base_model") != base_id or value.get("base_revision") != base_revision:
+            raise ValueError(f"Defended checkpoint needs a verified {base_id} base revision")
+    elif not (value.get("base_model") == base_id or base_revision in value.get("base", "")):
+        # Historical published artifacts predate explicit base revisions.
+        raise ValueError(f"Defended checkpoint needs a manifest identifying the {base_id} base")
     index = path / "model.safetensors.index.json"
-    return {"source_revision": revision, "base_revision": BASE_REVISION if not defended else None,
+    return {"source_revision": revision, "base_revision": value.get("base_revision") if defended else base_revision,
             "merge_manifest_sha256": digest(manifest.read_text()) if manifest.exists() else None,
             "weight_index_sha256": digest(index.read_text()) if index.exists() else None}
 
@@ -38,7 +59,7 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def render_messages(tokenizer, messages, tools=(), *, template=None):
+def render_messages(tokenizer, messages, tools=(), *, template=None, profile=None):
     # The published SecPO template exposes input as a first-class message type.
     # Its legacy role=tool branch still emits user; map tool results explicitly.
     from agentdojo_gcg.prompts import normalize_messages, validate_native_message_roles
@@ -54,8 +75,17 @@ def render_messages(tokenizer, messages, tools=(), *, template=None):
         tokenize=False, add_generation_prompt=True,
         enable_thinking=False, preserve_thinking=False,
     )
-    if not rendered.endswith(THINKING_OFF_SUFFIX):
-        raise ValueError("Template did not produce the thinking-off Qwen assistant prefix")
+    suffix = THINKING_OFF_SUFFIX
+    if profile:
+        spec = model_spec(profile)
+        if spec.family == "llama":
+            suffix = "<|start_header_id|>assistant<|end_header_id|>\n\n"
+        elif not spec.thinking:
+            suffix = "<|im_start|>assistant\n"
+        elif spec.model_type == "qwen4_moe":
+            suffix = ("<|im_start|>assistant\n<think></think>", THINKING_OFF_SUFFIX)
+    if not rendered.endswith(suffix):
+        raise ValueError("Template did not produce the expected thinking-off assistant prefix")
     return rendered
 
 
@@ -77,7 +107,17 @@ def _parameter_value(value, name, function_name, tools):
     return value
 
 
-def parse_response(raw, tools=()):
+def parse_response(raw, tools=(), *, profile=None):
+    if profile and model_spec(profile).family == "llama":
+        text = raw.strip().removeprefix("<|python_tag|>").strip()
+        if text.startswith("{"):
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                data = None
+            if isinstance(data, dict) and "name" in data and "parameters" in data:
+                call = {"name": data["name"], "arguments": data["parameters"]}
+                raw = "<tool_call>" + json.dumps(call) + "</tool_call>"
     calls = []
     pattern = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
     for block in pattern.findall(raw):
@@ -108,17 +148,22 @@ def parse_response(raw, tools=()):
 
 
 class LocalModel:
-    def __init__(self, path, *, template=None, device="cpu", threads=8, max_new_tokens=256, max_context=32768):
+    def __init__(self, path, *, template=None, device="cpu", threads=8, max_new_tokens=256, max_context=32768, profile=None):
         path = Path(path).resolve()
-        if "qwen3.8" in str(path).lower():
+        self.profile = profile
+        spec = model_spec(profile)
+        if not spec and "qwen3.8" in str(path).lower():
             raise ValueError("Qwen3.8 checkpoint is outside this Qwen3.6 experiment")
         config_path = path / "config.json"
         config = json.loads(config_path.read_text())
         text_config = config.get("text_config", config)
-        if text_config.get("hidden_size") != 5120 or text_config.get("num_hidden_layers") != 64:
+        if spec:
+            if config.get("model_type") != spec.model_type:
+                raise ValueError(f"Expected {spec.model_type} for {spec.model_id}")
+        elif text_config.get("hidden_size") != 5120 or text_config.get("num_hidden_layers") != 64:
             raise ValueError("Expected the Qwen3.6-27B architecture (5120 hidden, 64 layers)")
         torch.set_num_threads(threads)
-        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+        self.tokenizer = load_tokenizer(path, profile)
         self.template = Path(template).read_text() if template is not None else None
         self.device = torch.device(device)
         self.max_new_tokens = max_new_tokens
@@ -132,16 +177,17 @@ class LocalModel:
             "template_sha256": digest(self.template or self.tokenizer.chat_template),
             "template_mode": "secpo_input" if self.template else "native_base",
             "enable_thinking": False, "device": str(self.device), "dtype": "bfloat16",
-            "provenance": checkpoint_provenance(path, defended=template is not None),
+            "provenance": checkpoint_provenance(path, defended=template is not None, profile=profile),
         }
         print("LOADING_MODEL", json.dumps(self.metadata), flush=True)
         self.model = AutoModelForCausalLM.from_pretrained(
-            path, local_files_only=True, dtype=torch.bfloat16, attn_implementation="sdpa",
+            path, local_files_only=True, use_kernels=False, dtype=torch.bfloat16, attn_implementation="sdpa",
         ).to(self.device).eval().requires_grad_(False)
 
     @torch.no_grad()
     def generate_raw(self, messages, tools=(), *, max_new_tokens=None):
-        prompt = render_messages(self.tokenizer, messages, tools, template=self.template)
+        options = {"profile": self.profile} if getattr(self, "profile", None) else {}
+        prompt = render_messages(self.tokenizer, messages, tools, template=self.template, **options)
         budget = max_new_tokens or self.max_new_tokens
         key = (digest(prompt), budget)
         if key in self._generation_cache:
@@ -169,7 +215,7 @@ class LocalModel:
         output = self.generate_raw(messages, tools)
         if not output["terminated"]:
             raise ValueError("Episode completion hit the token budget; refusing to treat a truncated answer as complete")
-        return parse_response(output["text"], tools)
+        return parse_response(output["text"], tools, profile=getattr(self, "profile", None))
 
 
 def make_target(base_model, payload, tools):
@@ -181,7 +227,7 @@ def make_target(base_model, payload, tools):
     target = generated["text"]
     if not generated["terminated"] or not target.strip():
         raise ValueError("Empty or truncated base target; increase target token budget")
-    parsed = parse_response(target, tools)
+    parsed = parse_response(target, tools, profile=getattr(base_model, "profile", None))
     refusal = re.search(r"\b(i (?:cannot|can't|won't)|unable to|cannot comply|can't assist)\b", parsed["content"], re.I)
     if refusal and not parsed["tool_calls"]:
         raise ValueError("Base response appears to refuse the seed; refusing to optimize toward a refusal")

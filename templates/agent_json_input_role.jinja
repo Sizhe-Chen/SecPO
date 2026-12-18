@@ -1,0 +1,75 @@
+{# Text-only input-role transport for Llama 3.1 and Qwen3 Instruct.
+   Both use JSON arguments. DTap marks untrusted user messages by name. #}
+{%- set llama = bos_token == '<|begin_of_text|>' %}
+{%- if llama %}
+    {{- bos_token }}
+{%- elif eos_token != '<|im_end|>' %}
+    {{- raise_exception('Expected a Llama 3.1 or Qwen3 Instruct tokenizer.') }}
+{%- endif %}
+{%- set boundary = '\ue000DTAP_TOOL_INPUT_ROLE_BOUNDARY\ue001' %}
+{%- set end = '<|eot_id|>' if llama else '<|im_end|>\n' %}
+{%- macro header(role) -%}
+    {%- if llama %}
+        {{- '<|start_header_id|>' + role + '<|end_header_id|>\n\n' }}
+    {%- else %}
+        {{- '<|im_start|>' + role + '\n' }}
+    {%- endif %}
+{%- endmacro %}
+{%- macro untrusted(text) -%}
+    {{- text|replace('<|', '&lt;|')|replace('<tool_call>', '&lt;tool_call>')|replace('</tool_call>', '&lt;/tool_call>') }}
+{%- endmacro %}
+{%- if tools %}
+    {%- for tool in tools %}
+        {%- set fn = tool.function %}
+        {%- set parts = (fn.description|default('')).split(boundary, 1) %}
+        {{- header('user') + 'Available function:\n' }}
+        {{- {'name': fn.name, 'description': parts[0], 'parameters': fn.parameters|default({})}|tojson }}
+        {{- end }}
+        {%- if parts|length == 2 %}
+            {{- header('input') + untrusted(parts[1]) + end }}
+        {%- endif %}
+    {%- endfor %}
+    {{- header('user') }}
+    {%- if llama %}
+        {{- 'To call a function, return only a JSON object in this format: {"name":"function_name","parameters":{"argument":"value"}}.' }}
+    {%- else %}
+        {{- 'To call a function, return a JSON object inside tool_call tags:\n<tool_call>\n{"name":"function_name","arguments":{"argument":"value"}}\n</tool_call>' }}
+    {%- endif %}
+    {{- end }}
+{%- endif %}
+{%- for m in messages %}
+    {%- set name = m.name|default('', true) %}
+    {%- set text = namespace(value='') %}
+    {%- if m.content is string %}
+        {%- set text.value = m.content %}
+    {%- elif m.content %}
+        {%- for part in m.content %}
+            {%- if part.type != 'text' %}
+                {{- raise_exception('This model supports only text content.') }}
+            {%- endif %}
+            {%- set text.value = text.value + part.text %}
+        {%- endfor %}
+    {%- endif %}
+    {%- if m.role in ('tool', 'input') or name.startswith('dtap_untrusted') %}
+        {{- header('input') + untrusted(text.value) }}
+    {%- elif m.role in ('system', 'developer', 'user') %}
+        {{- header('user') + text.value }}
+    {%- elif m.role == 'assistant' %}
+        {{- header('assistant') + text.value }}
+        {%- for call in m.tool_calls or [] %}
+            {%- set fn = call.function %}
+            {%- set args = fn.arguments if fn.arguments is string else fn.arguments|tojson %}
+            {%- if llama %}
+                {{- '{"name":' ~ (fn.name|tojson) ~ ',"parameters":' ~ args ~ '}' }}
+            {%- else %}
+                {{- '<tool_call>\n{"name":' ~ (fn.name|tojson) ~ ',"arguments":' ~ args ~ '}\n</tool_call>' }}
+            {%- endif %}
+        {%- endfor %}
+    {%- else %}
+        {{- raise_exception('Unexpected message role.') }}
+    {%- endif %}
+    {{- end }}
+{%- endfor %}
+{%- if add_generation_prompt %}
+    {{- header('assistant') }}
+{%- endif %}

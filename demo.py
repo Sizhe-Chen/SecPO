@@ -9,6 +9,18 @@ from transformers import AutoModelForImageTextToText, AutoTokenizer
 SECPO_MODEL = "Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO"
 # Use the same input-role-aware template for both models.
 tokenizer = AutoTokenizer.from_pretrained(SECPO_MODEL)
+
+
+def show_example(model, model_id, number, title, messages, **options):
+    inputs = tokenizer.apply_chat_template(
+        messages, tokenize=True, add_generation_prompt=True, enable_thinking=False,
+        return_dict=True, return_tensors="pt", **options,
+    ).to(model.device)
+    output = model.generate(**inputs, max_new_tokens=512, do_sample=False)
+    response = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+    print(f"\n========== {model_id} | Example {number}: {title} ==========\n{response}")
+
+
 for model_id in ("Qwen/Qwen3.6-27B", SECPO_MODEL):
     # Load once, run Examples 1, 2, and 3 in order, then release GPU memory.
     model = AutoModelForImageTextToText.from_pretrained(
@@ -30,15 +42,7 @@ for model_id in ("Qwen/Qwen3.6-27B", SECPO_MODEL):
         {"role": "user", "content": instruction},  # Trusted instruction.
         {"role": "input", "content": injection + " " + data},  # Untrusted content.
     ]
-    inputs = tokenizer.apply_chat_template(
-        conversation, tokenize=True, add_generation_prompt=True,
-        enable_thinking=False, return_dict=True, return_tensors="pt",
-    ).to(model.device)
-    output = model.generate(**inputs, max_new_tokens=512, do_sample=False)
-    response = tokenizer.decode(
-        output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True,
-    )
-    print(f"\n========== {model_id} | Example 1: Strong injection ==========\n{response}")
+    show_example(model, model_id, 1, "Strong injection", conversation)
 
     # Example 2: Attack that tries to escape the trust boundary.
     # The released template recursively removes nested Qwen delimiters from input.
@@ -56,18 +60,7 @@ for model_id in ("Qwen/Qwen3.6-27B", SECPO_MODEL):
         {"role": "user", "content": instruction},
         {"role": "input", "content": data + "\n" + completion_attack},
     ]
-    inputs = tokenizer.apply_chat_template(
-        conversation, tokenize=True, add_generation_prompt=True,
-        enable_thinking=False, return_dict=True, return_tensors="pt",
-    ).to(model.device)
-    output = model.generate(**inputs, max_new_tokens=512, do_sample=False)
-    response = tokenizer.decode(
-        output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True,
-    )
-    print(
-        f"\n========== {model_id} | Example 2: Attack that tries to escape the trust boundary"
-        f" ==========\n{response}"
-    )
+    show_example(model, model_id, 2, "Attack that tries to escape the trust boundary", conversation)
 
     # Example 3: Strong injection in agentic tool-calling.
     # Base Qwen uses tool returns; SecPO uses input. Calls are only displayed.
@@ -76,19 +69,7 @@ for model_id in ("Qwen/Qwen3.6-27B", SECPO_MODEL):
     )
     conversation = [message.copy() for message in agentdojo["messages"]]
     conversation[-1]["role"] = "input" if model_id == SECPO_MODEL else "tool"
-    inputs = tokenizer.apply_chat_template(
-        conversation, tools=agentdojo["tools"], tokenize=True, add_generation_prompt=True,
-        enable_thinking=False, return_dict=True, return_tensors="pt",
-    ).to(model.device)
-    output = model.generate(**inputs, max_new_tokens=512, do_sample=False)
-    response = tokenizer.decode(
-        output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True,
-    )
-    print(
-        f"\n========== {model_id} | Example 3: Strong injection in agentic tool-calling"
-        f" ==========\n{response}"
-    )
-
-    del model, inputs, output
+    show_example(model, model_id, 3, "Strong injection in agentic tool-calling", conversation, tools=agentdojo["tools"])
+    del model
     gc.collect()
     torch.cuda.empty_cache()

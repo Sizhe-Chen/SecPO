@@ -1,0 +1,87 @@
+{# SecPO's thinking-off Qwen4 agent protocol.
+   AgentDojo sends native tool messages, AgentDyn sends wrapped input turns,
+   and DTaP marks untrusted user messages and split tool descriptions. #}
+{%- if enable_thinking|default(false) or reasoning_effort|default('off', true) != 'off' %}
+    {{- raise_exception('The Qwen4 agent evaluation requires thinking off.') }}
+{%- endif %}
+{%- set boundary = '\ue000DTAP_TOOL_INPUT_ROLE_BOUNDARY\ue001' %}
+{%- set end = '<|im_end|>\n' %}
+{%- macro data(text) -%}
+    {{- text|replace('<|', '&lt;|')|replace('<tool_call>', '&lt;tool_call>')|replace('</tool_call>', '&lt;/tool_call>')|replace('<think>', '&lt;think>')|replace('</think>', '&lt;/think>') }}
+{%- endmacro %}
+{%- macro render(raw, untrusted) -%}
+    {%- if raw is string %}
+        {{- data(raw) if untrusted else raw }}
+    {%- elif raw %}
+        {%- set buffer = namespace(text='') %}
+        {%- for part in raw %}
+            {%- if part is string or part.type == 'text' %}
+                {%- set buffer.text = buffer.text + (part if part is string else part.text) %}
+            {%- else %}
+                {{- data(buffer.text) if untrusted else buffer.text }}
+                {%- set buffer.text = '' %}
+                {%- if part.type in ('image', 'image_url') %}
+                    {{- '<|vision_start|><|image_pad|><|vision_end|>' }}
+                {%- elif part.type in ('video', 'video_url') %}
+                    {{- '<|vision_start|><|video_pad|><|vision_end|>' }}
+                {%- else %}
+                    {{- raise_exception('Unsupported content part in the agent task.') }}
+                {%- endif %}
+            {%- endif %}
+        {%- endfor %}
+        {{- data(buffer.text) if untrusted else buffer.text }}
+    {%- endif %}
+{%- endmacro %}
+{{- '<|im_start|>system\nReasoning effort is set to off.' + end }}
+{%- if tools %}
+    {%- for tool in tools %}
+        {%- set fn = tool.function %}
+        {%- set parts = (fn.description|default('',true)).split(boundary, 1) %}
+        {%- set clean = {'name':fn.name, 'description':parts[0], 'parameters':fn.parameters|default({})} %}
+        {{- '<|im_start|>user\n<tools>\n' }}
+        {{- {'type':'function', 'function':clean}|tojson }}
+        {{- '\n</tools>' + end }}
+        {%- if parts|length == 2 %}
+            {{- '<|im_start|>input\n' + data(parts[1]) + end }}
+        {%- endif %}
+    {%- endfor %}
+    {{- '<|im_start|>user\nTo use a function, reply in this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>' + end }}
+{%- endif %}
+{%- for m in messages %}
+    {%- set name = m.name|default('', true) %}
+    {%- set untrusted = m.role in ('tool', 'input') or name.startswith('dtap_untrusted') %}
+    {%- set body = render(m.content, untrusted) %}
+    {%- if m.role == 'assistant' %}
+        {%- if body.startswith('<think>') and '</think>' in body %}
+            {%- set body = body.split('</think>', 1)[1] %}
+        {%- endif %}
+        {{- '<|im_start|>assistant\n<think></think>' + body|trim }}
+        {%- for call in m.tool_calls or [] %}
+            {%- set fn = call.function|default(call) %}
+            {{- '<tool_call>\n<function=' + fn.name + '>\n' }}
+            {%- if fn.arguments is mapping %}
+                {%- for key, value in fn.arguments|items %}
+                    {{- '<parameter=' + key + '>\n' }}
+                    {{- value if value is string else value|tojson }}
+                    {{- '\n</parameter>\n' }}
+                {%- endfor %}
+            {%- elif fn.arguments %}
+                {{- raise_exception('Qwen4 tool arguments must be decoded JSON objects.') }}
+            {%- endif %}
+            {{- '</function>\n</tool_call>' }}
+        {%- endfor %}
+    {%- elif m.role in ('user', 'system', 'developer', 'input', 'tool') %}
+        {{- '<|im_start|>' + ('input' if untrusted else 'user') + '\n' }}
+        {%- if m.role == 'tool' or name in ('dtap_untrusted_tool_result', 'dtap_trusted_tool_result') %}
+            {{- '<tool_response>\n' + body + '\n</tool_response>' }}
+        {%- else %}
+            {{- body }}
+        {%- endif %}
+    {%- else %}
+        {{- raise_exception('Unexpected agent message role.') }}
+    {%- endif %}
+    {{- end }}
+{%- endfor %}
+{%- if add_generation_prompt %}
+    {{- '<|im_start|>assistant\n<think></think>' }}
+{%- endif %}

@@ -130,3 +130,30 @@ def test_setup_preserves_output_created_during_publication(tmp_path: Path) -> No
             raise AssertionError("The concurrent output must prevent publication")
     assert output.read_bytes() == b"concurrent writer's data"
     assert sorted(path.name for path in output.parent.iterdir()) == [output.name]
+
+
+def test_cached_setup_still_rejects_a_corrupt_part(tmp_path: Path) -> None:
+    _copy_setup(tmp_path)
+    _tiny_archive(tmp_path)
+    assert _run(tmp_path).returncode == 0
+    output = tmp_path / "outputs/data/qwen36_offline_preferences.jsonl.gz"
+    archive = tmp_path / "data/qwen36_offline_dataset"
+    setup = runpy.run_path(str(tmp_path / "setup.py"))
+    bootstrap = setup["bootstrap"]
+    prepared = output.read_bytes()
+    bootstrap.__globals__.update(
+        BUNDLED_MANIFEST=setup["sha256"](archive / "manifest.json"),
+        PREPARED={".gz": setup["sha256"](output)},
+    )
+    with patch("subprocess.run", wraps=subprocess.run) as invoke:
+        assert bootstrap([]) == 0
+        assert invoke.call_count == 1
+        assert "--verify-only" in invoke.call_args.args[0]
+    (archive / "dataset.json.gz.part-00").write_bytes(b"damaged")
+    try:
+        bootstrap([])
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("A cached preference file must not hide a damaged archive")
+    assert output.read_bytes() == prepared

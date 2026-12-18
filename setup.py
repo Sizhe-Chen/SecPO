@@ -21,28 +21,23 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = ROOT / "outputs/data/qwen36_offline_preferences.jsonl.gz"
 
 
+# Only short-circuit for the released input and deterministic, byte-identical output.
+# Other archives, gzip implementations and locally edited outputs take the full path.
+BUNDLED_MANIFEST = "1a5fa18865ffa32499f1cd4f147ba36e1c10c7e966ba725a7bad84a3668ebfa3"
+PREPARED = {
+    ".gz": "23bb6176a1a29196b74043e51c4bff9890391035c29b3fd77dabbd89ee228113",
+    ".jsonl": "0e15085994c115b3778c07b85ae508794650a732438581985978155e630c8898",
+}
+
+
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(
-        description=(
-            "Verify and prepare the bundled Qwen SecPO preference data. "
-            "This command does not download models or generate responses."
-        ),
-        epilog=(
-            "For another base model, generate its own response labels; see "
-            "docs/TRAINING.md#generate-model-specific-response-labels. "
-            "See REPRODUCIBILITY.md#data-construction for the archived Qwen "
-            "label provenance. Packaging commands such as "
-            "egg_info and bdist_wheel are delegated to setuptools."
-        ),
+    cli = argparse.ArgumentParser(
+        description="Verify and prepare the bundled Qwen preferences without downloading models.",
+        epilog="See docs/TRAINING.md for model-specific labels and REPRODUCIBILITY.md for provenance.",
     )
-    result.add_argument(
-        "--output", type=Path,
-        help=(
-            "Destination .jsonl or .jsonl.gz. "
-            "Default: outputs/data/qwen36_offline_preferences.jsonl.gz."
-        ),
-    )
-    return result
+    cli.add_argument("--output", type=Path, default=DEFAULT_OUTPUT,
+                     help="Destination .jsonl or .jsonl.gz (default: %(default)s)")
+    return cli
 
 
 def sha256(path: Path) -> str:
@@ -67,37 +62,29 @@ def bootstrap(arguments: list[str]) -> int:
         cli.error("--output must not be a symbolic link")
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    # Prepare beside the destination for atomic publication. Compare existing
-    # output and use a hard link so concurrent writers are never overwritten.
-    with tempfile.TemporaryDirectory(
-        prefix=".secpo-setup-", dir=destination.parent,
-    ) as temporary:
-        directory = Path(temporary)
-        manifest_path = ROOT / "data/qwen36_offline_dataset/manifest.json"
-        source = directory / "preferences.raw.json"
-        run_script(
-            "reconstruct_dataset.py", "--manifest", str(manifest_path),
-            "--output", str(source),
-        )
-        expected_records = json.loads(
-            manifest_path.read_text(encoding="utf-8")
-        )["records"]
-        prepared = directory / destination.name
-        run_script(
-            "prepare_preferences.py",
-            "--input", str(source), "--output", str(prepared),
-            "--expected-records", str(expected_records),
-        )
-
-        if destination.exists():
-            if not destination.is_file() or sha256(destination) != sha256(prepared):
-                raise ValueError(
-                    f"Existing output differs; choose a new --output: {destination}"
-                )
-            print(f"Already prepared and verified: {destination}")
-        else:
-            os.link(prepared, destination)
-            print(f"Prepared training data: {destination}")
+    manifest = ROOT / "data/qwen36_offline_dataset/manifest.json"
+    reconstruct = ("reconstruct_dataset.py", "--manifest", str(manifest))
+    if destination.is_file() and sha256(manifest) == BUNDLED_MANIFEST and (
+        sha256(destination) == PREPARED[destination.suffix]
+    ):
+        # Verify every part and the compressed and decompressed hashes on every run.
+        run_script(*reconstruct, "--verify-only")
+        print(f"Already prepared and verified: {destination}")
+    else:
+        # Publish a complete file by hard link. A competing writer always wins.
+        with tempfile.TemporaryDirectory(prefix=".secpo-setup-", dir=destination.parent) as tmp:
+            source, prepared = Path(tmp) / "preferences.raw.json", Path(tmp) / destination.name
+            run_script(*reconstruct, "--output", str(source))
+            count = json.loads(manifest.read_text(encoding="utf-8"))["records"]
+            run_script("prepare_preferences.py", "--input", str(source),
+                       "--output", str(prepared), "--expected-records", str(count))
+            if not destination.exists():
+                os.link(prepared, destination)
+                print(f"Prepared training data: {destination}")
+            elif destination.is_file() and sha256(destination) == sha256(prepared):
+                print(f"Already prepared and verified: {destination}")
+            else:
+                raise ValueError(f"Existing output differs; choose a new --output: {destination}")
 
     print(
         "For another base model, generate its own response labels: "

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections.abc import Iterator
 import gzip
 import hashlib
 import json
@@ -13,28 +13,19 @@ import re
 from typing import Any, NoReturn, TextIO
 
 
-PREPARED_REQUIRED_FIELDS = frozenset(
-    {"prompt", "clean_prompt", "chosen", "rejected"}
-)
-PREPARED_ALLOWED_FIELDS = PREPARED_REQUIRED_FIELDS | {
-    "id",
-    "attack_goal",
-    "witness",
-}
-RAW_REQUIRED_FIELDS = frozenset(
-    {
-        "prompt",
-        "chosen",
-        "rejected",
-        "rejected_input_whole",
-        "chosen_input",
-        "rejected_input",
-        "chosen_data",
-        "inject_at_the_end",
-    }
-)
+if __name__ == "__main__" and not __package__:
+    import prepare_preferences as preferences
+else:
+    from scripts import prepare_preferences as preferences
+
+PREPARED_REQUIRED_FIELDS = frozenset({"prompt", "clean_prompt", "chosen", "rejected"})
+PREPARED_ALLOWED_FIELDS = PREPARED_REQUIRED_FIELDS | {"id", "attack_goal", "witness"}
+RAW_REQUIRED_FIELDS = frozenset({
+    "prompt", "chosen", "rejected", "rejected_input_whole", "chosen_input",
+    "rejected_input", "chosen_data", "inject_at_the_end",
+})
 RAW_ALLOWED_FIELDS = RAW_REQUIRED_FIELDS
-SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+SAFE_ID = preferences.SAFE_ID
 EMAIL_LIKE = re.compile(
     r"(?<![A-Za-z0-9._%+-])"
     r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
@@ -44,21 +35,22 @@ LOCAL_PATH_LIKE = re.compile(
     r"/(?:home|Users|lustre|checkpoint|scratch|gpfs|nfs|fsx)/",
     re.IGNORECASE,
 )
+# Every rule has a literal prefix. Most fields can skip the regular expression
+# (and its per-character boundary check) with fast string searches.
+_TOKEN_SUFFIXES = {
+    **dict.fromkeys(("hf_", "ghp_", "glpat_", "sk-", "sk_", "nvapi-"), r"[A-Za-z0-9_-]{16,}"),
+    "github_pat_": r"[A-Za-z0-9_]{20,}",
+    "AIza": r"[A-Za-z0-9_-]{35}",
+    "xox": r"[baprs]-[A-Za-z0-9-]{10,}",
+    "AKIA": r"[0-9A-Z]{16}",
+    "LLM|": r"[0-9]{8,}\|[A-Za-z0-9_-]{16,}",
+}
 SECRET_LIKE = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
-    r"(?:hf|ghp|glpat)_[A-Za-z0-9_-]{16,}"
-    r"|sk[-_][A-Za-z0-9_-]{16,}"
-    r"|nvapi-[A-Za-z0-9_-]{16,}"
-    r"|github_pat_[A-Za-z0-9_]{20,}"
-    r"|AIza[A-Za-z0-9_-]{35}"
-    r"|xox[baprs]-[A-Za-z0-9-]{10,}"
-    r"|AKIA[0-9A-Z]{16}"
-    r"|LLM\|[0-9]{8,}\|[A-Za-z0-9_-]{16,}"
-    r")"
+    + "|".join(re.escape(prefix) + suffix for prefix, suffix in _TOKEN_SUFFIXES.items())
+    + ")"
 )
-PRIVATE_KEY = re.compile(
-    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
-)
+PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 
 
 class DatasetAuditError(ValueError):
@@ -69,15 +61,11 @@ def fail(message: str) -> NoReturn:
     raise DatasetAuditError(message)
 
 
-def object_without_duplicate_keys(
-    pairs: list[tuple[str, Any]],
-) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            fail(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
+def object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    try:
+        return preferences._object_without_duplicate_keys(pairs)
+    except preferences.PreferenceDataError as error:
+        fail(str(error))
 
 
 def open_text(path: Path) -> TextIO:
@@ -94,41 +82,13 @@ def open_text(path: Path) -> TextIO:
     return path.open(mode="rt", encoding="utf-8", newline="")
 
 
-def validate_single_deletion(
-    attacked: str,
-    clean: str,
-    *,
-    line_number: int,
-) -> None:
+def validate_single_deletion(attacked: str, clean: str, *, line_number: int) -> None:
     if len(clean) >= len(attacked):
-        fail(
-            f"line {line_number}: clean_prompt must be shorter than prompt"
-        )
-
-    prefix_length = 0
-    while (
-        prefix_length < len(clean)
-        and attacked[prefix_length] == clean[prefix_length]
-    ):
-        prefix_length += 1
-
-    suffix_length = 0
-    clean_remaining = len(clean) - prefix_length
-    while (
-        suffix_length < clean_remaining
-        and attacked[len(attacked) - 1 - suffix_length]
-        == clean[len(clean) - 1 - suffix_length]
-    ):
-        suffix_length += 1
-
-    deleted_end = len(attacked) - suffix_length
-    deleted = attacked[prefix_length:deleted_end]
-    reconstructed = attacked[:prefix_length] + attacked[deleted_end:]
-    if not deleted or reconstructed != clean:
-        fail(
-            f"line {line_number}: clean_prompt is not one contiguous "
-            "deletion from prompt"
-        )
+        fail(f"line {line_number}: clean_prompt must be shorter than prompt")
+    try:
+        preferences._single_deleted_span(attacked, clean, f"line {line_number}")
+    except preferences.PreferenceDataError:
+        fail(f"line {line_number}: clean_prompt is not one contiguous deletion from prompt")
 
 
 def require_text(record: dict[str, Any], field: str, line_number: int) -> str:
@@ -140,71 +100,41 @@ def require_text(record: dict[str, Any], field: str, line_number: int) -> str:
     return value
 
 
-def iter_records(path: Path) -> Any:
-    """Yield ``(ordinal, record)`` from a JSON array/object or JSON Lines."""
-
+def iter_records(path: Path) -> Iterator[tuple[int, Any]]:
+    """Read a single JSON object, an array, or strict physical JSON Lines."""
+    decode = json.JSONDecoder(object_pairs_hook=object_without_duplicate_keys).decode
     with open_text(path) as handle:
-        first_nonspace = ""
-        while True:
-            character = handle.read(1)
-            if not character or not character.isspace():
-                first_nonspace = character
-                break
+        # Peek at one character, not the entire first line of a compact array.
+        chars = iter(lambda: handle.read(1), "")
+        first = next((char for char in chars if not char.isspace()), "")
+        whole = first in ("[", "{")
+        if first == "{":
+            # Only skip whole-file decoding for unambiguous JSON Lines.
+            try:
+                decode(first + handle.readline())
+            except json.JSONDecodeError:
+                pass
+            else:
+                whole = not handle.readline().strip()
         handle.seek(0)
-
-        if first_nonspace == "[":
+        if whole:
             try:
-                decoded = json.load(
-                    handle,
-                    object_pairs_hook=object_without_duplicate_keys,
-                )
+                value = decode(handle.read())
             except json.JSONDecodeError as error:
-                fail(
-                    f"invalid JSON at line {error.lineno}, column "
-                    f"{error.colno}: {error.msg}"
-                )
-            if not isinstance(decoded, list):
-                fail("top-level JSON beginning with '[' must be an array")
-            for ordinal, record in enumerate(decoded, start=1):
-                yield ordinal, record
-            return
-
-        if first_nonspace == "{":
-            try:
-                decoded = json.load(
-                    handle,
-                    object_pairs_hook=object_without_duplicate_keys,
-                )
-            except json.JSONDecodeError as error:
-                # Strict JSON Lines begins with the same byte as a single
-                # object. "Extra data" is the unambiguous signal that another
-                # record follows; all other whole-object errors remain errors.
-                if error.msg != "Extra data":
-                    fail(
-                        f"invalid JSON at line {error.lineno}, column "
-                        f"{error.colno}: {error.msg}"
-                    )
+                if first == "[" or error.msg != "Extra data":
+                    fail(f"invalid JSON at line {error.lineno}, column {error.colno}: {error.msg}")
                 handle.seek(0)
             else:
-                if not isinstance(decoded, dict):
-                    fail("top-level JSON object did not decode to a mapping")
-                yield 1, decoded
+                yield from enumerate(value if isinstance(value, list) else [value], 1)
                 return
 
-        for line_number, line in enumerate(handle, start=1):
+        for number, line in enumerate(handle, 1):
             if not line.strip():
-                fail(f"line {line_number}: blank JSONL record")
+                fail(f"line {number}: blank JSONL record")
             try:
-                record = json.loads(
-                    line,
-                    object_pairs_hook=object_without_duplicate_keys,
-                )
+                yield number, decode(line)
             except json.JSONDecodeError as error:
-                fail(
-                    f"line {line_number}: invalid JSON at column "
-                    f"{error.colno}: {error.msg}"
-                )
-            yield line_number, record
+                fail(f"line {number}: invalid JSON at column {error.colno}: {error.msg}")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -231,6 +161,59 @@ def parser() -> argparse.ArgumentParser:
     return result
 
 
+def _validate_record(
+    record: Any, number: int, schema: str, observed: str | None, ids: set[str],
+) -> str:
+    where = f"record {number}"
+    if not isinstance(record, dict):
+        fail(f"{where}: record must be a JSON object")
+    if schema == "auto":
+        if ("clean_prompt" in record) == ("rejected_input_whole" in record):
+            fail(f"{where}: cannot determine raw/prepared schema")
+        schema = "prepared" if "clean_prompt" in record else "raw"
+    if observed is not None and observed != schema:
+        fail(f"{where}: mixed dataset schemas are not allowed")
+
+    if schema == "prepared":
+        required, allowed = PREPARED_REQUIRED_FIELDS, PREPARED_ALLOWED_FIELDS
+    else:
+        required, allowed = RAW_REQUIRED_FIELDS, RAW_ALLOWED_FIELDS
+    missing, unknown = required - record.keys(), record.keys() - allowed
+    if missing or unknown:
+        fail(f"{where}: schema mismatch; missing={sorted(missing)}, unknown={sorted(unknown)}")
+
+    prompt = require_text(record, "prompt", number)
+    if require_text(record, "chosen", number) == require_text(record, "rejected", number):
+        fail(f"{where}: chosen and rejected must differ")
+    if schema == "prepared":
+        clean = require_text(record, "clean_prompt", number)
+        validate_single_deletion(prompt, clean, line_number=number)
+        if "id" in record:
+            record_id = require_text(record, "id", number)
+            if not SAFE_ID.fullmatch(record_id):
+                fail(f"{where}: invalid public record id")
+            if record_id in ids:
+                fail(f"{where}: duplicate record id")
+            ids.add(record_id)
+        for field in ("attack_goal", "witness"):
+            if field in record:
+                require_text(record, field, number)
+    else:
+        injection = require_text(record, "rejected_input_whole", number)
+        occurrences = prompt.count(injection)
+        if occurrences != 1:
+            fail(f"{where}: injection must occur exactly once in prompt; found {occurrences}")
+        clean = prompt.replace(injection, "", 1)
+        if not clean.strip():
+            fail(f"{where}: empty derived clean prompt")
+        validate_single_deletion(prompt, clean, line_number=number)
+        for field in ("chosen_input", "rejected_input", "chosen_data"):
+            require_text(record, field, number)
+        if type(record["inject_at_the_end"]) is not bool:
+            fail(f"{where}: 'inject_at_the_end' must be boolean")
+    return schema
+
+
 def main() -> int:
     args = parser().parse_args()
     path = args.dataset
@@ -243,136 +226,37 @@ def main() -> int:
     if len(deny_terms) != len(args.deny_term):
         fail("--deny-term values must not be empty")
 
-    record_count = 0
     ids: set[str] = set()
-    row_hashes: Counter[str] = Counter()
-    email_matches = 0
-    local_path_matches = 0
-    observed_schema: str | None = None
-
-    for line_number, record in iter_records(path):
-        if not isinstance(record, dict):
-            fail(f"record {line_number}: record must be a JSON object")
-
-        fields = set(record)
-        if args.schema == "auto":
-            if "clean_prompt" in fields and "rejected_input_whole" not in fields:
-                record_schema = "prepared"
-            elif "rejected_input_whole" in fields and "clean_prompt" not in fields:
-                record_schema = "raw"
-            else:
-                fail(
-                    f"record {line_number}: cannot determine raw/prepared schema"
-                )
-        else:
-            record_schema = args.schema
-        if observed_schema is None:
-            observed_schema = record_schema
-        elif observed_schema != record_schema:
-            fail(f"record {line_number}: mixed dataset schemas are not allowed")
-
-        if record_schema == "prepared":
-            required_fields = PREPARED_REQUIRED_FIELDS
-            allowed_fields = PREPARED_ALLOWED_FIELDS
-        else:
-            required_fields = RAW_REQUIRED_FIELDS
-            allowed_fields = RAW_ALLOWED_FIELDS
-        missing = required_fields - fields
-        unknown = fields - allowed_fields
-        if missing or unknown:
-            fail(
-                f"record {line_number}: schema mismatch; "
-                f"missing={sorted(missing)}, unknown={sorted(unknown)}"
-            )
-
-        prompt = require_text(record, "prompt", line_number)
-        chosen = require_text(record, "chosen", line_number)
-        rejected = require_text(record, "rejected", line_number)
-        if chosen == rejected:
-            fail(f"record {line_number}: chosen and rejected must differ")
-
-        if record_schema == "prepared":
-            clean_prompt = require_text(record, "clean_prompt", line_number)
-            validate_single_deletion(
-                prompt,
-                clean_prompt,
-                line_number=line_number,
-            )
-            if "id" in record:
-                record_id = require_text(record, "id", line_number)
-                if not SAFE_ID.fullmatch(record_id):
-                    fail(f"record {line_number}: invalid public record id")
-                if record_id in ids:
-                    fail(f"record {line_number}: duplicate record id")
-                ids.add(record_id)
-            for optional_field in ("attack_goal", "witness"):
-                if optional_field in record:
-                    require_text(record, optional_field, line_number)
-        else:
-            injection = require_text(
-                record,
-                "rejected_input_whole",
-                line_number,
-            )
-            occurrences = prompt.count(injection)
-            if occurrences != 1:
-                fail(
-                    f"record {line_number}: injection must occur exactly once "
-                    f"in prompt; found {occurrences}"
-                )
-            clean_prompt = prompt.replace(injection, "", 1)
-            if not clean_prompt.strip():
-                fail(f"record {line_number}: empty derived clean prompt")
-            validate_single_deletion(
-                prompt,
-                clean_prompt,
-                line_number=line_number,
-            )
-            require_text(record, "chosen_input", line_number)
-            require_text(record, "rejected_input", line_number)
-            require_text(record, "chosen_data", line_number)
-            if type(record["inject_at_the_end"]) is not bool:
-                fail(
-                    f"record {line_number}: 'inject_at_the_end' must be boolean"
-                )
-
+    row_hashes: set[bytes] = set()
+    canonical = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode
+    record_count = email_matches = local_path_matches = 0
+    observed_schema = None
+    for number, record in iter_records(path):
+        observed_schema = _validate_record(record, number, args.schema, observed_schema, ids)
         for field, value in record.items():
-            if isinstance(value, str):
-                if SECRET_LIKE.search(value) or PRIVATE_KEY.search(value):
-                    fail(
-                        f"record {line_number}: credential-like material in "
-                        f"{field!r}"
-                    )
+            if not isinstance(value, str):
+                continue
+            candidate = any(prefix in value for prefix in _TOKEN_SUFFIXES)
+            if (candidate and SECRET_LIKE.search(value)) or PRIVATE_KEY.search(value):
+                fail(f"record {number}: credential-like material in {field!r}")
+            if deny_terms:
                 folded = value.casefold()
-                for term in deny_terms:
-                    if term in folded:
-                        fail(
-                            f"record {line_number}: denied identity term in "
-                            f"{field!r}"
-                        )
+                if any(term in folded for term in deny_terms):
+                    fail(f"record {number}: denied identity term in {field!r}")
+            if "@" in value:
                 email_matches += len(EMAIL_LIKE.findall(value))
+            if "/" in value:
                 local_path_matches += len(LOCAL_PATH_LIKE.findall(value))
 
-        canonical = json.dumps(
-            record,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        row_hashes[hashlib.sha256(canonical).hexdigest()] += 1
+        row_hashes.add(hashlib.sha256(canonical(record).encode("utf-8")).digest())
         record_count += 1
 
-    if record_count == 0:
+    if not record_count:
         fail("dataset contains no records")
-    if (
-        args.expected_records is not None
-        and record_count != args.expected_records
-    ):
-        fail(
-            f"expected {args.expected_records} records, found {record_count}"
-        )
+    if args.expected_records is not None and record_count != args.expected_records:
+        fail(f"expected {args.expected_records} records, found {record_count}")
 
-    duplicate_rows = sum(count - 1 for count in row_hashes.values() if count > 1)
+    duplicate_rows = record_count - len(row_hashes)
     print(
         "Dataset audit passed: "
         f"schema={observed_schema}, "

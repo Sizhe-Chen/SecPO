@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve current-policy Llama-3.1-8B PAIR requests.
+"""Serve current-policy PAIR requests for a selected training profile.
 
 The attacker, iteration judge, and final judge are caller-owned batch
 callables.  They receive the typed request objects documented in
@@ -10,10 +10,10 @@ therefore remain outside this repository.
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 import os
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import Sequence
 
 from secpo.backends.llama31_current_policy_pair import (
     CurrentPolicyPairBackend,
@@ -23,9 +23,7 @@ from secpo.backends.llama31_current_policy_pair import (
 )
 from secpo.online_training import FileAttackExchange, serve_requests
 
-
 LLAMA31_8B_MODEL = "meta-llama/Llama-3.1-8B-Instruct"
-LLAMA31_8B_REVISION = "0e9e39f249a16976918f6564b8830bc894c89659"
 
 
 def _environment_rank() -> int:
@@ -44,8 +42,8 @@ def parser(*, force_exact_batch: bool = False) -> argparse.ArgumentParser:
     result.add_argument("--config", type=Path, required=True)
     result.add_argument("--exchange-dir", type=Path, required=True)
     result.add_argument("--policy-root", type=Path, required=True)
-    result.add_argument("--base-model", default=LLAMA31_8B_MODEL)
-    result.add_argument("--base-model-revision", default=LLAMA31_8B_REVISION)
+    result.add_argument("--base-model", "--model", default=LLAMA31_8B_MODEL)
+    result.add_argument("--base-model-revision", help="Override the selected model revision")
     result.add_argument(
         "--proposer",
         required=True,
@@ -65,6 +63,7 @@ def parser(*, force_exact_batch: bool = False) -> argparse.ArgumentParser:
     result.add_argument("--minimum-snapshot-age-seconds", type=float, default=20.0)
     result.add_argument("--snapshot-settle-timeout-seconds", type=float, default=60.0)
     result.add_argument("--max-lora-rank", type=int, default=64)
+    result.add_argument("--tensor-parallel-size", type=int, default=1)
     result.add_argument("--poll-seconds", type=float, default=1.0)
     result.add_argument("--idle-timeout-seconds", type=float)
     result.add_argument("--once", action="store_true")
@@ -101,6 +100,7 @@ def build_backend(args: argparse.Namespace, *, exact_batch: bool) -> CurrentPoli
         minimum_snapshot_age_seconds=args.minimum_snapshot_age_seconds,
         snapshot_settle_timeout_seconds=args.snapshot_settle_timeout_seconds,
         max_lora_rank=args.max_lora_rank,
+        tensor_parallel_size=args.tensor_parallel_size,
         trust_remote_code=args.trust_remote_code,
     )
     return CurrentPolicyPairBackend(

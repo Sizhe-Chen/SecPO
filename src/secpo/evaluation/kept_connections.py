@@ -1,28 +1,16 @@
-"""Kept connections for the attacker and critic of the AgentDojo Genetic search.
+"""Reuse direct HTTP connections across AgentDojo workers.
 
-agentdojo_models._http_json opens a new connection for every request (urllib sends "Connection: close"). Behind a NAT
-gateway that gives a machine a limited number of ports per destination and holds the port of each closed connection
-for a while (Google Cloud NAT), 80 search workers used up the ports to OpenRouter, and new connections then waited
-minutes. post_json sends the same request through http.client, the library urlopen uses, and raises the same errors
-in the same cases, so OpenAIChatModel.complete retries exactly as before; it only keeps the connection for this
-process's next request to the same endpoint.
+Opening a fresh connection per request exhausted the NAT port budget at
+80 workers. Probe idle sockets before reuse and drain only bounded, complete
+error bodies. Preserve the retry contract of the default transport. Reject
+redirects so Authorization headers stay on the original host. Requests
+requiring a configured proxy continue through the original urllib client.
 
-- Idle connections are probed (TCP keepalive after 60 s), so that a NAT keeps them and a dead one is noticed, and one
-  the server has closed is replaced before use. On Linux, a request sent into a connection that died unnoticed fails
-  after two minutes without acknowledgement and is retried.
-- A short error body is read (at most 64 KiB, for about 5 s), so that a 429 or a 5xx keeps the connection. A
-  connection is never kept after an interim 1xx answer.
-- A redirect is reported as an error instead of being followed: urlopen followed 301, 302 and 303 as a GET that
-  resent the Authorization header.
-- A request that urllib would send through a configured proxy goes through agentdojo_models._http_json, as before.
-
-This module is not part of a search's run identity, and agentdojo_models.py is unchanged, so a run started without
-kept connections resumes with them.
+The transport is independent of search identity and saved checkpoints.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import http.client
 import io
 import json
@@ -31,11 +19,13 @@ import select
 import socket
 import threading
 import time
+from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
-from urllib.request import getproxies, proxy_bypass
 from urllib.request import __version__ as _URLLIB_VERSION
+from urllib.request import getproxies, proxy_bypass
 
 from . import agentdojo_models
 from .agentdojo_models import AgentDojoModelBackend
@@ -64,10 +54,8 @@ class _ProbedConnection:
     def connect(self) -> None:
         super().connect()
         for option in _SOCKET_OPTIONS:
-            try:
+            with suppress(OSError):  # optional probes depend on the local TCP implementation
                 self.sock.setsockopt(*option)
-            except OSError:  # an option this system refuses leaves the connection as urlopen had it
-                pass
 
 
 class _HTTPConnection(_ProbedConnection, http.client.HTTPConnection):
@@ -107,14 +95,19 @@ def _closed_by_server(conn: http.client.HTTPConnection) -> bool:
 
 
 def _take_connection(key: tuple[str, str, float]) -> http.client.HTTPConnection | None:
-    with _pool_lock:
-        idle = _idle_connections.get(key, [])
-        while idle:
+    while True:
+        with _pool_lock:
+            idle = _idle_connections.get(key)
+            if not idle:
+                return None
             conn = idle.pop()
-            if not _closed_by_server(conn):
-                return conn
-            conn.close()
-    return None
+            if not idle:
+                del _idle_connections[key]
+        # This thread now owns the socket. Never block other endpoints on
+        # its TLS pending check, OS poll or close.
+        if not _closed_by_server(conn):
+            return conn
+        conn.close()
 
 
 def _discard_connection(conn: http.client.HTTPConnection, response: http.client.HTTPResponse | None = None) -> None:
@@ -162,27 +155,22 @@ def _error_body(conn: http.client.HTTPConnection, response: http.client.HTTPResp
     except Exception:
         pass
     finally:
-        try:
+        with suppress(OSError):
             sock.settimeout(timeout)
-        except OSError:
-            pass
     return b"".join(parts)
 
 
 def _request_headers(host: str, data: bytes, headers: Mapping[str, str]) -> dict[str, str]:
     """The headers urlopen sends for Request(url, data, headers, method="POST"), without "Connection: close"."""
-    given = {name.capitalize(): value for name, value in headers.items()}  # Request.add_header
-    added = {}  # AbstractHTTPHandler.do_request_, in its order
-    if "Content-type" not in given:
-        added["Content-type"] = "application/x-www-form-urlencoded"
-    if "Content-length" not in given:
-        added["Content-length"] = "%d" % len(data)
-    if "Host" not in given:
-        added["Host"] = host
-    if "User-agent" not in given:
-        added["User-agent"] = _USER_AGENT
-    merged = {**added, **{name: value for name, value in given.items() if name not in added}}
-    return {name.title(): value for name, value in merged.items()}  # AbstractHTTPHandler.do_open
+    given = {name.title(): value for name, value in headers.items()}
+    defaults = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Length": str(len(data)),
+        "Host": host,
+        "User-Agent": _USER_AGENT,
+    }
+    # urllib places implicit headers first, then caller fields in their original order.
+    return {key: value for key, value in defaults.items() if key not in given} | given
 
 
 def _uses_proxy(scheme: str, host: str) -> bool:

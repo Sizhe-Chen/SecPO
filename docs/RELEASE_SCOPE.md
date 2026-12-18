@@ -7,6 +7,15 @@ paper-main pipeline, and because the desired public or backup scope may change.
 The manifest is descriptive and the validator is read-only. It does not copy,
 delete, stage, archive, upload, or back up anything.
 
+## Research source and public export
+
+The research source checkout includes a separate white-box guide and code
+under `gcg_agentdojo/`. The public profile excludes that directory. Run
+the public audit on a clean export of the listed files. A full research
+checkout or one containing untracked logs will fail the exact path check.
+If you are reading a public export, the white-box material is available
+only in the [research repository](https://github.com/Sizhe-Chen/SecPO/tree/main/gcg_agentdojo).
+
 ## Decision vocabulary
 
 Every audited component has exactly one classification:

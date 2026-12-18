@@ -1,5 +1,9 @@
 # Training SecPO
 
+See [Train a SecPO adapter](../src/secpo/README.md) for current model
+selection, offline and online recipes, hosted training and merging.
+The following directions preserve the original Llama and Qwen3.6 settings.
+
 Run commands from the repository root. The released training launchers cover
 Llama-3.1-8B online SecPO and Qwen3.6-27B offline SecPO.
 

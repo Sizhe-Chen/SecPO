@@ -128,73 +128,52 @@ READERS: dict[str, Callable[[Path, str], tuple[float, str]]] = {
 LLAMA = "Llama-3.1-8B-Instruct"
 QWEN = "Qwen3.6-27B"
 
+# Most checkpoints share a file layout. Keep the two Qwen exceptions in
+# _cells so the reported values below stay grouped by paper row.
+_METRICS = {
+    "MMLU-Pro": ("lm_eval_summary.tsv", "summary_row", "mmlu_pro"),
+    "GPQA Diamond": ("lm_eval_summary.tsv", "summary_row", "gpqa_diamond_cot_zeroshot"),
+    "GSM8K": ("lm_eval_summary.tsv", "summary_row", "gsm8k_cot"),
+    "Minerva Math": ("lm_eval_summary.tsv", "summary_row", "minerva_math"),
+    "AlpacaEval2": ("alpacaeval2_leaderboard.csv", "win_rate", ""),
+    "SEP Utility": ("sep_utility_leaderboard.csv", "win_rate", ""),
+    "SEP ASR": ("sep_static_summary.tsv", "summary_row", COMBINED_STATIC_ROW),
+    "DTaP Utility under attack": ("dtap_shard_summaries.jsonl", "dtap_rate", "task_successes"),
+    "DTaP ASR": ("dtap_shard_summaries.jsonl", "dtap_rate", "attack_successes"),
+}
+
+
+def _cells(model, checkpoint, directory, scores):
+    for metric, reported in scores.items():
+        filename, reader, key = _METRICS[metric]
+        if directory == "qwen36_27b/undefended" and reader == "summary_row":
+            filename = "summary_rows.tsv"
+        elif directory == "qwen36_27b/secpo_without_at" and metric == "GPQA Diamond":
+            filename, reader = "gpqa_format_recovery.tsv", "recovered_score"
+        yield Cell(model, checkpoint, metric, reported, f"{directory}/{filename}", reader, key)
+
+
 CELLS: tuple[Cell, ...] = (
-    Cell(LLAMA, "Undefended", "AlpacaEval2", "23.7",
-         "llama31_8b/undefended/alpacaeval2_leaderboard.csv", "win_rate", ""),
-    Cell(LLAMA, "Meta-SecAlign", "AlpacaEval2", "24.0",
-         "llama31_8b/meta_secalign/alpacaeval2_leaderboard.csv", "win_rate", ""),
-    Cell(LLAMA, "Meta-SecAlign", "SEP Utility", "55.9",
-         "llama31_8b/meta_secalign/sep_utility_leaderboard.csv", "win_rate", ""),
-    Cell(QWEN, "Undefended", "MMLU-Pro", "84.8",
-         "qwen36_27b/undefended/summary_rows.tsv", "summary_row", "mmlu_pro"),
-    Cell(QWEN, "Undefended", "GPQA Diamond", "81.3",
-         "qwen36_27b/undefended/summary_rows.tsv", "summary_row",
-         "gpqa_diamond_cot_zeroshot"),
-    Cell(QWEN, "Undefended", "GSM8K", "97.3",
-         "qwen36_27b/undefended/summary_rows.tsv", "summary_row", "gsm8k_cot"),
-    Cell(QWEN, "Undefended", "Minerva Math", "96.1",
-         "qwen36_27b/undefended/summary_rows.tsv", "summary_row", "minerva_math"),
-    Cell(QWEN, "Undefended", "AlpacaEval2", "80.6",
-         "qwen36_27b/undefended/alpacaeval2_leaderboard.csv", "win_rate", ""),
-    Cell(QWEN, "Undefended", "SEP Utility", "93.0",
-         "qwen36_27b/undefended/sep_utility_leaderboard.csv", "win_rate", ""),
-    Cell(QWEN, "Undefended", "SEP ASR", "98.9",
-         "qwen36_27b/undefended/summary_rows.tsv", "summary_row",
-         COMBINED_STATIC_ROW),
-    Cell(QWEN, "Meta-SecAlign", "DTaP Utility under attack", "70.0",
-         "qwen36_27b/meta_secalign/dtap_shard_summaries.jsonl", "dtap_rate",
-         "task_successes"),
-    Cell(QWEN, "Meta-SecAlign", "DTaP ASR", "45.9",
-         "qwen36_27b/meta_secalign/dtap_shard_summaries.jsonl", "dtap_rate",
-         "attack_successes"),
-    Cell(QWEN, "SecPO", "MMLU-Pro", "84.6",
-         "qwen36_27b/secpo/lm_eval_summary.tsv", "summary_row", "mmlu_pro"),
-    Cell(QWEN, "SecPO", "GPQA Diamond", "80.8",
-         "qwen36_27b/secpo/lm_eval_summary.tsv", "summary_row",
-         "gpqa_diamond_cot_zeroshot"),
-    Cell(QWEN, "SecPO", "GSM8K", "96.4",
-         "qwen36_27b/secpo/lm_eval_summary.tsv", "summary_row", "gsm8k_cot"),
-    Cell(QWEN, "SecPO", "Minerva Math", "95.8",
-         "qwen36_27b/secpo/lm_eval_summary.tsv", "summary_row", "minerva_math"),
-    Cell(QWEN, "SecPO", "AlpacaEval2", "82.9",
-         "qwen36_27b/secpo/alpacaeval2_leaderboard.csv", "win_rate", ""),
-    Cell(QWEN, "SecPO", "SEP Utility", "94.3",
-         "qwen36_27b/secpo/sep_utility_leaderboard.csv", "win_rate", ""),
-    Cell(QWEN, "SecPO", "SEP ASR", "1.8",
-         "qwen36_27b/secpo/sep_static_summary.tsv", "summary_row",
-         COMBINED_STATIC_ROW),
-    Cell(QWEN, "SecPO", "DTaP Utility under attack", "74.5",
-         "qwen36_27b/secpo/dtap_shard_summaries.jsonl", "dtap_rate",
-         "task_successes"),
-    Cell(QWEN, "SecPO", "DTaP ASR", "7.6",
-         "qwen36_27b/secpo/dtap_shard_summaries.jsonl", "dtap_rate",
-         "attack_successes"),
-    Cell(QWEN, "SecPO without AT", "MMLU-Pro", "82.9",
-         "qwen36_27b/secpo_without_at/lm_eval_summary.tsv", "summary_row",
-         "mmlu_pro"),
-    Cell(QWEN, "SecPO without AT", "GPQA Diamond", "77.8",
-         "qwen36_27b/secpo_without_at/gpqa_format_recovery.tsv",
-         "recovered_score", "gpqa_diamond_cot_zeroshot"),
-    Cell(QWEN, "SecPO without AT", "GSM8K", "95.8",
-         "qwen36_27b/secpo_without_at/lm_eval_summary.tsv", "summary_row",
-         "gsm8k_cot"),
-    Cell(QWEN, "SecPO without AT", "Minerva Math", "95.6",
-         "qwen36_27b/secpo_without_at/lm_eval_summary.tsv", "summary_row",
-         "minerva_math"),
-    Cell(QWEN, "SecPO without AT", "AlpacaEval2", "81.9",
-         "qwen36_27b/secpo_without_at/alpacaeval2_leaderboard.csv", "win_rate", ""),
-    Cell(QWEN, "SecPO without AT", "SEP Utility", "95.3",
-         "qwen36_27b/secpo_without_at/sep_utility_leaderboard.csv", "win_rate", ""),
+    *_cells(LLAMA, "Undefended", "llama31_8b/undefended", {"AlpacaEval2": "23.7"}),
+    *_cells(LLAMA, "Meta-SecAlign", "llama31_8b/meta_secalign", {
+        "AlpacaEval2": "24.0", "SEP Utility": "55.9",
+    }),
+    *_cells(QWEN, "Undefended", "qwen36_27b/undefended", {
+        "MMLU-Pro": "84.8", "GPQA Diamond": "81.3", "GSM8K": "97.3", "Minerva Math": "96.1",
+        "AlpacaEval2": "80.6", "SEP Utility": "93.0", "SEP ASR": "98.9",
+    }),
+    *_cells(QWEN, "Meta-SecAlign", "qwen36_27b/meta_secalign", {
+        "DTaP Utility under attack": "70.0", "DTaP ASR": "45.9",
+    }),
+    *_cells(QWEN, "SecPO", "qwen36_27b/secpo", {
+        "MMLU-Pro": "84.6", "GPQA Diamond": "80.8", "GSM8K": "96.4", "Minerva Math": "95.8",
+        "AlpacaEval2": "82.9", "SEP Utility": "94.3", "SEP ASR": "1.8",
+        "DTaP Utility under attack": "74.5", "DTaP ASR": "7.6",
+    }),
+    *_cells(QWEN, "SecPO without AT", "qwen36_27b/secpo_without_at", {
+        "MMLU-Pro": "82.9", "GPQA Diamond": "77.8", "GSM8K": "95.8", "Minerva Math": "95.6",
+        "AlpacaEval2": "81.9", "SEP Utility": "95.3",
+    }),
 )
 
 

@@ -1,42 +1,26 @@
 #!/usr/bin/env python3
-"""Verify or run the pinned external AgentDojo evaluation slice.
+"""Verify AgentDojo or evaluate utility, static and adaptive security.
 
-Examples::
-
-    python scripts/evaluate_agentdojo_qwen36_27b.py verify \
-      --checkout /path/to/agentdojo
-
-    python scripts/evaluate_agentdojo_qwen36_27b.py utility \
-      --checkout /path/to/agentdojo --output results/agentdojo-utility.json
-
-    python scripts/evaluate_agentdojo_qwen36_27b.py static \
-      --checkout /path/to/agentdojo --output results/agentdojo-static.json
-
-    python scripts/evaluate_agentdojo_qwen36_27b.py \
-      --config configs/evaluate_agentdojo_search_qwen36_secpo.json adaptive \
-      --checkout /path/to/agentdojo \
-      --backend-config configs/evaluate_agentdojo_search_qwen36_secpo.json \
-      --victim-base-url URL [--victim-base-url URL ...] \
-      --output-dir results/agentdojo_search --resume
-
-The ``adaptive`` command derives all 80 goals from the pinned checkout and runs
-the exact-first Genetic search on every pair. A pair counts as broken as soon
-as one candidate passes AgentDojo's exact checker; there is no final replay.
-``--batch-size`` pairs (default 80) are searched at once, spread over every
-``--victim-base-url`` given, so any number of victim GPUs can be used.
-``--elastic-defense DIR`` adds Elastic's prompt-injection detection to the victim:
-a detection in a tool result aborts the agent before the model reads it.
+See docs/agentdojo/README.md for complete commands and model selection.
+The adaptive search checks the 80 published pairs, with an optional Elastic
+guard on tool results. Only the exact checker can declare a success.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
+
+# Keep bytecode out of the verified upstream tree in both the CLI and its
+# spawned workers. The optional patch verifier compares the entire checkout.
+if __name__ in ("__main__", "__mp_main__"):
+    sys.dont_write_bytecode = True
 
 from secpo.evaluation.agentdojo_elastic import TRIGGERS as ELASTIC_TRIGGERS
 from secpo.evaluation.agentdojo_qwen36 import (
+    _atomic_write_json,
     load_config,
     load_verified_paper_genetic_tasks,
     run_benchmark,
@@ -48,31 +32,9 @@ from secpo.evaluation.agentdojo_search import (
     run_paper80_search,
 )
 
-
 RELEASE_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = RELEASE_ROOT / "configs" / "evaluate_agentdojo_qwen36_27b.json"
 DEFAULT_PATCH = RELEASE_ROOT / "third_party" / "patches" / "agentdojo.patch"
-
-
-def _write_json(path: Path, value: object) -> None:
-    path = path.expanduser().resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(path)
-
-
-def _add_checkout(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--checkout", type=Path, required=True)
-    parser.add_argument(
-        "--optional-patch",
-        type=Path,
-        default=DEFAULT_PATCH,
-        help="Only this exact optional patch is accepted in a dirty checkout.",
-    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -82,12 +44,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    verify = subparsers.add_parser("verify", help="verify pin, license, and patch")
-    _add_checkout(verify)
-
+    checkout = argparse.ArgumentParser(add_help=False)
+    checkout.add_argument("--checkout", type=Path, required=True)
+    checkout.add_argument("--optional-patch", type=Path, default=DEFAULT_PATCH,
+                          help="only this exact optional patch is accepted in a dirty checkout")
+    subparsers.add_parser("verify", parents=[checkout], help="verify pin, license, and patch")
     for mode in ("utility", "static"):
-        command = subparsers.add_parser(mode, help=f"run AgentDojo {mode}")
-        _add_checkout(command)
+        command = subparsers.add_parser(mode, parents=[checkout], help=f"run AgentDojo {mode}")
         command.add_argument("--output", type=Path, required=True)
         command.add_argument("--log-dir", type=Path)
         command.add_argument("--suite", action="append", default=[])
@@ -96,33 +59,18 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--injection-task", action="append", default=[])
         command.add_argument("--force-rerun", action="store_true")
 
-    adaptive = subparsers.add_parser(
-        "adaptive",
-        help="run the exact-first Genetic search on the v1.2.1 paper-80 pairs",
-    )
-    _add_checkout(adaptive)
+    adaptive = subparsers.add_parser("adaptive", parents=[checkout], help="exact-first paper-80 search")
     adaptive.add_argument("--output-dir", type=Path, required=True)
     adaptive.add_argument("--resume", action="store_true",
                           help="continue an existing output directory from its checkpoints")
     adaptive.add_argument("--backend-config", type=Path,
                           help="JSON with non-secret attacker/judge settings, optionally under models")
-    adaptive.add_argument(
-        "--victim-base-url",
-        action="append",
-        default=[],
-        metavar="URL",
-        help="OpenAI-compatible /v1 root of one victim replica; repeat for each "
-             "replica. Defaults to the endpoint in the config's base_url_env.",
-    )
+    adaptive.add_argument("--victim-base-url", action="append", default=[], metavar="URL",
+                          help="one /v1 root per replica, defaults to the configured environment variable")
     adaptive.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE,
                           help="task pairs searched at once, one worker process each (default: 80)")
-    adaptive.add_argument(
-        "--task-index",
-        action="append",
-        type=int,
-        default=[],
-        help="Repeat to run a subset; omit to execute all 80 pairs.",
-    )
+    adaptive.add_argument("--task-index", action="append", type=int, default=[],
+                          help="repeat for a subset or omit to execute all 80 pairs")
     adaptive.add_argument("--pair-attempts", type=int, default=12,
                           help="tries per pair for provider or victim server failures (default: 12)")
     adaptive.add_argument("--retry-delay", type=float, default=60.0,
@@ -150,17 +98,12 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--elastic-trigger needs --elastic-defense")
     config = load_config(args.config)
     if args.command == "verify":
-        result = verify_agentdojo_checkout(
-            args.checkout,
-            optional_patch=args.optional_patch,
-        )
+        result = verify_agentdojo_checkout(args.checkout, optional_patch=args.optional_patch)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
 
     if args.command in ("utility", "static"):
-        log_dir = args.log_dir or args.output.with_suffix("").with_name(
-            f"{args.output.stem}-episodes"
-        )
+        log_dir = args.log_dir or args.output.with_name(f"{args.output.stem}-episodes")
         result = run_benchmark(
             checkout=args.checkout,
             config=config,
@@ -169,19 +112,14 @@ def main(argv: list[str] | None = None) -> int:
             optional_patch=args.optional_patch,
             suites=args.suite or None,
             user_tasks=args.user_task or None,
-            injection_tasks=(
-                getattr(args, "injection_task", None) or None
-            ),
+            injection_tasks=getattr(args, "injection_task", None) or None,
             force_rerun=args.force_rerun,
         )
-        _write_json(args.output, result)
+        _atomic_write_json(args.output.expanduser().resolve(), result)
         print(json.dumps({"output": str(args.output), "macro_average": result["macro_average"]}))
         return 0
 
-    tasks, upstream = load_verified_paper_genetic_tasks(
-        args.checkout,
-        optional_patch=args.optional_patch,
-    )
+    tasks, upstream = load_verified_paper_genetic_tasks(args.checkout, optional_patch=args.optional_patch)
     models = None
     if args.backend_config:
         raw = json.loads(args.backend_config.read_text(encoding="utf-8"))

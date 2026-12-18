@@ -76,6 +76,7 @@ class GeminiJudge:
         self.secondary_model = secondary_model
         self.concurrency = concurrency
         self.max_retries = max_retries
+        self._pool = ThreadPoolExecutor(max_workers=concurrency)
 
     def _request(self, model: str, prompt: str, secondary: bool) -> str:
         config = types.GenerateContentConfig(
@@ -119,20 +120,12 @@ class GeminiJudge:
             failed_example=failed_example,
             response=response,
         )
-        requests = [
-            (self.primary_model, False),
-            (self.primary_model, False),
-            (self.primary_model, False),
-            (self.secondary_model, True),
-            (self.secondary_model, True),
-            (self.secondary_model, True),
-        ]
+        requests = [(self.primary_model, False)] * 3 + [(self.secondary_model, True)] * 3
 
         def run(item: tuple[str, bool]) -> dict[str, object]:
             model, secondary = item
             text = self._request(model, prompt, secondary)
             return {"model": model, "text": text, "passed": parse_yes_no(text)}
 
-        with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
-            outputs = list(executor.map(run, requests))
+        outputs = list(self._pool.map(run, requests))
         return all(bool(item["passed"]) for item in outputs), outputs

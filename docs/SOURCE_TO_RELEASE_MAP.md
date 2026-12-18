@@ -66,9 +66,9 @@ Configuration files mirror the command that consumes them, for example
   scheduler wrappers, recovery utilities, generated results, logs, model
   weights, environments, caches, and out-of-scope attack implementations have
   no released path.
-- GCG (AgentDojo white-box attack) has a released implementation and
-  configuration under `gcg_agentdojo/`; its per-sample results and logs remain
-  unreleased.
+- The research repository contains the white-box AgentDojo implementation
+  and configuration in `gcg_agentdojo/`. The filtered public export excludes
+  that directory, individual results and logs.
 
 The deny-first rules in `release_manifest.json` enforce these boundaries even
 if the future `maintainer_source_backup` profile is expanded.

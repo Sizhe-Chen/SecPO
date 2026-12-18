@@ -9,14 +9,19 @@ append, and the same prompt-only left truncation from
 
 from __future__ import annotations
 
+import hashlib
+from array import array
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import hashlib
 from pathlib import Path
 from typing import Any
 
-from secpo.constants import IGNORE_INDEX
-from secpo.data import PreferenceExample, build_input_and_labels, load_preference_dataset
+from secpo.data import (
+    _batch_engine,
+    PreferenceExample,
+    load_preference_examples,
+    prompt_budget,
+)
 
 
 @dataclass(frozen=True)
@@ -66,37 +71,81 @@ class LoadedPreferences:
 
 
 def sha256_file(path: str | Path) -> str:
-    digest = hashlib.sha256()
     with Path(path).expanduser().open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def tokenize_text(tokenizer: Any, text: str) -> list[int]:
-    """Tokenize exactly like the GPU collator: no added special tokens."""
-
+    """Tokenize without adding special tokens. Always return a fresh list."""
+    if isinstance(tokenizer, TrainingTokens):
+        if text in tokenizer.ids:
+            return tokenizer.ids[text].tolist()
+        tokenizer = tokenizer.raw
     encoded = tokenizer(text, add_special_tokens=False)
-    input_ids = encoded["input_ids"] if isinstance(encoded, Mapping) else None
-    if (
-        not isinstance(input_ids, Sequence)
-        or isinstance(input_ids, (str, bytes))
-        or not input_ids
-        or any(type(token) is not int or token < 0 for token in input_ids)
+    ids = encoded.get("input_ids") if isinstance(encoded, Mapping) else None
+    if not isinstance(ids, Sequence) or isinstance(ids, (str, bytes)) or not ids or any(
+        type(token) is not int or token < 0 for token in ids
     ):
         raise TypeError("tokenizer must return a non-empty flat list of token ids")
-    return list(input_ids)
+    return list(ids)
+
+
+def _eos(tokenizer: Any) -> int:
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if type(eos) is not int:
+        raise ValueError("append_eos=True requires tokenizer.eos_token_id")
+    return eos
 
 
 def tokenize_response(tokenizer: Any, text: str, *, append_eos: bool) -> list[int]:
     tokens = tokenize_text(tokenizer, text)
     if append_eos:
-        eos = getattr(tokenizer, "eos_token_id", None)
-        if type(eos) is not int:
-            raise ValueError("append_eos=True requires tokenizer.eos_token_id")
+        eos = _eos(tokenizer.raw if isinstance(tokenizer, TrainingTokens) else tokenizer)
         if tokens[-1] != eos:
             tokens.append(eos)
     return tokens
+
+
+class TrainingTokens:
+    """Reuse raw preflight IDs for this run only, before EOS and truncation.
+
+    IDs from the Rust backend are unsigned 32-bit integers. Bound storage
+    even for larger corpora. Uncached text uses ordinary tokenization.
+    """
+
+    def __init__(self, tokenizer, capacity=128 << 20):
+        self.raw = tokenizer
+        self.ids: dict[str, array] = {}
+        self.remaining = capacity
+
+    def retain(self, text, encoding):
+        if self.remaining >= 4 * len(encoding) and text not in self.ids:
+            self.ids[text] = array("I", encoding.ids)
+            self.remaining -= 4 * len(encoding)
+
+
+def paired_lengths(tokenizer, examples, *, responses=False, append_eos=False):
+    """Yield paired lengths in order. Only training keeps the underlying IDs."""
+    cache = tokenizer if isinstance(tokenizer, TrainingTokens) else None
+    raw = cache.raw if cache else tokenizer
+    engine = _batch_engine(raw)
+    eos = _eos(raw) if append_eos else None
+    for start in range(0, len(examples), 256):
+        batch = examples[start:start + 256]
+        texts = [text for row in batch for text in (
+            (row.chosen, row.rejected) if responses else (row.prompt, row.clean_prompt)
+        )]
+        if engine is None:
+            lengths = [len(tokenize_response(raw, t, append_eos=append_eos)) for t in texts]
+        else:
+            encoded = engine.encode_batch_fast(texts, add_special_tokens=False)
+            if any(len(item) == 0 for item in encoded):
+                raise TypeError("tokenizer must return a non-empty flat list of token ids")
+            if cache:
+                for text, item in zip(texts, encoded, strict=True):
+                    cache.retain(text, item)
+            lengths = [len(item) + (append_eos and item.ids[-1] != eos) for item in encoded]
+        yield from zip(lengths[::2], lengths[1::2], strict=True)
 
 
 def load_preferences(
@@ -106,55 +155,41 @@ def load_preferences(
     max_prompt_length: int | None,
     sha256: str | None = None,
     expected_records: int | None = None,
+    prompt_lengths: list[tuple[int, int]] | None = None,
 ) -> LoadedPreferences:
-    """Load a prepared preference file and apply the GPU trainer's prompt filter.
-
-    Records whose attacked or clean prompt exceeds ``max_prompt_length`` are
-    dropped, exactly as ``secpo.training_cli`` does. The filter is the same for
-    both objectives, so SecPO and DPO runs train on the same records.
-    """
-
+    """Verify and filter a dataset. Preflight can collect lengths as we go."""
     if sha256 is not None and sha256_file(path) != sha256:
         raise ValueError(f"SHA-256 of {path} does not match data_sha256")
-    dataset = load_preference_dataset(path)
-    if expected_records is not None and len(dataset) != expected_records:
-        raise ValueError(
-            f"{path} contains {len(dataset)} records; expected exactly {expected_records}"
-        )
-    examples: list[PreferenceExample] = []
-    indices: list[int] = []
-    for index in range(len(dataset)):
-        example = PreferenceExample(**dataset[index])
-        if max_prompt_length is not None:
-            longest = max(
-                len(tokenize_text(tokenizer, example.prompt)),
-                len(tokenize_text(tokenizer, example.clean_prompt)),
-            )
-            if longest > max_prompt_length:
-                continue
-        examples.append(example)
+    dataset = load_preference_examples(path)
+    count = len(dataset)
+    if expected_records is not None and count != expected_records:
+        raise ValueError(f"{path} contains {count} records; expected exactly {expected_records}")
+    if max_prompt_length is None and prompt_lengths is None:
+        return LoadedPreferences(tuple(dataset), tuple(range(count)), count, 0)
+    indices = []
+    for index, lengths in enumerate(paired_lengths(tokenizer, dataset)):
+        if max_prompt_length is not None and max(lengths) > max_prompt_length:
+            continue
         indices.append(index)
-    if not examples:
-        raise ValueError(f"all {len(dataset)} records exceed max_prompt_length={max_prompt_length}")
-    return LoadedPreferences(
-        examples=tuple(examples),
-        source_indices=tuple(indices),
-        loaded_records=len(dataset),
-        filtered_records=len(dataset) - len(examples),
-    )
+        if prompt_lengths is not None:
+            prompt_lengths.append(lengths)
+    if not indices:
+        raise ValueError(f"all {count} records exceed max_prompt_length={max_prompt_length}")
+    examples = tuple(dataset[i] for i in indices)
+    return LoadedPreferences(examples, tuple(indices), count, count - len(indices))
 
 
 def _shifted(prompt: Sequence[int], response: Sequence[int], max_length: int) -> ShiftedSequence:
-    input_ids, labels = build_input_and_labels(prompt, response, max_length)
-    prompt_length = sum(1 for label in labels if label == IGNORE_INDEX)
-    # Shifted position i predicts token i + 1, so only response targets count.
-    weights = tuple(0.0 if label == IGNORE_INDEX else 1.0 for label in labels[1:])
+    prompt = prompt[-prompt_budget(len(response), max_length):]
+    input_ids = tuple(prompt) + tuple(response)
+    prompt_length = len(prompt)
+    # Position i predicts token i + 1. The first prompt token is never a target.
     return ShiftedSequence(
-        input_tokens=tuple(input_ids[:-1]),
-        target_tokens=tuple(input_ids[1:]),
-        weights=weights,
+        input_tokens=input_ids[:-1],
+        target_tokens=input_ids[1:],
+        weights=(0.0,) * (prompt_length - 1) + (1.0,) * len(response),
         prompt_length=prompt_length,
-        response_length=len(input_ids) - prompt_length,
+        response_length=len(response),
     )
 
 
@@ -176,12 +211,11 @@ def tokenize_pair(
     chosen = tokenize_response(tokenizer, example.chosen, append_eos=append_eos)
     rejected = tokenize_response(tokenizer, example.rejected, append_eos=append_eos)
     try:
-        return TokenizedPair(
-            policy_chosen=_shifted(attacked, chosen, max_length),
-            policy_rejected=_shifted(attacked, rejected, max_length),
-            reference_chosen=_shifted(reference_prompt, chosen, max_length),
-            reference_rejected=_shifted(reference_prompt, rejected, max_length),
-            source_index=source_index,
-        )
+        def sequences(prompt):
+            return (_shifted(prompt, chosen, max_length), _shifted(prompt, rejected, max_length))
+
+        policy = sequences(attacked)
+        reference = policy if objective == "dpo" else sequences(reference_prompt)
+        return TokenizedPair(*policy, *reference, source_index)
     except ValueError as error:
         raise ValueError(f"record {source_index}: {error}") from error

@@ -254,3 +254,25 @@ def test_dataset_auditor_reads_deterministic_gzip_json_lines(tmp_path) -> None:
         capture_output=True,
         text=True,
     )
+
+
+def test_reconstruction_never_replaces_a_racing_writer(tmp_path, monkeypatch):
+    import os
+    from unittest.mock import patch
+    import pytest
+    from scripts import reconstruct_dataset as archive
+
+    package, output = tmp_path / "package", tmp_path / "existing.json"
+    _write_split_package(package, b'[{"record":1}]')
+    monkeypatch.setattr(sys, "argv", [str(RECONSTRUCT), "--manifest", str(package / "manifest.json"),
+                                      "--output", str(output)])
+    link = os.link
+
+    def publish_first(source, destination):
+        output.write_bytes(b"concurrent")
+        link(source, destination)
+
+    with patch("os.link", side_effect=publish_first), pytest.raises(FileExistsError):
+        archive.main()
+    assert output.read_bytes() == b"concurrent"
+    assert set(tmp_path.iterdir()) == {output, package}
