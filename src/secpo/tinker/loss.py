@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import math
+from collections.abc import Sequence
 
 import torch
 
@@ -45,33 +45,24 @@ def compute_preference_loss(
 
     if not math.isfinite(beta) or beta <= 0:
         raise ValueError("beta must be finite and positive")
-    sizes = {
-        len(policy_token_logprobs),
-        len(reference_token_logprobs),
-        len(policy_weights),
-        len(reference_weights),
-    }
-    if len(sizes) != 1:
-        raise ValueError("logprob and weight collections must have equal lengths")
     count = len(policy_token_logprobs)
+    if not count == len(reference_token_logprobs) == len(policy_weights) == len(reference_weights):
+        raise ValueError("logprob and weight collections must have equal lengths")
     if count == 0 or count % 2:
         raise ValueError("expected a non-empty even number of chosen/rejected sequences")
 
-    policy = [
-        _sequence_sum(values, weights, label=f"policy[{index}]")
-        for index, (values, weights) in enumerate(zip(policy_token_logprobs, policy_weights))
-    ]
-    reference = [
-        _sequence_sum(values.detach(), weights, label=f"reference[{index}]")
-        for index, (values, weights) in enumerate(zip(reference_token_logprobs, reference_weights))
-    ]
-    output = secpo_loss(
-        torch.stack(policy[0::2]),
-        torch.stack(policy[1::2]),
-        torch.stack(reference[0::2]),
-        torch.stack(reference[1::2]),
-        beta=beta,
-    )
+    def sums(scores, masks, label):
+        values = [
+            _sequence_sum(v, w, label=f"{label}[{i}]")
+            for i, (v, w) in enumerate(zip(scores, masks, strict=True))
+        ]
+        # Stack the two roles separately to keep signed-zero gradients stable.
+        return torch.stack(values[::2]), torch.stack(values[1::2])
+
+    policy = sums(policy_token_logprobs, policy_weights, "policy")
+    with torch.no_grad():
+        reference = sums(reference_token_logprobs, reference_weights, "reference")
+    output = secpo_loss(*policy, *reference, beta=beta)
     loss = output.losses.mean()
     metrics = {
         "loss": float(loss.detach().item()),

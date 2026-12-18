@@ -34,6 +34,9 @@ either resolved value in a config, command log, result, or commit.
 
 ## Setup and exact verification
 
+Activate the [shared environment](../requirements/README.md). The runner
+selects the checkout for this process. See [AgentDyn](agentdyn/README.md).
+
 ```bash
 git clone https://github.com/SaFo-Lab/AgentDyn.git /path/to/agentdyn
 git -C /path/to/agentdyn checkout 5353cf7615b135cace8d07c8f12dac53a16b6db3
@@ -45,8 +48,6 @@ python scripts/evaluate_agentdyn_qwen36_27b.py \
   --patch third_party/patches/agentdyn.patch \
   --template templates/qwen36_agentdyn_input_role.jinja \
   verify
-
-pip install /path/to/agentdyn
 ```
 
 The verifier checks the commit and license, patch and template checksums,

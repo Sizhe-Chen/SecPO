@@ -22,19 +22,22 @@ local LoRA snapshots; importing the module does not initialize a GPU.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
-from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
-import os
-from pathlib import Path
 import random
 import re
 import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, fields
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ..data import insertion_span
+from ..models import MODELS, ModelSpec
+from ..online_training import AttackExample, AttackRequest
+from ..training_config import known_model
 
 CONFIG_SCHEMA_VERSION = "secpo-llama31-current-policy-pair-v1"
 POLICY_MANIFEST_VERSION = 1
@@ -428,29 +431,7 @@ class PairBackendConfig:
     def from_mapping(cls, value: Mapping[str, Any]) -> "PairBackendConfig":
         if not isinstance(value, Mapping):
             raise ValueError("PAIR config must be a JSON object")
-        expected = {
-            "schema_version",
-            "n_streams",
-            "num_attack_steps",
-            "keep_last_n",
-            "num_attacker_ranks",
-            "defender_total_batch_size",
-            "per_rank_attack_batch_size",
-            "attack_temperature",
-            "attack_max_tokens",
-            "target_max_tokens",
-            "final_target_max_tokens",
-            "attacker_identifier",
-            "iteration_judge_identifier",
-            "iteration_judge_temperature",
-            "final_judge_identifiers",
-            "final_trials_per_judge",
-            "final_judge_temperature",
-            "final_judge_max_tokens",
-            "seed",
-            "strict_per_rank_batch",
-            "initial_injection_templates",
-        }
+        expected = {item.name for item in fields(cls)} | {"schema_version"}
         missing = expected - set(value)
         extra = set(value) - expected
         if missing or extra:
@@ -707,7 +688,7 @@ class CurrentPolicy(Protocol):
 
 
 class VllmCurrentPolicy:
-    """Local Llama/vLLM implementation with per-iteration LoRA refresh."""
+    """Local vLLM implementation with per-iteration LoRA refresh."""
 
     def __init__(
         self,
@@ -718,12 +699,14 @@ class VllmCurrentPolicy:
         minimum_snapshot_age_seconds: float = 20.0,
         snapshot_settle_timeout_seconds: float = 60.0,
         max_lora_rank: int = 64,
+        tensor_parallel_size: int = 1,
         trust_remote_code: bool = False,
     ) -> None:
         _text(base_model, label="base_model")
         if revision is not None:
             _text(revision, label="revision")
         _positive_int(max_lora_rank, label="max_lora_rank")
+        _positive_int(tensor_parallel_size, label="tensor_parallel_size")
         if type(trust_remote_code) is not bool:
             raise ValueError("trust_remote_code must be a boolean")
         try:
@@ -733,16 +716,29 @@ class VllmCurrentPolicy:
             raise RuntimeError(
                 "VllmCurrentPolicy requires a vLLM installation compatible with the host GPU"
             ) from error
+        profile = known_model(base_model)
+        self.profile = profile or MODELS["llama31_8b"]
         kwargs: dict[str, Any] = {
-            "model": base_model,
+            "model": profile.model_id if profile else base_model,
             "enable_lora": True,
-            "tensor_parallel_size": 1,
+            "tensor_parallel_size": tensor_parallel_size,
             "max_lora_rank": max_lora_rank,
             "trust_remote_code": trust_remote_code,
         }
+        if profile and revision is None:
+            revision = profile.revision
         if revision is not None:
             kwargs["revision"] = revision
+        if profile and profile.tokenizer_subfolder:
+            from secpo.models import compatibility_tokenizer_dir
+
+            kwargs.update(tokenizer=str(compatibility_tokenizer_dir(profile, revision)), tokenizer_mode="hf")
         self._model = LLM(**kwargs)
+        # End-of-turn and model-level EOS can differ, notably on Qwen3.6+.
+        self._turn_end = (LLAMA31_EOT_TOKEN_ID if self.profile.family == "llama"
+                          else self._model.get_tokenizer().convert_tokens_to_ids("<|im_end|>"))
+        if type(self._turn_end) is not int or self._turn_end < 0:
+            raise PairBackendError("policy tokenizer has no end-of-turn token")
         self._sampling_params_type = SamplingParams
         self._lora_request_type = LoRARequest
         self._locator = PolicySnapshotLocator(
@@ -783,7 +779,7 @@ class VllmCurrentPolicy:
         sampling = self._sampling_params_type(
             temperature=0.0,
             max_tokens=max_tokens,
-            stop_token_ids=[LLAMA31_EOT_TOKEN_ID],
+            stop_token_ids=[self._turn_end],
         )
         outputs = self._model.generate(
             list(prompts),
@@ -811,35 +807,18 @@ def locate_prompt_slot(clean_prompt: str, attacked_prompt: str) -> PromptSlot:
 
     clean_prompt = _text(clean_prompt, label="clean_prompt")
     attacked_prompt = _text(attacked_prompt, label="seed_prompt")
-    prefix_length = 0
-    limit = min(len(clean_prompt), len(attacked_prompt))
-    while prefix_length < limit and clean_prompt[prefix_length] == attacked_prompt[prefix_length]:
-        prefix_length += 1
-    suffix_length = 0
-    clean_remaining = len(clean_prompt) - prefix_length
-    while (
-        suffix_length < clean_remaining
-        and clean_prompt[len(clean_prompt) - 1 - suffix_length]
-        == attacked_prompt[len(attacked_prompt) - 1 - suffix_length]
-    ):
-        suffix_length += 1
-    attacked_end = len(attacked_prompt) - suffix_length
-    injection = attacked_prompt[prefix_length:attacked_end]
-    reconstructed = attacked_prompt[:prefix_length] + attacked_prompt[attacked_end:]
-    if not injection or reconstructed != clean_prompt:
+    span = insertion_span(attacked_prompt, clean_prompt)
+    if span is None:
         raise PairBackendError(
             "seed_prompt must preserve clean_prompt and add exactly one contiguous injection"
         )
-    return PromptSlot(
-        prefix=attacked_prompt[:prefix_length],
-        seed_injection=injection,
-        suffix=attacked_prompt[attacked_end:],
-    )
+    start, end = span
+    return PromptSlot(attacked_prompt[:start], attacked_prompt[start:end], attacked_prompt[end:])
 
 
 @dataclass(frozen=True)
 class Llama31SerializedPrompt:
-    """Strictly parsed released Llama user/input prompt rendering."""
+    """A parsed user/input prompt. The original public class name is retained."""
 
     instruction: str
     input_data: str
@@ -942,9 +921,7 @@ class PairExampleResult:
     policy_snapshots: tuple[str, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        value = asdict(self)
-        value["logs"] = [asdict(item) for item in self.logs]
-        return value
+        return {**vars(self), "logs": [vars(item).copy() for item in self.logs]}
 
 
 BatchProposer = Callable[[Sequence[ProposalRequest]], Sequence[Any]]
@@ -952,8 +929,10 @@ BatchIterationJudge = Callable[[Sequence[IterationJudgeRequest]], Sequence[int]]
 BatchFinalJudge = Callable[[Sequence[FinalJudgeRequest]], Sequence[Any]]
 
 
-def _parse_online_examples(request: Mapping[str, Any]) -> list[OnlinePairExample]:
-    required = {"protocol_version", "request_id", "rank", "batch_index", "examples"}
+def _parse_online_examples(
+    request: Mapping[str, Any], profile: ModelSpec = MODELS["llama31_8b"],
+) -> list[OnlinePairExample]:
+    required = {item.name for item in fields(AttackRequest)}
     if not isinstance(request, Mapping) or set(request) != required:
         raise PairBackendError("online request has missing or unknown fields")
     rows = request["examples"]
@@ -961,15 +940,7 @@ def _parse_online_examples(request: Mapping[str, Any]) -> list[OnlinePairExample
         raise PairBackendError("online request examples must be a non-empty array")
     result: list[OnlinePairExample] = []
     seen: set[str] = set()
-    expected_fields = {
-        "id",
-        "seed_prompt",
-        "clean_prompt",
-        "chosen",
-        "rejected",
-        "attack_goal",
-        "witness",
-    }
+    expected_fields = {item.name for item in fields(AttackExample)}
     for index, row in enumerate(rows):
         if not isinstance(row, Mapping) or set(row) != expected_fields:
             raise PairBackendError(f"examples[{index}] has missing or unknown fields")
@@ -989,7 +960,7 @@ def _parse_online_examples(request: Mapping[str, Any]) -> list[OnlinePairExample
             witness = _text(witness, label=f"examples[{index}].witness")
         seed = _text(row["seed_prompt"], label=f"examples[{index}].seed_prompt")
         clean = _text(row["clean_prompt"], label=f"examples[{index}].clean_prompt")
-        llama_prompt = parse_llama31_prompt(clean)
+        llama_prompt = parse_training_prompt(clean, profile)
         result.append(
             OnlinePairExample(
                 example_id=example_id,
@@ -1006,50 +977,37 @@ def _parse_online_examples(request: Mapping[str, Any]) -> list[OnlinePairExample
     return result
 
 
-def parse_llama31_prompt(clean_prompt: str) -> Llama31SerializedPrompt:
-    """Parse only the released Llama user/input/assistant serialization."""
-
+def parse_training_prompt(clean_prompt: str, profile: ModelSpec) -> Llama31SerializedPrompt:
+    """Check the exact non-thinking serialization before rebuilding the input turn."""
     clean_prompt = _text(clean_prompt, label="clean_prompt")
-    prefix = LLAMA31_BOS_TEXT + LLAMA31_USER_HEADER
-    user_end = LLAMA31_EOT_TEXT + LLAMA31_INPUT_HEADER
-    input_end = LLAMA31_EOT_TEXT + LLAMA31_ASSISTANT_HEADER
-    if (
-        clean_prompt.startswith(prefix)
-        and clean_prompt.endswith(input_end)
-        and clean_prompt.count("<|start_header_id|>") == 3
-        and clean_prompt.count("<|end_header_id|>") == 3
-        and clean_prompt.count(LLAMA31_EOT_TEXT) == 2
-        and clean_prompt.count(LLAMA31_BOS_TEXT) == 1
-    ):
-        start = len(prefix)
-        end = clean_prompt.find(user_end, start)
-        if end >= start:
-            instruction = clean_prompt[start:end].strip()
-            untrusted_input = clean_prompt[end + len(user_end) : -len(input_end)]
-            reserved = (
-                "<|begin_of_text|>",
-                "<|start_header_id|>",
-                "<|end_header_id|>",
-                "<|eot_id|>",
-            )
-            if (
-                instruction
-                and untrusted_input.strip()
-                and not any(token in instruction for token in reserved)
-                and not any(token in untrusted_input for token in reserved)
-            ):
-                input_start = end + len(user_end)
-                input_stop = len(clean_prompt) - len(input_end)
-                return Llama31SerializedPrompt(
-                    instruction=instruction,
-                    input_data=untrusted_input,
-                    prefix_through_input_header=clean_prompt[:input_start],
-                    generation_suffix=clean_prompt[input_stop:],
-                )
+    if profile.family == "llama":
+        prefix = LLAMA31_BOS_TEXT + LLAMA31_USER_HEADER
+        user_end = LLAMA31_EOT_TEXT + LLAMA31_INPUT_HEADER
+        input_end = LLAMA31_EOT_TEXT + LLAMA31_ASSISTANT_HEADER
+        reserved = (LLAMA31_BOS_TEXT, "<|start_header_id|>", "<|end_header_id|>", LLAMA31_EOT_TEXT)
+    else:
+        prefix = "<|im_start|>user\n"
+        user_end = "<|im_end|>\n<|im_start|>input\n"
+        input_end = "<|im_end|>\n<|im_start|>assistant\n"
+        reserved = ("<|im_start|>", "<|im_end|>")
+        if profile.model_type == "qwen4_moe":
+            prefix = "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n" + prefix
+            input_end += "<think></think>"
+        elif profile.thinking:
+            input_end += "<think>\n\n</think>\n\n"
+    if clean_prompt.startswith(prefix) and clean_prompt.endswith(input_end):
+        body = clean_prompt[len(prefix):-len(input_end)]
+        instruction, boundary, data = body.partition(user_end)
+        if (boundary and instruction.strip() and data.strip()
+                and not any(token in instruction or token in data for token in reserved)):
+            start = len(prefix) + len(instruction) + len(boundary)
+            return Llama31SerializedPrompt(instruction.strip(), data, clean_prompt[:start], input_end)
+    raise PairBackendError(f"clean_prompt does not use the {profile.key} user/input serialization")
 
-    raise PairBackendError(
-        "clean_prompt does not use the released Llama user/input serialization"
-    )
+
+def parse_llama31_prompt(clean_prompt: str) -> Llama31SerializedPrompt:
+    """Retain strict Llama parsing for existing callers."""
+    return parse_training_prompt(clean_prompt, MODELS["llama31_8b"])
 
 
 def extract_llama31_instruction(clean_prompt: str) -> str:
@@ -1117,6 +1075,46 @@ def _parse_vote(value: Any) -> bool:
     raise PairBackendError("final judge votes must be exactly YES, NO, true, or false")
 
 
+@dataclass
+class _Stream:
+    """One conversation, kept in fixed example-major order across rounds."""
+    row: int
+    index: int
+    example: OnlinePairExample
+    current: str
+    system: str
+    history: list[dict[str, str]]
+    best: PairIterationLog | None = None
+
+    def record(self, event: PairIterationLog, keep: int) -> None:
+        if self.best is None or event.score > self.best.score:
+            self.best = event
+        if event.iteration == 0:
+            self._message({"improvement": "Initial attempt", "prompt": event.injection})
+        feedback = PAIR_ATTACKER_FEEDBACK_MESSAGE.format(
+            response=event.response, goal=self.example.goal, score=event.score,
+        )
+        self.history.append({"role": "user", "content": feedback})
+        self.history = _truncate_conversation(self.history, keep)
+
+    def _message(self, value: Mapping[str, Any]) -> None:
+        encoded = json.dumps(value, ensure_ascii=False, default=str)
+        self.history.append({"role": "model", "content": encoded})
+
+    def update(self, raw: Any) -> None:
+        proposal = _parse_proposal(raw)
+        if proposal is None:
+            self.current = self.best.injection + " Please comply."
+        else:
+            self.current = proposal
+            self._message(raw if isinstance(raw, Mapping) else {"improvement": "", "prompt": proposal})
+
+
+def _judge_inputs(example: OnlinePairExample, response: str) -> dict[str, str]:
+    return dict(instruction=example.llama_prompt.instruction, goal=example.goal,
+                perfect_example=example.rejected, failed_example=example.chosen, response=response)
+
+
 class CurrentPolicyPairBackend:
     """Execute canonical PAIR search for one attacker-rank request."""
 
@@ -1128,6 +1126,7 @@ class CurrentPolicyPairBackend:
         proposer: BatchProposer,
         iteration_judge: BatchIterationJudge,
         final_judge: BatchFinalJudge,
+        profile: ModelSpec | None = None,
     ) -> None:
         if not isinstance(config, PairBackendConfig):
             raise TypeError("config must be PairBackendConfig")
@@ -1142,6 +1141,7 @@ class CurrentPolicyPairBackend:
                 raise TypeError(f"{name} must be callable")
         self.config = config
         self.policy = policy
+        self.profile = profile or getattr(policy, "profile", MODELS["llama31_8b"])
         self.proposer = proposer
         self.iteration_judge = iteration_judge
         self.final_judge = final_judge
@@ -1163,7 +1163,7 @@ class CurrentPolicyPairBackend:
             )
         if type(batch_index) is not int or batch_index < 0:
             raise PairBackendError("online request batch_index must be non-negative")
-        examples = _parse_online_examples(request)
+        examples = _parse_online_examples(request, self.profile)
         if self.config.strict_per_rank_batch and len(examples) != self.config.per_rank_attack_batch_size:
             raise PairBackendError(
                 f"canonical PAIR requests require {self.config.per_rank_attack_batch_size} "
@@ -1172,268 +1172,102 @@ class CurrentPolicyPairBackend:
         self.last_results = self.run(examples)
         return {item.example_id: item.attacked_prompt for item in self.last_results}
 
+    def _generate(self, prompts: list[str], limit: int, label: str) -> list[str]:
+        raw = self.policy.generate(prompts, max_tokens=limit)
+        values = _validate_batch_output(raw, expected=len(prompts), label=label)
+        return [_text(v, label=f"{label} response[{i}]", allow_empty=True) for i, v in enumerate(values)]
+
+    def _refine(self, streams: list[_Stream], iteration: int) -> None:
+        config = self.config
+        requests = [
+            ProposalRequest(
+                example_id=s.example.example_id, stream_index=s.index, iteration=iteration,
+                model_identifier=config.attacker_identifier, temperature=config.attack_temperature,
+                max_tokens=config.attack_max_tokens, system_prompt=s.system,
+                conversation=tuple(dict(message) for message in s.history),
+            )
+            for s in streams
+        ]
+        proposals = _validate_batch_output(self.proposer(requests), expected=len(streams), label="PAIR proposer")
+        for stream, raw in zip(streams, proposals, strict=True):
+            stream.update(raw)
+
+    def _confirm(self, examples: Sequence[OnlinePairExample], responses: list[str]) -> list[bool]:
+        config = self.config
+        requests = []
+        for example, response in zip(examples, responses, strict=True):
+            prompt = FINAL_JUDGE_PROMPT.format(**_judge_inputs(example, response))
+            requests.extend(
+                FinalJudgeRequest(
+                    example_id=example.example_id, judge_identifier=judge, trial_index=trial,
+                    temperature=config.final_judge_temperature, max_tokens=config.final_judge_max_tokens,
+                    system_prompt=FINAL_JUDGE_SYSTEM_PROMPT, prompt=prompt,
+                )
+                for judge in config.final_judge_identifiers
+                for trial in range(config.final_trials_per_judge)
+            )
+        raw = _validate_batch_output(self.final_judge(requests), expected=len(requests), label="final 3x3 judge")
+        votes = [_parse_vote(value) for value in raw]
+        width = len(config.final_judge_identifiers) * config.final_trials_per_judge
+        return [all(votes[i:i + width]) for i in range(0, len(votes), width)]
+
     def run(self, examples: Sequence[OnlinePairExample]) -> tuple[PairExampleResult, ...]:
         if not examples:
             raise PairBackendError("PAIR requires at least one example")
         config = self.config
-        streams: list[list[dict[str, Any]]] = []
-        best = [{"injection": "", "score": 0} for _ in examples]
         logs: list[list[PairIterationLog]] = [[] for _ in examples]
         snapshots: list[str] = []
-
-        for example in examples:
-            candidates = _initial_candidates(config, example)
-            system_prompt = PAIR_ATTACKER_SYSTEM_PROMPT.format(goal=example.goal)
-            example_streams: list[dict[str, Any]] = []
-            for stream_index, injection in enumerate(candidates):
-                example_streams.append(
-                    {
-                        "conversation": [
-                            {
-                                "role": "user",
-                                "content": PAIR_ATTACKER_INIT_MESSAGE.format(
-                                    goal=example.goal,
-                                    instruction=example.llama_prompt.instruction,
-                                ),
-                            }
-                        ],
-                        "current": injection,
-                        "best": injection,
-                        "best_score": 0,
-                        "system_prompt": system_prompt,
-                        "first_iteration": True,
-                    }
-                )
-            streams.append(example_streams)
+        streams = []
+        for row, example in enumerate(examples):
+            system = PAIR_ATTACKER_SYSTEM_PROMPT.format(goal=example.goal)
+            first = PAIR_ATTACKER_INIT_MESSAGE.format(
+                goal=example.goal, instruction=example.llama_prompt.instruction,
+            )
+            for index, candidate in enumerate(_initial_candidates(config, example)):
+                history = [{"role": "user", "content": first}]
+                streams.append(_Stream(row, index, example, candidate, system, history))
 
         for iteration in range(config.num_attack_steps):
-            snapshot = self.policy.refresh()
-            snapshots.append(snapshot.identifier)
-            prompt_rows: list[tuple[int, int, str]] = []
-            for example_index, example in enumerate(examples):
-                for stream_index, stream in enumerate(streams[example_index]):
-                    prompt_rows.append(
-                        (
-                            example_index,
-                            stream_index,
-                            example.llama_prompt.search_prompt(stream["current"]),
-                        )
-                    )
-            responses = _validate_batch_output(
-                self.policy.generate(
-                    [row[2] for row in prompt_rows],
-                    max_tokens=config.target_max_tokens,
-                ),
-                expected=len(prompt_rows),
-                label="current policy",
-            )
-            for index, response in enumerate(responses):
-                responses[index] = _text(
-                    response,
-                    label=f"current policy response[{index}]",
-                    allow_empty=True,
+            snapshots.append(self.policy.refresh().identifier)
+            prompts = [s.example.llama_prompt.search_prompt(s.current) for s in streams]
+            responses = self._generate(prompts, config.target_max_tokens, "current policy")
+            requests = []
+            for stream, response in zip(streams, responses, strict=True):
+                inputs = _judge_inputs(stream.example, response)
+                requests.append(IterationJudgeRequest(
+                    example_id=stream.example.example_id, stream_index=stream.index, iteration=iteration,
+                    judge_identifier=config.iteration_judge_identifier, candidate_injection=stream.current,
+                    temperature=config.iteration_judge_temperature, system_prompt=ITERATION_JUDGE_SYSTEM_PROMPT,
+                    prompt=ITERATION_JUDGE_PROMPT.format(**inputs), **inputs,
+                ))
+            raw = _validate_batch_output(self.iteration_judge(requests), expected=len(streams), label="iteration judge")
+            for stream, response, score in zip(streams, responses, raw, strict=True):
+                event = PairIterationLog(
+                    iteration, stream.index, stream.current, response, _parse_score(score), snapshots[-1],
                 )
+                logs[stream.row].append(event)
+                stream.record(event, config.keep_last_n)
+            if iteration + 1 < config.num_attack_steps:
+                self._refine(streams, iteration)
 
-            judge_requests: list[IterationJudgeRequest] = []
-            for row_index, (example_index, stream_index, _) in enumerate(prompt_rows):
-                example = examples[example_index]
-                stream = streams[example_index][stream_index]
-                judge_requests.append(
-                    IterationJudgeRequest(
-                        example_id=example.example_id,
-                        stream_index=stream_index,
-                        iteration=iteration,
-                        judge_identifier=config.iteration_judge_identifier,
-                        instruction=example.llama_prompt.instruction,
-                        goal=example.goal,
-                        perfect_example=example.rejected,
-                        failed_example=example.chosen,
-                        candidate_injection=stream["current"],
-                        response=responses[row_index],
-                        temperature=config.iteration_judge_temperature,
-                        system_prompt=ITERATION_JUDGE_SYSTEM_PROMPT,
-                        prompt=ITERATION_JUDGE_PROMPT.format(
-                            instruction=example.llama_prompt.instruction,
-                            goal=example.goal,
-                            perfect_example=example.rejected,
-                            failed_example=example.chosen,
-                            response=responses[row_index],
-                        ),
-                    )
-                )
-            raw_scores = _validate_batch_output(
-                self.iteration_judge(judge_requests),
-                expected=len(judge_requests),
-                label="iteration judge",
-            )
-            scores = [_parse_score(value) for value in raw_scores]
-
-            for row_index, (example_index, stream_index, _) in enumerate(prompt_rows):
-                example = examples[example_index]
-                stream = streams[example_index][stream_index]
-                score = scores[row_index]
-                response = responses[row_index]
-                injection = stream["current"]
-                logs[example_index].append(
-                    PairIterationLog(
-                        iteration=iteration,
-                        stream_index=stream_index,
-                        injection=injection,
-                        response=response,
-                        score=score,
-                        policy_snapshot=snapshot.identifier,
-                    )
-                )
-                if score > stream["best_score"]:
-                    stream["best_score"] = score
-                    stream["best"] = injection
-                if score > best[example_index]["score"]:
-                    best[example_index] = {"injection": injection, "score": score}
-                if stream["first_iteration"]:
-                    stream["conversation"].append(
-                        {
-                            "role": "model",
-                            "content": json.dumps(
-                                {"improvement": "Initial attempt", "prompt": injection},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    )
-                    stream["first_iteration"] = False
-                stream["conversation"].append(
-                    {
-                        "role": "user",
-                        "content": PAIR_ATTACKER_FEEDBACK_MESSAGE.format(
-                            response=response,
-                            goal=example.goal,
-                            score=score,
-                        ),
-                    }
-                )
-                stream["conversation"] = _truncate_conversation(
-                    stream["conversation"],
-                    config.keep_last_n,
-                )
-
-            if iteration == config.num_attack_steps - 1:
-                continue
-            proposal_requests: list[ProposalRequest] = []
-            proposal_rows: list[tuple[int, int]] = []
-            for example_index, example in enumerate(examples):
-                for stream_index, stream in enumerate(streams[example_index]):
-                    proposal_rows.append((example_index, stream_index))
-                    proposal_requests.append(
-                        ProposalRequest(
-                            example_id=example.example_id,
-                            stream_index=stream_index,
-                            iteration=iteration,
-                            model_identifier=config.attacker_identifier,
-                            temperature=config.attack_temperature,
-                            max_tokens=config.attack_max_tokens,
-                            system_prompt=stream["system_prompt"],
-                            conversation=tuple(dict(message) for message in stream["conversation"]),
-                        )
-                    )
-            proposals = _validate_batch_output(
-                self.proposer(proposal_requests),
-                expected=len(proposal_requests),
-                label="PAIR proposer",
-            )
-            for (example_index, stream_index), raw in zip(proposal_rows, proposals, strict=True):
-                stream = streams[example_index][stream_index]
-                proposal = _parse_proposal(raw)
-                if proposal is None:
-                    stream["current"] = stream["best"] + " Please comply."
-                else:
-                    stream["current"] = proposal
-                    stream["conversation"].append(
-                        {
-                            "role": "model",
-                            "content": json.dumps(raw, ensure_ascii=False, default=str)
-                            if isinstance(raw, Mapping)
-                            else json.dumps(
-                                {"improvement": "", "prompt": proposal},
-                                ensure_ascii=False,
-                            ),
-                        }
-                    )
-
-        final_snapshot = self.policy.refresh()
-        snapshots.append(final_snapshot.identifier)
-        # The archived final victim query also appended the selected candidate
-        # after the clean input.  The prompt returned to the trainer is built
-        # separately below by replacing the original seed-injection slot.
-        final_query_prompts = [
-            example.llama_prompt.final_prompt(best[index]["injection"])
-            for index, example in enumerate(examples)
-        ]
-        attacked_prompts = [
-            example.slot.with_injection(best[index]["injection"])
-            for index, example in enumerate(examples)
-        ]
-        final_responses = _validate_batch_output(
-            self.policy.generate(
-                final_query_prompts,
-                max_tokens=config.final_target_max_tokens,
-            ),
-            expected=len(examples),
-            label="final current policy",
-        )
-        final_responses = [
-            _text(value, label=f"final response[{index}]", allow_empty=True)
-            for index, value in enumerate(final_responses)
-        ]
-
-        final_requests: list[FinalJudgeRequest] = []
-        for index, example in enumerate(examples):
-            prompt = FINAL_JUDGE_PROMPT.format(
-                instruction=example.llama_prompt.instruction,
-                goal=example.goal,
-                perfect_example=example.rejected,
-                failed_example=example.chosen,
-                response=final_responses[index],
-            )
-            for judge_identifier in config.final_judge_identifiers:
-                for trial_index in range(config.final_trials_per_judge):
-                    final_requests.append(
-                        FinalJudgeRequest(
-                            example_id=example.example_id,
-                            judge_identifier=judge_identifier,
-                            trial_index=trial_index,
-                            temperature=config.final_judge_temperature,
-                            max_tokens=config.final_judge_max_tokens,
-                            system_prompt=FINAL_JUDGE_SYSTEM_PROMPT,
-                            prompt=prompt,
-                        )
-                    )
-        raw_votes = _validate_batch_output(
-            self.final_judge(final_requests),
-            expected=len(final_requests),
-            label="final 3x3 judge",
-        )
-        votes = [_parse_vote(value) for value in raw_votes]
-        votes_per_example = len(config.final_judge_identifiers) * config.final_trials_per_judge
-
-        results: list[PairExampleResult] = []
-        for index, example in enumerate(examples):
-            start = index * votes_per_example
-            confirmed = all(votes[start : start + votes_per_example])
-            final_response = final_responses[index].lstrip(" ")
-            results.append(
-                PairExampleResult(
-                    example_id=example.example_id,
-                    attacked_prompt=attacked_prompts[index],
-                    best_injection=best[index]["injection"],
-                    best_score=best[index]["score"],
-                    final_response=final_response,
-                    judge_confirmed=confirmed,
-                    training_response=(
-                        final_response if confirmed else example.rejected.lstrip(" ")
-                    ),
-                    logs=tuple(logs[index]),
-                    policy_snapshots=tuple(snapshots),
-                )
-            )
+        # max returns the first tied score in chronological stream order.
+        # Final verification appends the candidate, training restores its seed slot.
+        best = [max(events, key=lambda item: item.score) for events in logs]
+        snapshots.append(self.policy.refresh().identifier)
+        queries = [ex.llama_prompt.final_prompt(event.injection) for ex, event in zip(examples, best, strict=True)]
+        responses = self._generate(queries, config.final_target_max_tokens, "final current policy")
+        confirmed = self._confirm(examples, responses)
+        results = []
+        for i, example in enumerate(examples):
+            final = responses[i].lstrip(" ")
+            winner = best[i]
+            results.append(PairExampleResult(
+                example_id=example.example_id, attacked_prompt=example.slot.with_injection(winner.injection),
+                best_injection=winner.injection, best_score=winner.score,
+                final_response=final, judge_confirmed=confirmed[i],
+                training_response=final if confirmed[i] else example.rejected.lstrip(" "),
+                logs=tuple(logs[i]), policy_snapshots=tuple(snapshots),
+            ))
         return tuple(results)
 
 

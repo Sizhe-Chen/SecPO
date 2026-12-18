@@ -1,23 +1,24 @@
-"""Fail-closed Qwen3.6 LoRA merge with multimodal-weight preservation.
+"""Merge a text LoRA into a Llama or Qwen checkpoint, retaining visual weights.
 
-Heavy model dependencies are imported only by :func:`merge_qwen36_lora`, so
-release validation and ``--help`` remain dependency-light.  The implementation
-preserves the useful PEFT key remapping from the research utility while
-removing machine paths and scheduler assumptions.
+The legacy Qwen3.6 module and entry point also accept the other training profiles.
 """
+
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-from pathlib import Path
+import re
 import shutil
-from typing import Any, Sequence
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
+from .training_config import known_model
 
-MERGE_SCHEMA_VERSION = "secpo-qwen36-lora-merge-v1"
+MERGE_SCHEMA_VERSION = "secpo-qwen36-lora-merge-v2"
 TOKENIZER_FILES = (
     "tokenizer_config.json",
     "tokenizer.json",
@@ -46,11 +47,8 @@ MULTIMODAL_CAUSAL_LM_KEY_MAPPING = {
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def copy_tokenizer(source: Path, destination: Path) -> list[str]:
@@ -102,42 +100,28 @@ def _tensor_keys(output: Path) -> list[str]:
     if index_path.is_file():
         value = json.loads(index_path.read_text(encoding="utf-8"))
         weight_map = value.get("weight_map", {}) if isinstance(value, dict) else {}
-        if (
-            not isinstance(weight_map, dict)
-            or not weight_map
-            or any(
-                not isinstance(key, str)
-                or not key
-                or not isinstance(shard, str)
-                or not shard
-                for key, shard in weight_map.items()
-            )
-        ):
+        if not isinstance(weight_map, dict) or not weight_map:
             raise RuntimeError("saved safetensors index has an invalid weight map")
-        observed: set[str] = set()
-        for shard_name in sorted(set(weight_map.values())):
-            if Path(shard_name).name != shard_name:
+        # Index keys once, rather than scanning the entire map for every shard.
+        by_shard: dict[str, set[str]] = {}
+        for key, shard in weight_map.items():
+            if not (isinstance(key, str) and key and isinstance(shard, str) and shard):
+                raise RuntimeError("saved safetensors index has an invalid weight map")
+            if Path(shard).name != shard:
                 raise RuntimeError("saved safetensors index contains an unsafe shard path")
-            shard_path = output / shard_name
+            by_shard.setdefault(shard, set()).add(key)
+        for name, expected in by_shard.items():
+            shard_path = output / name
             if not shard_path.is_file() or shard_path.is_symlink():
-                raise RuntimeError(f"saved safetensors shard is missing: {shard_name}")
+                raise RuntimeError(f"saved safetensors shard is missing: {name}")
             from safetensors import safe_open
 
             with safe_open(str(shard_path), framework="pt") as handle:
-                shard_keys = set(handle.keys())
-            expected = {
-                key for key, mapped_shard in weight_map.items() if mapped_shard == shard_name
-            }
-            if shard_keys != expected:
-                raise RuntimeError(
-                    f"saved safetensors shard keys differ from index: {shard_name}"
-                )
-            observed.update(shard_keys)
-        if observed != set(weight_map):
-            raise RuntimeError("saved safetensors keys differ from the index")
-        return sorted(observed)
+                if set(handle.keys()) != expected:
+                    raise RuntimeError(f"saved safetensors shard keys differ from index: {name}")
+        return sorted(weight_map)
     single = output / "model.safetensors"
-    if single.is_file():
+    if single.is_file() and not single.is_symlink():
         from safetensors import safe_open
 
         with safe_open(str(single), framework="pt") as handle:
@@ -155,6 +139,32 @@ def _require_tokenizer_assets(copied: Sequence[str]) -> None:
         )
 
 
+def _base_revision(base: Path, adapter_config: Path) -> str | None:
+    """Check the supplied snapshot against the adapter before loading weights.
+
+    A standalone local copy can lack Hub metadata. It can still be merged,
+    but its manifest cannot certify a pinned evaluation checkpoint.
+    """
+    metadata = base / ".cache/huggingface/download/config.json.metadata"
+    revisions = {base.name} if base.parent.name == "snapshots" else set()
+    if metadata.is_file():
+        revisions.add(metadata.read_text(encoding="utf-8").partition("\n")[0].strip())
+    if not revisions:
+        return None
+    if len(revisions) != 1 or not re.fullmatch(r"[0-9a-f]{40}", next(iter(revisions))):
+        raise ValueError("Missing or conflicting base checkpoint revision metadata")
+    revision = revisions.pop()
+    adapter = json.loads(adapter_config.read_text(encoding="utf-8"))
+    name = adapter.get("base_model_name_or_path")
+    profile = known_model(name) if isinstance(name, str) else None
+    if profile and revision != profile.revision:
+        raise ValueError(f"Base checkpoint revision does not match adapter for {profile.model_id}")
+    declared = adapter.get("revision")
+    if isinstance(declared, str) and re.fullmatch(r"[0-9a-f]{40}", declared) and declared != revision:
+        raise ValueError("Base checkpoint revision does not match adapter revision")
+    return revision
+
+
 def _write_manifest(
     output: Path,
     *,
@@ -165,9 +175,12 @@ def _write_manifest(
     copied_tokenizer_files: Sequence[str],
     template: Path | None,
     tensor_keys: Sequence[str],
+    adapter_config: Path | None = None,
+    base_revision: str | None = None,
 ) -> None:
     manifest = {
         "schema_version": MERGE_SCHEMA_VERSION,
+        "base_revision": base_revision,
         "loader": loader_name,
         "multimodal": multimodal,
         "lora_b_tensor_count": lora_count,
@@ -177,6 +190,13 @@ def _write_manifest(
         "saved_tensor_count": len(tensor_keys),
         "saved_visual_tensor_count": sum("visual." in key for key in tensor_keys),
     }
+    if adapter_config is not None:
+        metadata = json.loads(adapter_config.read_text(encoding="utf-8"))
+        name = metadata.get("base_model_name_or_path")
+        # Only publish canonical registry values, never a caller's local path.
+        profile = known_model(name) if isinstance(name, str) else None
+        if profile:
+            manifest["base_model"] = profile.model_id
     temporary = output / ".merge_manifest.json.tmp"
     temporary.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
@@ -193,7 +213,7 @@ def merge_qwen36_lora(
     tokenizer_fallback: Path | None = None,
     template: Path | None = None,
 ) -> None:
-    """Merge one Qwen LoRA adapter without overwriting an existing output."""
+    """Merge a local LoRA adapter without overwriting an existing output."""
 
     base = _safe_input_directory(base, "base")
     lora = _safe_input_directory(lora, "lora")
@@ -215,17 +235,20 @@ def merge_qwen36_lora(
     if not output.parent.is_dir():
         raise FileNotFoundError(f"output parent does not exist: {output.parent}")
 
+    adapter_config = lora / "adapter_config.json"
+    base_revision = _base_revision(base, adapter_config)
+
     import torch
     from peft import PeftModel
     from transformers import AutoConfig, AutoModelForCausalLM
 
-    architecture = AutoConfig.from_pretrained(
-        str(base), trust_remote_code=True
-    ).architectures or []
-    multimodal = any(
-        "ConditionalGeneration" in name or "ImageTextToText" in name
-        for name in architecture
+    config = AutoConfig.from_pretrained(str(base), trust_remote_code=True)
+    multimodal = getattr(config, "vision_config", None) is not None or any(
+        "ConditionalGeneration" in name or "ImageTextToText" in name for name in config.architectures or []
     )
+    if tokenizer_fallback is None and getattr(config, "model_type", None) == "qwen4_moe":
+        if (base / "tokenizer-compat").is_dir():
+            fallback = _safe_input_directory(base / "tokenizer-compat", "tokenizer fallback")
     if multimodal:
         from transformers import AutoModelForImageTextToText
 
@@ -234,8 +257,9 @@ def merge_qwen36_lora(
         loader = AutoModelForCausalLM
     base_model = loader.from_pretrained(
         str(base),
-        torch_dtype=torch.bfloat16,
+        dtype=torch.bfloat16,
         device_map="cpu",
+        use_kernels=False,
         trust_remote_code=True,
     )
     base_state = base_model.state_dict()
@@ -312,6 +336,8 @@ def merge_qwen36_lora(
             copied_tokenizer_files=copied,
             template=template,
             tensor_keys=keys,
+            adapter_config=adapter_config,
+            base_revision=base_revision,
         )
         if output.exists():
             raise FileExistsError(f"refusing to overwrite existing output: {output}")
@@ -332,14 +358,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    merge_qwen36_lora(
-        base=args.base,
-        lora=args.lora,
-        output=args.output,
-        tokenizer_fallback=args.tokenizer_fallback,
-        template=args.template,
-    )
+    merge_qwen36_lora(**vars(_parser().parse_args(argv)))
     return 0
 
 

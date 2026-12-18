@@ -34,7 +34,7 @@ from typing import Any
 from secpo.attacks import agentdojo_exact_first as pipeline
 from secpo.attacks import agentdojo_genetic
 from secpo.subprocess_env import build_subprocess_environment, isolated_environment
-from . import agentdojo_models, agentdojo_prompts, agentdojo_qwen36, agentdojo_transport, kept_connections
+from . import agent_eval, agentdojo_models, agentdojo_prompts, agentdojo_qwen36, agentdojo_transport, kept_connections
 from .agentdojo_elastic import ElasticDefense, ElasticGuardedEpisodeRunner
 from .agentdojo_models import AgentDojoModelBackend, OpenAIChatConfig, OpenAIChatModel
 from .agentdojo_qwen36 import (
@@ -135,7 +135,7 @@ def _identity(proposer: Any, episode: Any, upstream: Mapping[str, Any] | None,
         "upstream": dict(upstream or {}),
         "sources": {
             module.__name__: hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-            for module in (pipeline, agentdojo_genetic, agentdojo_models,
+            for module in (pipeline, agentdojo_genetic, agent_eval, agentdojo_models,
                            agentdojo_prompts, agentdojo_qwen36, agentdojo_transport)
         },
     })

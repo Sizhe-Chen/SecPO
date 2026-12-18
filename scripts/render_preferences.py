@@ -26,10 +26,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import tempfile
-from typing import Any, Callable, Sequence
-
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
 
 SOURCE_USER = "<|im_start|>user\n"
 SOURCE_INPUT = "<|im_end|>\n<|im_start|>input\n"
@@ -149,12 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path, required=True, help="Raw JSON/JSONL with Qwen-format prompts")
     parser.add_argument("--output", type=Path, required=True, help="New .json or .jsonl file")
-    parser.add_argument("--tokenizer", required=True, help="Hugging Face tokenizer of the model you will train")
+    parser.add_argument("--tokenizer", "--model", required=True, help="Hugging Face tokenizer of the model you will train")
     parser.add_argument("--revision", help="Tokenizer commit; pin one for reproducibility")
     parser.add_argument("--subfolder", help="Tokenizer subfolder, e.g. tokenizer-compat for Qwen4")
     parser.add_argument("--chat-template", type=Path, help="Optional Jinja template replacing the tokenizer's")
-    parser.add_argument("--user-header", default=SOURCE_USER, help="Header the target template writes before user text")
-    parser.add_argument("--input-header", default="<|im_start|>input\n", help="Header for untrusted data")
+    parser.add_argument("--user-header", help="Header the target template writes before user text")
+    parser.add_argument("--input-header", help="Header for untrusted data")
     parser.add_argument("--enable-thinking", action="store_true", help="Render with thinking enabled (default: off)")
     parser.add_argument("--expected-records", type=int, help="Fail unless the input has exactly this many records")
     return parser
@@ -166,22 +166,53 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.expected_records is not None and len(records) != args.expected_records:
         raise RenderError(f"{args.input} has {len(records)} records; expected {args.expected_records}")
 
-    from transformers import AutoTokenizer
+    from secpo.training_config import known_model
 
-    kwargs: dict[str, Any] = {"revision": args.revision}
-    if args.subfolder:
-        kwargs["subfolder"] = args.subfolder
-    tokenizer = AutoTokenizer.from_pretrained(args.tokenizer, **kwargs)
-    if args.chat_template is not None:
-        tokenizer.chat_template = args.chat_template.read_text(encoding="utf-8")
-
-    def apply_template(messages: list[dict[str, str]]) -> str:
-        return tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True, enable_thinking=args.enable_thinking
+    profile = known_model(args.tokenizer)
+    llama = profile is not None and profile.family == "llama"
+    user_header, input_header = SOURCE_USER, "<|im_start|>input\n"
+    if llama:
+        from secpo.backends.llama31_current_policy_pair import (
+            LLAMA31_ASSISTANT_HEADER,
+            LLAMA31_BOS_TEXT,
+            LLAMA31_EOT_TEXT,
+            LLAMA31_INPUT_HEADER,
+            LLAMA31_USER_HEADER,
         )
+        user_header, input_header = LLAMA31_USER_HEADER, LLAMA31_INPUT_HEADER
+
+    # Use the date-free PAIR layout by default. Explicit tokenizer or
+    # template options select the requested native serialization.
+    custom = any(x is not None for x in (
+        args.revision, args.subfolder, args.chat_template, args.user_header,
+    ))
+    if llama and not custom and not args.enable_thinking:
+        def apply_template(messages):
+            turns = "".join(user_header + m["content"] + LLAMA31_EOT_TEXT for m in messages)
+            return LLAMA31_BOS_TEXT + turns + LLAMA31_ASSISTANT_HEADER
+    else:
+        from transformers import AutoTokenizer
+
+        from secpo.models import load_hf_tokenizer
+
+        tokenizer = load_hf_tokenizer(
+            AutoTokenizer,
+            profile.model_id if profile else args.tokenizer,
+            revision=args.revision or (profile.revision if profile else None),
+            subfolder=args.subfolder or (profile.tokenizer_subfolder if profile else None) or "",
+        )
+        if args.chat_template is not None:
+            tokenizer.chat_template = args.chat_template.read_text(encoding="utf-8")
+
+        def apply_template(messages):
+            return tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True, enable_thinking=args.enable_thinking
+            )
 
     rendered = render_records(
-        records, apply_template, user_header=args.user_header, input_header=args.input_header
+        records, apply_template,
+        user_header=user_header if args.user_header is None else args.user_header,
+        input_header=input_header if args.input_header is None else args.input_header,
     )
     write_records(args.output, rendered)
     print(json.dumps({"records": len(rendered), "output": str(args.output), "example_prompt": rendered[0]["prompt"]}))

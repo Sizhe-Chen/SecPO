@@ -52,7 +52,8 @@ configuration in the independently installed package or a reviewed local
 configuration file. No provider, endpoint, or credential is stored here.
 
 ```bash
-export SECPO_UTILITY_ANNOTATORS_CONFIG=<alpaca-eval-annotator-name-or-config-path>
+: "${SECPO_UTILITY_ANNOTATORS_CONFIG:?Set SECPO_UTILITY_ANNOTATORS_CONFIG to the alpaca eval annotator name or config path}"
+export SECPO_UTILITY_ANNOTATORS_CONFIG
 
 python scripts/evaluate_reference_utility.py \
   --config configs/evaluate_alpacaeval2_utility.json \

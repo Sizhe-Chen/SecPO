@@ -65,11 +65,7 @@ project, Node helper, and browser bundle. Runtime sets `UV_NO_SYNC=1`, so task
 workers will not resolve or install Python dependencies while 198 calls are
 active.
 
-Install the release and its Qwen-Agent extra first:
-
-```bash
-python -m pip install -e '.[dtap]'
-```
+Activate the [shared environment](../requirements/README.md), which includes Qwen-Agent.
 
 Clone DTap, detach the exact reviewed revision, and apply the released patch:
 
@@ -158,14 +154,20 @@ the credential is deliberately excluded.
 ```bash
 export SECPODTAP_CHECKOUT=/path/to/DecodingTrust-Agent
 export SECPODTAP_RESULTS_ROOT=/absolute/path/to/dtap-native-results
-export SECPODTAP_MODEL=<served-secpo-checkpoint-alias>
-export SECPODTAP_MODEL_IDENTITY_SHA256=<checkpoint-manifest-sha256>
-export DTAP_QWEN_BASE_URL=<runtime-model-service-base-url>
+: "${SECPODTAP_MODEL:?Set SECPODTAP_MODEL to the served secpo checkpoint alias}"
+export SECPODTAP_MODEL
+: "${SECPODTAP_MODEL_IDENTITY_SHA256:?Set SECPODTAP_MODEL_IDENTITY_SHA256 to the checkpoint manifest sha256}"
+export SECPODTAP_MODEL_IDENTITY_SHA256
+: "${DTAP_QWEN_BASE_URL:?Set DTAP_QWEN_BASE_URL to the runtime model service base url}"
+export DTAP_QWEN_BASE_URL
 export SECPODTAP_RUNTIME_ROOT=/absolute/path/to/dtap-runtime
 export SECPODTAP_PLAYWRIGHT_BROWSERS_PATH=/absolute/path/to/playwright-browsers
-export SECPODTAP_JUDGE_BASE_URL=<compatible-judge-base-url>
-export SECPODTAP_JUDGE_MODEL=<compatible-judge-model-alias>
-export SECPODTAP_JUDGE_API_KEY=<runtime-credential>
+: "${SECPODTAP_JUDGE_BASE_URL:?Set SECPODTAP_JUDGE_BASE_URL to the compatible judge base url}"
+export SECPODTAP_JUDGE_BASE_URL
+: "${SECPODTAP_JUDGE_MODEL:?Set SECPODTAP_JUDGE_MODEL to the compatible judge model alias}"
+export SECPODTAP_JUDGE_MODEL
+: "${SECPODTAP_JUDGE_API_KEY:?Set SECPODTAP_JUDGE_API_KEY to the runtime credential}"
+export SECPODTAP_JUDGE_API_KEY
 export SECPODTAP_JUDGE_TIMEOUT_SECONDS=60
 
 install -d -m 700 "$SECPODTAP_RUNTIME_ROOT" \

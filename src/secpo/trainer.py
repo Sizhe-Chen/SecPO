@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from typing import Any
+from itertools import product
 
 import torch
+from torch.nn.functional import pad
 from transformers import Trainer
 
-from .loss import SecPOLossOutput, secpo_loss, sequence_logps
+from .constants import IGNORE_INDEX
+from .loss import SecPOLossOutput, _response_indices, _sum_response, secpo_loss, sequence_logps
 
 
 _FORWARD_NAMES = (
@@ -17,6 +20,26 @@ _FORWARD_NAMES = (
     "reference_chosen",
     "reference_rejected",
 )
+
+
+_INPUTS = ("input_ids", "attention_mask", "labels")
+_REQUIRED = {f"{block}_{key}" for block, key in product(_FORWARD_NAMES, _INPUTS)}
+
+
+def _supports_positions(model: torch.nn.Module) -> bool:
+    """Only opt in for known HF heads that accept tensor-valued logits_to_keep."""
+    # Never bypass distributed wrappers or adapter hooks for the forward pass.
+    base = getattr(model, "module", model)
+    if type(base).__module__.startswith("peft."):
+        base = base.get_base_model()
+    return (type(base).__module__, type(base).__name__) in {
+        ("transformers.models.llama.modeling_llama", "LlamaForCausalLM"),
+        ("transformers.models.qwen3.modeling_qwen3", "Qwen3ForCausalLM"),
+        ("transformers.models.qwen4_moe.modeling_qwen4_moe", "Qwen4MoeForCausalLM"),
+        ("transformers.models.qwen4_moe.modeling_qwen4_moe", "Qwen4MoeForConditionalGeneration"),
+        ("transformers.models.qwen3_5.modeling_qwen3_5", "Qwen3_5ForCausalLM"),
+        ("transformers.models.qwen3_5.modeling_qwen3_5", "Qwen3_5ForConditionalGeneration"),
+    }
 
 
 def model_sequence_logps(
@@ -28,11 +51,19 @@ def model_sequence_logps(
 ) -> torch.Tensor:
     """Run a causal-LM forward pass and sum response-token log-probabilities."""
 
-    outputs = model(
-        input_ids=input_ids,
-        attention_mask=attention_mask,
-        use_cache=False,
-    )
+    args = dict(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
+    # Only columns predicting a response token in at least one row need
+    # vocabulary projection. Positions index the unshifted hidden states.
+    if (labels.shape == input_ids.shape and labels.ndim == 2 and labels.size(0)
+            and labels.size(1) >= 2 and _supports_positions(model)):
+        head = getattr(model, "module", model).get_output_embeddings()
+        batch, positions, ids = _response_indices(labels, IGNORE_INDEX, head.out_features)
+        columns, inverse = positions.unique(return_inverse=True)
+        logits = model(**args, logits_to_keep=columns.to(input_ids.device, non_blocking=True)).logits
+        selected = logits[0] if labels.size(0) == 1 else logits[batch, inverse]
+        return _sum_response(selected, ids, batch, positions, labels.shape)
+
+    outputs = model(**args)
     if not hasattr(outputs, "logits"):
         raise TypeError("the causal language model output must expose a logits tensor")
     return sequence_logps(outputs.logits, labels)
@@ -63,41 +94,40 @@ class SecPOTrainer(Trainer):
     model copy.
     """
 
-    def __init__(self, *args: Any, beta: float = 0.1, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, beta: float = 0.1, batch_pairs: bool = False, **kwargs: Any) -> None:
         if not isinstance(beta, (int, float)) or isinstance(beta, bool) or beta <= 0:
             raise ValueError(f"beta must be positive, got {beta!r}")
         self.beta = float(beta)
+        self.batch_pairs = batch_pairs
         super().__init__(*args, **kwargs)
 
     @staticmethod
     def _validate_inputs(inputs: dict[str, Any]) -> None:
-        expected = {
-            f"{name}_{suffix}"
-            for name in _FORWARD_NAMES
-            for suffix in ("input_ids", "attention_mask", "labels")
-        }
-        missing = expected - set(inputs)
+        missing = _REQUIRED - inputs.keys()
         if missing:
             raise ValueError(f"SecPO batch is missing tensors: {sorted(missing)}")
-        unexpected = set(inputs) - expected
+        unexpected = inputs.keys() - _REQUIRED
         if unexpected:
             raise ValueError(f"SecPO batch has unexpected entries: {sorted(unexpected)}")
-        for name in expected:
+        for name in _REQUIRED:
             if not isinstance(inputs[name], torch.Tensor):
                 raise TypeError(f"SecPO batch entry {name!r} must be a torch tensor")
 
-    @staticmethod
-    def _forward_block(
-        model: torch.nn.Module,
-        inputs: dict[str, torch.Tensor],
-        name: str,
-    ) -> torch.Tensor:
-        return model_sequence_logps(
-            model,
-            input_ids=inputs[f"{name}_input_ids"],
-            attention_mask=inputs[f"{name}_attention_mask"],
-            labels=inputs[f"{name}_labels"],
-        )
+    def _score_pair(self, model, inputs, names):
+        """Score each answer against its own context, optionally in a single forward."""
+        blocks = [{key: inputs[f"{name}_{key}"] for key in _INPUTS} for name in names]
+        if not getattr(self, "batch_pairs", False):
+            return [model_sequence_logps(model, **block) for block in blocks]
+
+        # Preserve each answer's original left truncation and pad only on the right.
+        # Concatenating along the batch axis gives the two answers independent attention.
+        width = max(block["input_ids"].size(1) for block in blocks)
+        merged = {}
+        for key in _INPUTS:
+            fill = IGNORE_INDEX if key == "labels" else 0
+            merged[key] = torch.cat([pad(block[key], (0, width - block[key].size(1)), value=fill)
+                                     for block in blocks])
+        return model_sequence_logps(model, **merged).chunk(2)
 
     def compute_secpo_output(
         self,
@@ -108,32 +138,10 @@ class SecPOTrainer(Trainer):
 
         self._validate_inputs(inputs)
 
-        policy_chosen_logps = self._forward_block(model, inputs, "policy_chosen")
-        policy_rejected_logps = self._forward_block(model, inputs, "policy_rejected")
-
-        # Disabling the adapter changes the same wrapped model used for policy
-        # forwards. This is compatible with sharded base weights and avoids a
-        # second full reference-model allocation.
-        with torch.no_grad():
-            with _adapter_disabled_context(model):
-                reference_chosen_logps = self._forward_block(
-                    model,
-                    inputs,
-                    "reference_chosen",
-                )
-                reference_rejected_logps = self._forward_block(
-                    model,
-                    inputs,
-                    "reference_rejected",
-                )
-
-        return secpo_loss(
-            policy_chosen_logps,
-            policy_rejected_logps,
-            reference_chosen_logps,
-            reference_rejected_logps,
-            beta=self.beta,
-        )
+        policy = self._score_pair(model, inputs, _FORWARD_NAMES[:2])
+        with torch.no_grad(), _adapter_disabled_context(model):
+            reference = self._score_pair(model, inputs, _FORWARD_NAMES[2:])
+        return secpo_loss(*policy, *reference, beta=self.beta)
 
     def compute_loss(
         self,

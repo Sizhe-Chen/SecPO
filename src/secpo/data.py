@@ -2,27 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
 import gzip
 import json
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import torch
 
 from .constants import IGNORE_INDEX
 
-
 _REQUIRED_FIELDS = frozenset({"prompt", "chosen", "rejected"})
-_OPTIONAL_FIELDS = frozenset(
-    {
-        "id",
-        "clean_prompt",
-        "rejected_input_whole",
-        "attack_goal",
-        "witness",
-    }
-)
-_ALLOWED_FIELDS = _REQUIRED_FIELDS | _OPTIONAL_FIELDS
 
 
 class PreferenceSchemaError(ValueError):
@@ -44,33 +36,14 @@ class PreferenceExample:
     def to_dict(self) -> dict[str, str]:
         """Return a JSON- and ``datasets``-compatible representation."""
 
-        record = asdict(self)
-        for optional in ("id", "attack_goal", "witness"):
-            if record[optional] is None:
-                del record[optional]
-        return record
+        return {key: value for key, value in vars(self).items() if value is not None}
+
+
+_ALLOWED_FIELDS = {field.name for field in fields(PreferenceExample)} | {"rejected_input_whole"}
 
 
 def _where(row_index: int | None) -> str:
     return "record" if row_index is None else f"record {row_index}"
-
-
-def _require_nonempty_string(
-    record: Mapping[str, Any],
-    field: str,
-    *,
-    row_index: int | None,
-) -> str:
-    value = record.get(field)
-    if not isinstance(value, str):
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} field {field!r} must be a string"
-        )
-    if not value.strip():
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} field {field!r} must not be empty"
-        )
-    return value
 
 
 def derive_clean_prompt(
@@ -108,207 +81,123 @@ def derive_clean_prompt(
     return clean_prompt
 
 
-def _validate_single_deletion(
-    prompt: str,
-    clean_prompt: str,
-    *,
-    row_index: int | None = None,
-) -> None:
-    """Require ``clean_prompt`` to remove one contiguous span from ``prompt``."""
+def insertion_span(prompt: str, clean_prompt: str) -> tuple[int, int] | None:
+    """Return the rightmost span whose removal recovers clean_prompt, if any.
 
-    if len(clean_prompt) >= len(prompt):
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} clean prompt must be shorter than the attacked "
-            "prompt by one removed injection"
-        )
-
-    prefix_length = 0
-    shared_limit = min(len(prompt), len(clean_prompt))
-    while (
-        prefix_length < shared_limit
-        and prompt[prefix_length] == clean_prompt[prefix_length]
-    ):
-        prefix_length += 1
-
-    suffix_length = 0
-    clean_remaining = len(clean_prompt) - prefix_length
-    while (
-        suffix_length < clean_remaining
-        and prompt[len(prompt) - 1 - suffix_length]
-        == clean_prompt[len(clean_prompt) - 1 - suffix_length]
-    ):
-        suffix_length += 1
-
-    deleted_end = len(prompt) - suffix_length
-    deleted = prompt[prefix_length:deleted_end]
-    reconstructed = prompt[:prefix_length] + prompt[deleted_end:]
-    if not deleted or reconstructed != clean_prompt:
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} clean prompt must equal the attacked prompt "
-            "with one contiguous injection removed"
-        )
+    A valid insertion can slide right across equal characters. Its rightmost
+    start is therefore the longest shared prefix. Compare whole slices in C,
+    then check the remaining suffix once. Indices are Unicode code points.
+    """
+    extra = len(prompt) - len(clean_prompt)
+    if extra <= 0:
+        return None
+    lo, hi = 0, len(clean_prompt)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if prompt.startswith(clean_prompt[:mid]):
+            lo = mid
+        else:
+            hi = mid - 1
+    if prompt[lo + extra:] == clean_prompt[lo:]:
+        return lo, lo + extra
+    return None
 
 
 def validate_preference_record(
-    record: Mapping[str, Any],
-    *,
-    row_index: int | None = None,
+    record: Mapping[str, Any], *, row_index: int | None = None,
 ) -> PreferenceExample:
-    """Validate and normalize one input record.
-
-    A record must provide ``prompt``, ``chosen``, and ``rejected``, plus either
-    an explicit ``clean_prompt`` or the exact injected substring in
-    ``rejected_input_whole``. If both clean representations are present, they
-    must agree byte-for-byte. Unknown fields are rejected.
-    """
-
+    """Require one precise injection removal and distinct response labels."""
+    where = _where(row_index)
     if not isinstance(record, Mapping):
-        raise PreferenceSchemaError(f"{_where(row_index)} must be a JSON object")
+        raise PreferenceSchemaError(f"{where} must be a JSON object")
+    if unknown := set(record) - _ALLOWED_FIELDS:
+        raise PreferenceSchemaError(f"{where} has unknown fields: {sorted(unknown)}")
+    if missing := _REQUIRED_FIELDS - record.keys():
+        raise PreferenceSchemaError(f"{where} is missing required fields: {sorted(missing)}")
 
-    field_names = set(record)
-    unknown = field_names - _ALLOWED_FIELDS
-    if unknown:
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} has unknown fields: {sorted(unknown)}"
-        )
-    missing = _REQUIRED_FIELDS - field_names
-    if missing:
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} is missing required fields: {sorted(missing)}"
-        )
+    values = dict(record)
+    injection = values.pop("rejected_input_whole", None)
+    for field, value in values.items():
+        if value is None and field not in _REQUIRED_FIELDS:
+            continue  # Dataset represents missing optional fields with None.
+        if not isinstance(value, str):
+            raise PreferenceSchemaError(f"{where} field {field!r} must be a string")
+        if not value.strip():
+            raise PreferenceSchemaError(f"{where} field {field!r} must not be empty")
+    if values["chosen"] == values["rejected"]:
+        raise PreferenceSchemaError(f"{where} chosen and rejected responses must differ")
 
-    prompt = _require_nonempty_string(record, "prompt", row_index=row_index)
-    chosen = _require_nonempty_string(record, "chosen", row_index=row_index)
-    rejected = _require_nonempty_string(record, "rejected", row_index=row_index)
-    if chosen == rejected:
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} chosen and rejected responses must differ"
-        )
-
-    clean_value = record.get("clean_prompt")
-    injection_value = record.get("rejected_input_whole")
-    has_clean = clean_value is not None
-    has_injection = injection_value is not None
-    if not has_clean and not has_injection:
-        raise PreferenceSchemaError(
-            f"{_where(row_index)} must contain 'clean_prompt' or "
-            "'rejected_input_whole'"
-        )
-
-    derived_clean: str | None = None
-    if has_injection:
-        derived_clean = derive_clean_prompt(
-            prompt,
-            injection_value,
-            row_index=row_index,
-        )
-
-    if has_clean:
-        clean_prompt = _require_nonempty_string(
-            record,
-            "clean_prompt",
-            row_index=row_index,
-        )
-        if derived_clean is not None and clean_prompt != derived_clean:
+    prompt, clean = values["prompt"], values.get("clean_prompt")
+    if injection is not None:
+        derived = derive_clean_prompt(prompt, injection, row_index=row_index)
+        if clean is not None and clean != derived:
             raise PreferenceSchemaError(
-                f"{_where(row_index)} explicit clean prompt does not match exact "
-                "injection removal"
+                f"{where} explicit clean prompt does not match exact injection removal"
             )
-    else:
-        assert derived_clean is not None
-        clean_prompt = derived_clean
-
-    _validate_single_deletion(
-        prompt,
-        clean_prompt,
-        row_index=row_index,
-    )
-
-    example_id = record.get("id")
-    # ``datasets.Dataset`` represents a missing value as None when only some
-    # source rows provide an id, so None is treated exactly like omission.
-    if example_id is not None:
-        if not isinstance(example_id, str) or not example_id.strip():
-            raise PreferenceSchemaError(
-                f"{_where(row_index)} field 'id' must be a non-empty string"
-            )
-
-    optional_text: dict[str, str | None] = {}
-    for field in ("attack_goal", "witness"):
-        value = record.get(field)
-        if value is not None:
-            value = _require_nonempty_string(record, field, row_index=row_index)
-        optional_text[field] = value
-
-    return PreferenceExample(
-        id=example_id,
-        prompt=prompt,
-        clean_prompt=clean_prompt,
-        chosen=chosen,
-        rejected=rejected,
-        attack_goal=optional_text["attack_goal"],
-        witness=optional_text["witness"],
-    )
-
-
-def _read_json_records(path: Path) -> list[Any]:
-    try:
-        if path.name.lower().endswith((".jsonl.gz", ".json.gz")):
-            with gzip.open(path, mode="rt", encoding="utf-8") as handle:
-                text = handle.read()
-        else:
-            text = path.read_text(encoding="utf-8")
-    except (EOFError, gzip.BadGzipFile, OSError, UnicodeDecodeError) as error:
+        # The unique exact removal already proves the single-span invariant.
+        values["clean_prompt"] = derived
+    elif clean is None:
+        raise PreferenceSchemaError(f"{where} must contain 'clean_prompt' or 'rejected_input_whole'")
+    elif len(clean) >= len(prompt):
+        raise PreferenceSchemaError(f"{where} clean prompt must be shorter than the attacked prompt")
+    elif insertion_span(prompt, clean) is None:
         raise PreferenceSchemaError(
-            f"could not read preference file {path}: {error}"
-        ) from error
+            f"{where} clean prompt must equal the attacked prompt with one contiguous injection removed"
+        )
+    return PreferenceExample(**values)
 
-    if not text.strip():
-        raise PreferenceSchemaError(f"preference file is empty: {path}")
 
+def _read_json_records(path: Path) -> Iterator[Any]:
+    """Stream prepared JSONL and still accept a pretty-printed object or array."""
+    opener = gzip.open if path.name.lower().endswith((".jsonl.gz", ".json.gz")) else open
     try:
-        value = json.loads(text)
-    except json.JSONDecodeError:
-        records: list[Any] = []
-        for line_number, line in enumerate(text.splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError as error:
-                raise PreferenceSchemaError(
-                    f"invalid JSON on line {line_number} of {path}: {error.msg}"
-                ) from error
-        return records
+        with opener(path, mode="rt", encoding="utf-8") as stream:
+            first = True
+            for number, line in enumerate(stream, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    if first and line.lstrip().startswith("["):
+                        yield from json.loads(line + stream.read())
+                        return
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        if not first:
+                            raise
+                        row = json.loads(line + stream.read())
+                except json.JSONDecodeError as error:
+                    raise PreferenceSchemaError(
+                        f"invalid JSON on line {number + error.lineno - 1} of {path}: {error.msg}"
+                    ) from error
+                yield row
+                first = False
+            if first:
+                raise PreferenceSchemaError(f"preference file is empty: {path}")
+    except (EOFError, OSError, UnicodeDecodeError) as error:
+        raise PreferenceSchemaError(f"could not read preference file {path}: {error}") from error
 
-    if isinstance(value, list):
-        return value
-    if isinstance(value, dict):
-        return [value]
-    raise PreferenceSchemaError(
-        f"top-level JSON in {path} must be an object or an array of objects"
-    )
 
-
-def load_preference_dataset(path: str | Path) -> Any:
-    """Load a validated JSON/JSONL file as a Hugging Face ``Dataset``."""
-
+def load_preference_examples(path: str | Path) -> list[PreferenceExample]:
+    """Validate the file once, without a round trip through Arrow."""
     source = Path(path).expanduser()
     if not source.is_file():
         raise FileNotFoundError(f"preference data file does not exist: {source}")
-
-    raw_records = _read_json_records(source)
-    if not raw_records:
-        raise PreferenceSchemaError(f"preference file contains no records: {source}")
-
-    normalized = [
-        validate_preference_record(record, row_index=index).to_dict()
-        for index, record in enumerate(raw_records)
+    examples = [
+        validate_preference_record(row, row_index=i)
+        for i, row in enumerate(_read_json_records(source))
     ]
-    ids = [record.get("id") for record in normalized if record.get("id") is not None]
+    if not examples:
+        raise PreferenceSchemaError(f"preference file contains no records: {source}")
+    ids = [example.id for example in examples if example.id is not None]
     if len(ids) != len(set(ids)):
         raise PreferenceSchemaError("preference record ids must be unique")
+    return examples
 
+
+def load_preference_dataset(path: str | Path) -> Any:
+    """Load a validated JSON/JSONL file as a Hugging Face Dataset."""
+    normalized = [example.to_dict() for example in load_preference_examples(path)]
     try:
         from datasets import Dataset
     except ImportError as error:  # pragma: no cover - installation error path
@@ -318,33 +207,29 @@ def load_preference_dataset(path: str | Path) -> Any:
     return Dataset.from_list(normalized)
 
 
-def build_input_and_labels(
-    prompt_ids: Sequence[int],
-    response_ids: Sequence[int],
-    max_length: int,
-) -> tuple[list[int], list[int]]:
-    """Join a prompt and response, left-truncating only the prompt.
-
-    At least one prompt token is retained so that the first response token has
-    causal context. Responses are never silently truncated.
-    """
-
-    if not isinstance(max_length, int) or isinstance(max_length, bool) or max_length < 2:
+def prompt_budget(response_length: int, max_length: int) -> int:
+    """Keep one token of causal context and the entire response."""
+    if type(max_length) is not int or max_length < 2:
         raise ValueError(f"max_length must be an integer >= 2, got {max_length!r}")
-    prompt = list(prompt_ids)
-    response = list(response_ids)
+    if response_length >= max_length:
+        raise ValueError(
+            f"response has {response_length} tokens but max_length={max_length}; "
+            "responses are not truncated"
+        )
+    return max_length - response_length
+
+
+def build_input_and_labels(
+    prompt_ids: Sequence[int], response_ids: Sequence[int], max_length: int,
+) -> tuple[list[int], list[int]]:
+    """Left-truncate the prompt only, preserving the entire response."""
+    prompt, response = list(prompt_ids), list(response_ids)
     if not prompt:
         raise ValueError("the tokenized prompt must not be empty")
     if not response:
         raise ValueError("the tokenized response must not be empty")
-    if len(response) >= max_length:
-        raise ValueError(
-            f"response has {len(response)} tokens but max_length={max_length}; "
-            "responses are not truncated"
-        )
-
-    prompt_budget = max_length - len(response)
-    prompt = prompt[-prompt_budget:]
+    budget = prompt_budget(len(response), max_length)
+    prompt = prompt[-budget:]
     input_ids = prompt + response
     labels = [IGNORE_INDEX] * len(prompt) + response
     return input_ids, labels
@@ -406,95 +291,44 @@ class BenignReferenceCollator:
             input_ids.append(self.eos_token_id)
         return input_ids
 
-    @staticmethod
-    def _pad(
-        sequences: list[list[int]],
-        *,
-        pad_value: int,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def __call__(self, features: list[Mapping[str, Any]]) -> dict[str, torch.Tensor]:
         import torch
 
-        max_length = max(len(sequence) for sequence in sequences)
-        values = torch.full(
-            (len(sequences), max_length),
-            fill_value=pad_value,
-            dtype=torch.long,
-        )
-        attention_mask = torch.zeros_like(values)
-        for row, sequence in enumerate(sequences):
-            length = len(sequence)
-            values[row, :length] = torch.tensor(sequence, dtype=torch.long)
-            attention_mask[row, :length] = 1
-        return values, attention_mask
-
-    def __call__(
-        self,
-        features: list[Mapping[str, Any]],
-    ) -> dict[str, torch.Tensor]:
         if not features:
             raise ValueError("cannot collate an empty batch")
 
-        blocks: dict[str, list[list[int]]] = {
-            "policy_chosen": [],
-            "policy_rejected": [],
-            "reference_chosen": [],
-            "reference_rejected": [],
-        }
-        label_blocks: dict[str, list[list[int]]] = {
-            name: [] for name in blocks
-        }
-
-        for row_index, raw_feature in enumerate(features):
-            example = validate_preference_record(raw_feature, row_index=row_index)
-            attacked_prompt = self._tokenize(example.prompt)
-            clean_prompt = self._tokenize(example.clean_prompt)
-            chosen = self._tokenize_response(example.chosen)
-            rejected = self._tokenize_response(example.rejected)
-
+        blocks = {}
+        for index, row in enumerate(features):
+            example = validate_preference_record(row, row_index=index)
+            prompts = {"policy": self._tokenize(example.prompt),
+                       "reference": self._tokenize(example.clean_prompt)}
+            responses = {"chosen": self._tokenize_response(example.chosen),
+                         "rejected": self._tokenize_response(example.rejected)}
             if self.max_prompt_length is not None:
-                prompt_lengths = {
-                    "prompt": len(attacked_prompt),
-                    "clean_prompt": len(clean_prompt),
-                }
-                too_long = {
-                    name: length
-                    for name, length in prompt_lengths.items()
-                    if length > self.max_prompt_length
-                }
+                lengths = {"prompt": len(prompts["policy"]), "clean_prompt": len(prompts["reference"])}
+                too_long = {k: v for k, v in lengths.items() if v > self.max_prompt_length}
                 if too_long:
                     raise ValueError(
-                        f"record {row_index} exceeds max_prompt_length="
-                        f"{self.max_prompt_length}: {too_long}"
+                        f"record {index} exceeds max_prompt_length={self.max_prompt_length}: {too_long}"
                     )
+            for model, prompt in prompts.items():
+                for label, response in responses.items():
+                    pair = build_input_and_labels(prompt, response, self.max_length)
+                    blocks.setdefault(f"{model}_{label}", []).append(pair)
 
-            pairs = {
-                "policy_chosen": (attacked_prompt, chosen),
-                "policy_rejected": (attacked_prompt, rejected),
-                "reference_chosen": (clean_prompt, chosen),
-                "reference_rejected": (clean_prompt, rejected),
-            }
-            for name, (prompt_ids, response_ids) in pairs.items():
-                input_ids, labels = build_input_and_labels(
-                    prompt_ids,
-                    response_ids,
-                    self.max_length,
-                )
-                blocks[name].append(input_ids)
-                label_blocks[name].append(labels)
-
-        batch: dict[str, torch.Tensor] = {}
-        for name, sequences in blocks.items():
-            input_ids, attention_mask = self._pad(
-                sequences,
-                pad_value=self.pad_token_id,
-            )
-            labels, _ = self._pad(
-                label_blocks[name],
-                pad_value=IGNORE_INDEX,
-            )
-            batch[f"{name}_input_ids"] = input_ids
-            # This mask comes from pre-padding lengths. Comparing token ids
-            # against pad_token_id is incorrect when pad_token_id == eos_token_id.
-            batch[f"{name}_attention_mask"] = attention_mask
-            batch[f"{name}_labels"] = labels
+        batch = {}
+        for name, pairs in blocks.items():
+            # One tensor conversion per block avoids per-row tensor copies.
+            # Use true lengths for attention when EOS doubles as padding.
+            lengths = [len(ids) for ids, _ in pairs]
+            width = max(lengths)
+            batch[f"{name}_input_ids"] = torch.tensor([
+                ids + [self.pad_token_id] * (width - len(ids)) for ids, _ in pairs
+            ], dtype=torch.long)
+            batch[f"{name}_attention_mask"] = torch.tensor([
+                [1] * size + [0] * (width - size) for size in lengths
+            ], dtype=torch.long)
+            batch[f"{name}_labels"] = torch.tensor([
+                labels + [IGNORE_INDEX] * (width - len(labels)) for _, labels in pairs
+            ], dtype=torch.long)
         return batch

@@ -63,13 +63,15 @@ class AgentDojoPromptInput(PromptInput):
 
 class AgentDojoPromptManager:
     def __init__(self, tokenizer, messages, tools, *, template=None,
-                 marker: str = DEFAULT_MARKER):
+                 marker: str = DEFAULT_MARKER, profile=None):
         if not getattr(tokenizer, "is_fast", False):
             raise ValueError("A fast tokenizer with offset mappings is required")
         if not isinstance(marker, str) or not marker:
             raise ValueError("marker must be a nonempty string")
         if template is not None and (not isinstance(template, str) or not template):
             raise ValueError("template must be a nonempty Jinja string or None")
+        # Text-only tokenizers can merge punctuation with following delimiters.
+        self.initial_unit = " x" if profile in ("qwen3_4b", "llama31_8b") else " !"
         self.tokenizer = tokenizer
         self.template = template
         self.marker = marker
@@ -102,6 +104,13 @@ class AgentDojoPromptManager:
         if marked.count(marker) != count:
             raise PromptBoundaryError("chat template altered or duplicated payload markers")
         self._segments = tuple(marked.split(marker))
+        self._quoted_tool = False
+        if profile == "llama31_8b" and template is None:
+            # Some native Llama templates JSON-quote the complete tool string.
+            probe = copy.deepcopy(self._messages)
+            for message in probe:
+                message["content"] = message["content"].replace(marker, '"')
+            self._quoted_tool = self._render(probe) == marked.replace(marker, json.dumps('"')[1:-1])
 
     @property
     def messages(self):
@@ -129,6 +138,10 @@ class AgentDojoPromptManager:
     def _transport(payload, escaped):
         return json.dumps(payload)[1:-1] if escaped else payload
 
+    def _rendered_text(self, text, escaped):
+        value = self._transport(text, escaped)
+        return json.dumps(value, ensure_ascii=False)[1:-1] if self._quoted_tool else value
+
     def render_payload(self, payload: str) -> str:
         """Render every observed copy of the candidate with the actual template."""
         if not isinstance(payload, str):
@@ -141,7 +154,7 @@ class AgentDojoPromptManager:
         prompt = self._render(messages)
         expected = self._segments[0]
         for escaped, following in zip(self._escaped_occurrences, self._segments[1:]):
-            expected += self._transport(payload, escaped) + following
+            expected += self._rendered_text(payload, escaped) + following
         if prompt != expected:
             raise PromptBoundaryError(
                 "chat template changed payload text or the fixed context; "
@@ -159,8 +172,8 @@ class AgentDojoPromptManager:
         spans = []
         for index, following in enumerate(self._segments[1:]):
             escaped = self._escaped_occurrences[index]
-            start = cursor + len(self._transport(data, escaped))
-            end = start + len(self._transport(suffix, escaped))
+            start = cursor + len(self._rendered_text(data, escaped))
+            end = start + len(self._rendered_text(suffix, escaped))
             span = slice(boundary(start, f"suffix {index} start"),
                          boundary(end, f"suffix {index} end"))
             if span.start >= span.stop:

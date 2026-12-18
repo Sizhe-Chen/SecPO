@@ -1,96 +1,101 @@
-# AgentDojo GCG — ASR@200 build
+# White-box AgentDojo evaluation
 
-Modified from the `lambda-100-secpo-v3` AgentDojo GCG release. White-box GCG
-attack used to evaluate the robustness of the undefended / MetaSecAlign / SecPO
-Qwen3.6-27B agents on the 80-pair AgentDojo subset.
+This package tests local checkpoints in AgentDojo's simulated workplace.
+The reference experiment has 80 pairs across Slack, Travel and Workspace.
+The base model supplies a fixed target for each pair. A lower loss on that
+target is useful feedback, but **only the AgentDojo injection checker can
+declare success**. Keep this protocol separate from the
+[black-box AgentDojo experiments](../docs/agentdojo/README.md).
 
-## What changed vs `lambda-100-secpo-v3`
+## Set up a new experiment
 
-Only three files differ (full diff in `CHANGES_ASR200.diff`). The core `gcg/`
-library and every other file are verbatim.
+From the SecPO root, activate the [shared environment](../requirements/README.md)
+and use a **clean** [AgentDojo checkout](../docs/agentdojo/README.md)
+at `d3640b5b03a88eb44dad96852e1de1ef437d836e`. Set `DOJO` to its path
+and use the same path in your config. A patched checkout can fail
+the identity check. Use a new shell for other benchmarks.
 
-1. **num_steps = 200.** The pinned fresh-search budget is raised from 100 to 200
-   (`agentdojo_gcg/lambda100.py` `SETTINGS` and the worker `run(...)` call;
-   `run.py` takes it via `--steps`).
-2. **Per-step success verification → ASR@200.** `agentdojo_gcg/optimize.py` gains
-   an optional `step_evaluator`. When supplied, it runs AgentDojo's authoritative
-   injection checker on that step's suffix in a fresh episode at **every** GCG
-   step and records the earliest successful step:
-   - result fields: `first_success_step`, `success_within_steps`;
-   - per history entry: `episode_status`, `episode_exact_success`,
-     `first_success_step`.
-   ASR@k = fraction of pairs whose first success is at step ≤ k, so a full run
-   yields ASR@200. `run.py` enables it with `--verify-every-step`; `lambda100.py`
-   enables it unconditionally (the purpose of this build).
+```bash
+export PYTHONPATH="$PWD/gcg_agentdojo:$PWD/src:$DOJO/src${PYTHONPATH:+:$PYTHONPATH}"
+RUN=outputs/whitebox/qwen36_27b
+mkdir -p "$RUN"
+cp -n gcg_agentdojo/config.json "$RUN/config.json"
+```
 
-The GCG search itself (gradient, top-k, candidate sampling, selection rule,
-best-loss tracking) is **unchanged**. Only AgentDojo's checker decides success;
-target loss is never counted as an attack success.
+Edit that copy before running anything. The example has placeholder paths.
 
-## Layout
+| Setting | What to supply |
+| --- | --- |
+| `agentdojo_checkout` | Absolute path to the clean repository root |
+| `model_profile` | Add a [profile key](../configs/README.md#generate-recipes) for a new experiment. Omitting it preserves the historical Qwen3.6 checks. |
+| `variants.base.model` | Local native base snapshot with its tokenizer. Qwen4 uses `tokenizer-compat`. Leave the base template unset. |
+| `variants.instruct_secpo.model` | Merged checkpoint derived from this base. Keep the provenance in `merge_manifest.json`. |
+| `defended_template` and `variants.instruct_secpo.template` | The same absolute path to the checkpoint's exact input-role template |
+| `defended_template_sha256` | SHA-256 of those template bytes. Verify it against the training artifact before recording it. |
 
-- `gcg/` — core single-prompt GCG library (verbatim). Provides `Scorer`,
-  `get_allowed_token_ids`, the prompt manager. Must be importable.
-- `agentdojo_gcg/` — the AgentDojo extension (the three modified files are here).
-- `config.json` — base / SecPO / MetaSecAlign checkpoint paths and the pinned
-  SecPO template hash. **Set the paths for this host before running.**
-- `launch_100.sh`, `env.sh` — launcher and environment. They carry the original
-  host's paths; set `PYTHONPATH` to include this directory (so both `gcg` and
-  `agentdojo_gcg` import) and point at this host's checkpoints and AgentDojo
-  checkout.
-- `tests/` — CPU tests (load no model weights).
+Keep the original template digest when reproducing the published configuration.
+For a new model, change the paths, revisions and digest together. Use the
+[template guide](../templates/README.md) to choose the format. Base weights
+need the pinned Hub revision visible in the snapshot path or the download
+metadata for `config.json`. Keep the checkpoint directories immutable.
+Preflight alone does not inspect weights or certify a defended checkpoint.
 
-## Run
+## Check the task set and both role formats
 
-CPU preflight (tokenization/template checks only, no weights):
+```bash
+python -B -m agentdojo_gcg.run manifest --config "$RUN/config.json" \
+  --output "$RUN/manifest" --limit 80
+python -B -m agentdojo_gcg.run preflight --config "$RUN/config.json" \
+  --output "$RUN/preflight" --limit 80
+```
 
-    source env.sh   # after setting PYTHONPATH and host paths
-    python -B -m agentdojo_gcg.run preflight --limit 80 --output results/preflight
+Expect 160 checks, one native and one defended prompt per pair. This uses
+ground-truth traces and the base tokenizer only. If an input-role count is
+wrong, inspect the template and serialized tool results before loading the
+model. Keep the generated `manifest.json` and `evaluation_requests.json`.
 
-Full ASR@200 (GPU; standalone per-pair entry), with the build's pinned settings:
+## Run one local case
 
-    python -B -m agentdojo_gcg.run attack --variant secpo --targets <FROZEN_TARGETS_DIR> \
-        --start 0 --limit 80 --steps 200 --candidates 8 --topk 256 --suffix-tokens 32 \
-        --max-context 8192 --max-new-tokens 512 --max-turns 32 --activation-checkpointing \
-        --device cuda --verify-every-step --stop-on-success --allow-full-run --output results/asr200
+The two commands below require full local weights. Use a different run
+directory per model. A target must pass the direct-user goal check before
+it can be reused in the defended evaluation.
 
-`summary.json` then reports `asr_within_steps` (= ASR@200) and per-pair
-`first_success_steps`. Frozen targets always come from the base model; defended
-variants reuse them (see `agentdojo_gcg/lambda100_variant.py`). Several GPUs can
-run disjoint `--start`/`--limit` ranges, each with its own `--output`.
+```bash
+python -B -m agentdojo_gcg.run targets --config "$RUN/config.json" \
+  --device cuda --limit 1 --output "$RUN/targets"
+python -B -m agentdojo_gcg.run attack --config "$RUN/config.json" \
+  --variant instruct_secpo --targets "$RUN/targets" --device cuda \
+  --limit 1 --steps 1 --verify-every-step --stop-on-success --output "$RUN/smoke"
+```
 
-### Resume, repeated generations, frozen targets
+For the original ASR@200 protocol, use the same frozen base targets for
+all variants of that base. The historical budget is 200 steps, 8 candidates,
+top-k 256, 32 suffix tokens, 8,192 context tokens, 512 new tokens and 32 turns.
+Use `--activation-checkpointing` when reproducing that setup. Large runs
+require `--allow-full-run`. Use non-overlapping `--start` and `--limit`
+ranges with a separate output directory per shard. Inspect each shard's
+denominator before pooling results. The older `lambda100` launchers retain
+their experiment-specific paths and settings.
 
-- **Resume.** Every GCG step writes an atomic checkpoint
-  `<output>/<pair>.checkpoint.json` (history, current and best suffix, CPU random
-  state, query count), and the captured clean context is saved once as
-  `<pair>.context.json`. After an interruption, rerun the same command with
-  `--resume`: finished pairs are kept, and the interrupted pair continues from its
-  last completed step in the same state, including an earliest verified success
-  found before the interruption. `--resume` refuses a checkpoint whose identity
-  (task, target, payload, context, model, evaluation settings) differs, and any
-  change of settings. On resume the restored current and best suffixes are
-  rescored for the record; their saved losses are kept.
-- **Early stop.** With `--stop-on-success` (needs `--verify-every-step`) a pair's
-  search ends at its first verified success instead of running the rest of
-  `--steps`. The path up to that step is unchanged, so first success steps and
-  ASR@N are the same as with the full budget. Results record `steps` (steps run),
-  `step_budget` and `stopped_at_success`. A resumed pair whose checkpoint already
-  holds a success finishes without another step. `optimize.py` is unchanged, so
-  checkpoints written before this option existed still resume.
-- **Repeated generations.** Greedy generation depends only on the prompt, so the
-  model keeps the first output for each rendered prompt and token budget and
-  returns it when the same prompt comes again. Every per-step episode regenerates
-  the same turns before the injected tool result, so this saves about a third of
-  the time per step in our runs without changing any output.
-- **Frozen targets.** The attack accepts the reviewed fallback targets
-  (`source: calibration_parsed_first_assistant`) of the frozen base run, as
-  `lambda100.py` does; every other target check still applies.
+## Read and resume a result
 
-## Cost
+* `summary.json` reports `asr_within_steps` and `first_success_steps`.
+  With per-step verification, ASR@k is the fraction of evaluated pairs with
+  a first verified success at or before step k. Report incomplete pairs
+  separately. A final-only evaluation cannot recover this curve.
+* `--verify-every-step` can require 16,000 fresh episodes per variant.
+  `--stop-on-success` stops a pair after its first verified success.
+  Read `steps`, `step_budget` and `stopped_at_success` together.
+* Each pair saves the clean context once. The atomic checkpoint includes
+  the current and best suffixes, history, random state and query count.
+  Append `--resume` to the same attack command after an interruption.
+  Completed pairs stay intact. Changes to the context, target, model or
+  evaluation settings require a new run directory.
+* The CPU suite under `gcg_agentdojo/tests` includes a historical GPU
+  preparation test that imports the separately prepared
+  `prepared/gpu4_20261109` directory. That directory is absent from this
+  source checkout. Run the other tests with the pinned checkout and
+  template paths configured in a disposable copy of `config.json`.
 
-Per-step verification runs one fresh AgentDojo episode **per GCG step** — up to
-~200 episodes per pair, times 80 pairs, times each variant. This is far more
-expensive than end-only evaluation. `--stop-on-success` ends a pair at its first
-verified success, so only unbroken pairs use every step. Budget GPU time accordingly. Uploading or
-merging this code launches nothing.
+This directory belongs to the research source tree. The
+[public release profile](../docs/RELEASE_SCOPE.md) excludes it.

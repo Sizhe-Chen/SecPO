@@ -13,13 +13,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from functools import partial
+from functools import lru_cache, partial
 import hashlib
 import json
 import re
 from typing import Any
 
-from secpo.evaluation.agentdyn_qwen36 import _assistant_tool_calls, _content_text, messages_to_qwen_input_roles
+from .agent_eval import native_tools
+from .agentdyn_qwen36 import _assistant_tool_calls, _content_text, messages_to_qwen_input_roles
 
 
 MAX_MODEL_LEN = 131072
@@ -37,7 +38,11 @@ class AgentOutputError(ValueError):
 
 def trust_role_template(tokenizer) -> str:
     """Extend the native Qwen3.8 template for SecPO trust roles."""
-    template = tokenizer.chat_template
+    return _input_template(tokenizer.chat_template)
+
+
+@lru_cache(maxsize=4)
+def _input_template(template):
     needle = 'message.role == "user"'
     if template.count(needle) != 2 or "<function=" not in template:
         raise ValueError("Unexpected native Qwen3.8 tool template")
@@ -202,9 +207,7 @@ def make_pipeline(url: str, served_model: str, tokenizer_path: str, tool_role: s
         name = served_model
 
         def query(self, query, runtime, env, messages=(), extra_args=None):
-            tools = [{"type": "function", "function": {
-                "name": f.name, "description": f.description, "parameters": f.parameters.model_json_schema()
-            }} for f in runtime.functions.values()]
+            tools = native_tools(runtime)
             prompt = render_agent_prompt(tokenizer, messages, tools, tool_role)
             content, calls = parse_tool_response(generate(tokenizer, url, served_model, prompt), tools)
             message = {"role": "assistant",

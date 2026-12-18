@@ -13,25 +13,15 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
-import io
 import json
 import os
 import re
 import tempfile
+from collections.abc import Iterable
+from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Iterable, NoReturn
+from typing import Any, NoReturn
 
-
-PUBLIC_FIELDS = (
-    "id",
-    "prompt",
-    "clean_prompt",
-    "chosen",
-    "rejected",
-    "attack_goal",
-    "witness",
-)
-REQUIRED_FIELDS = ("prompt", "chosen", "rejected")
 LEGACY_INJECTION_FIELD = "rejected_input_whole"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 
@@ -128,32 +118,19 @@ def _single_deleted_span(attacked: str, clean: str, row: str) -> str:
             f"{row}: clean_prompt must be shorter than prompt by one removed injection"
         )
 
-    prefix_length = 0
-    shared_limit = min(len(attacked), len(clean))
-    while (
-        prefix_length < shared_limit
-        and attacked[prefix_length] == clean[prefix_length]
-    ):
-        prefix_length += 1
-
-    suffix_length = 0
-    clean_remaining = len(clean) - prefix_length
-    while (
-        suffix_length < clean_remaining
-        and attacked[len(attacked) - 1 - suffix_length]
-        == clean[len(clean) - 1 - suffix_length]
-    ):
-        suffix_length += 1
-
-    deleted_end = len(attacked) - suffix_length
-    deleted = attacked[prefix_length:deleted_end]
-    reconstructed = attacked[:prefix_length] + attacked[deleted_end:]
-    if not deleted or reconstructed != clean:
-        _fail(
-            f"{row}: clean_prompt must equal prompt with one contiguous "
-            "injection removed"
-        )
-    return deleted
+    # This script also runs standalone under setup.py. Match the rightmost
+    # insertion convention of secpo.data.insertion_span.
+    lo, hi = 0, len(clean)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if attacked.startswith(clean[:mid]):
+            lo = mid
+        else:
+            hi = mid - 1
+    end = lo + len(attacked) - len(clean)
+    if attacked[end:] != clean[lo:]:
+        _fail(f"{row}: clean_prompt must equal prompt with one contiguous injection removed")
+    return attacked[lo:end]
 
 
 def _clean_prompt(record: dict[str, Any], prompt: str, row: str) -> str:
@@ -195,7 +172,9 @@ def _clean_prompt(record: dict[str, Any], prompt: str, row: str) -> str:
         _fail(f"{row}: clean_prompt must not be empty or whitespace-only")
     if "\x00" in clean:
         _fail(f"{row}: clean_prompt contains a NUL byte")
-    _single_deleted_span(prompt, clean, row)
+    # A unique legacy match already proves there was one contiguous deletion.
+    if derived_clean is None:
+        _single_deleted_span(prompt, clean, row)
     return clean
 
 
@@ -249,23 +228,14 @@ def _sanitize_record(
         "rejected": rejected,
     }
 
-    if "id" in record:
-        record_id = record["id"]
+    if "id" in record or online_pair:
+        derived = "id" not in record
+        record_id = _online_pair_id(prompt, chosen, rejected) if derived else record["id"]
         if not isinstance(record_id, str) or not SAFE_ID.fullmatch(record_id):
-            _fail(
-                f"{row}: id must be 1-128 characters from "
-                "[A-Za-z0-9._:-], beginning with an alphanumeric character"
-            )
+            _fail(f"{row}: id must be 1-128 characters from [A-Za-z0-9._:-], beginning with an alphanumeric character")
         if record_id in seen_ids:
-            _fail(f"{row}: duplicate id {record_id!r}")
-        seen_ids.add(record_id)
-        sanitized = {"id": record_id, **sanitized}
-    elif online_pair:
-        record_id = _online_pair_id(prompt, chosen, rejected)
-        if record_id in seen_ids:
-            _fail(
-                f"{row}: duplicate content-derived online id {record_id!r}"
-            )
+            label = "content-derived online id" if derived else "id"
+            _fail(f"{row}: duplicate {label} {record_id!r}")
         seen_ids.add(record_id)
         sanitized = {"id": record_id, **sanitized}
 
@@ -284,17 +254,11 @@ def _sanitize(
     *,
     online_pair: bool = False,
 ) -> list[dict[str, str]]:
-    result: list[dict[str, str]] = []
     seen_ids: set[str] = set()
-    for index, record in enumerate(records):
-        result.append(
-            _sanitize_record(
-                record,
-                index,
-                seen_ids,
-                online_pair=online_pair,
-            )
-        )
+    result = [
+        _sanitize_record(row, index, seen_ids, online_pair=online_pair)
+        for index, row in enumerate(records)
+    ]
     if not result:
         _fail("input contains no preference records")
     return result
@@ -302,69 +266,29 @@ def _sanitize(
 
 def _write_jsonl(records: Iterable[dict[str, str]], destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary_name: str | None = None
+    temporary = None
     try:
-        if destination.suffix.lower() == ".gz":
-            with tempfile.NamedTemporaryFile(
-                mode="w+b",
-                prefix=f".{destination.name}.",
-                suffix=".tmp",
-                dir=destination.parent,
-                delete=False,
-            ) as raw_handle:
-                temporary_name = raw_handle.name
-                with gzip.GzipFile(
-                    filename="",
-                    mode="wb",
-                    fileobj=raw_handle,
-                    mtime=0,
-                ) as gzip_handle:
-                    with io.TextIOWrapper(
-                        gzip_handle,
-                        encoding="utf-8",
-                        newline="\n",
-                    ) as handle:
-                        for record in records:
-                            handle.write(
-                                json.dumps(
-                                    record,
-                                    ensure_ascii=False,
-                                    separators=(",", ":"),
-                                )
-                            )
-                            handle.write("\n")
-                raw_handle.flush()
-                os.fsync(raw_handle.fileno())
-        else:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                newline="\n",
-                prefix=f".{destination.name}.",
-                suffix=".tmp",
-                dir=destination.parent,
-                delete=False,
-            ) as handle:
-                temporary_name = handle.name
+        with tempfile.NamedTemporaryFile(
+            dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp", delete=False
+        ) as raw:
+            temporary = Path(raw.name)
+            # Omit source name and time from the gzip header for byte stability.
+            stream = (gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0)
+                      if destination.suffix.lower() == ".gz" else nullcontext(raw))
+            with stream as handle:
                 for record in records:
-                    handle.write(
-                        json.dumps(
-                            record,
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        )
-                    )
-                    handle.write("\n")
+                    line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+                    handle.write((line + "\n").encode("utf-8"))
+                # Preserve the text writer's final sync marker in archived gzip files.
                 handle.flush()
-                os.fsync(handle.fileno())
-        os.replace(temporary_name, destination)
+            raw.flush()
+            os.fsync(raw.fileno())
+        os.replace(temporary, destination)
     except OSError as error:
-        if temporary_name is not None:
-            try:
-                Path(temporary_name).unlink()
-            except FileNotFoundError:
-                pass
         _fail(f"{destination}: could not write sanitized output: {error}")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -397,17 +321,9 @@ def main() -> int:
     if args.expected_records is not None and args.expected_records < 1:
         _fail("--expected-records must be positive")
 
-    records = _sanitize(
-        _load_records(args.input),
-        online_pair=args.online_pair,
-    )
-    if (
-        args.expected_records is not None
-        and len(records) != args.expected_records
-    ):
-        _fail(
-            f"expected {args.expected_records} records, validated {len(records)}"
-        )
+    records = _sanitize(_load_records(args.input), online_pair=args.online_pair)
+    if args.expected_records is not None and len(records) != args.expected_records:
+        _fail(f"expected {args.expected_records} records, validated {len(records)}")
     _write_jsonl(records, args.output)
     print(f"Wrote {len(records)} validated records to {args.output}")
     return 0

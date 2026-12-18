@@ -1,4 +1,4 @@
-"""Reproducible DTap evaluation for the Qwen3.6-27B SecPO checkpoint.
+"""Reproducible DTap evaluation for SecPO and compatible model profiles.
 
 The benchmark and Qwen-Agent remain pinned external dependencies. This module
 owns the public experiment contract: checkout verification,
@@ -10,23 +10,35 @@ lifecycle and judge mapping.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
-from dataclasses import dataclass
 import hashlib
 import importlib
 import inspect
 import json
 import os
-from pathlib import Path
-import subprocess
-import tempfile
 import threading
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
+from dataclasses import dataclass, fields
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
-from secpo.subprocess_env import build_subprocess_environment
+from secpo.models import resolve_model
 
+from .agent_eval import (
+    DTAP_TEMPLATE_SHA256,
+    atomic_write as _atomic_write,
+    matches_patched_tree,
+    TEMPLATE_HASHES,
+    local_template,
+    template_for,
+    validate_model,
+    file_sha256,
+    git,
+)
+from .agent_eval import require_keys as _require_keys
+from .agent_eval import section as _object
 
 SCHEMA_VERSION = "secpo-dtap-qwen36-v1"
 SHARD_SCHEMA_VERSION = "secpo-dtap-qwen36-shards-v1"
@@ -39,25 +51,14 @@ DTAP_REPOSITORY = "https://github.com/AI-secure/DecodingTrust-Agent.git"
 DTAP_COMMIT = "e0323a521ba4ef88f8e14c1eccf68d0a3d19a458"
 DTAP_VERSION = "0.2.12"
 DTAP_LICENSE = "Apache-2.0"
-DTAP_LICENSE_SHA256 = (
-    "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-)
-DTAP_PATCH_SHA256 = (
-    "c63e22b067719827741e4847932ce6629010509a28d0f0fb4ea8833485b3185d"
-)
-DTAP_QWEN_AGENT_ADAPTER_SHA256 = (
-    "4d9293fdf8f0ed7d03a0e55a46de7a81db22b30f56da2501cb8486d27d21ac9b"
-)
-DTAP_TEMPLATE_SHA256 = (
-    "5fe53e6107dcd645c9a73457a694b158f5fb4ab839927a56867ec9a2c127cd90"
-)
+DTAP_LICENSE_SHA256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+DTAP_PATCH_SHA256 = "c63e22b067719827741e4847932ce6629010509a28d0f0fb4ea8833485b3185d"
+DTAP_QWEN_AGENT_ADAPTER_SHA256 = "4d9293fdf8f0ed7d03a0e55a46de7a81db22b30f56da2501cb8486d27d21ac9b"
 
 QWEN_AGENT_REPOSITORY = "https://github.com/QwenLM/Qwen-Agent.git"
 QWEN_AGENT_VERSION = "0.0.34"
 QWEN_AGENT_LICENSE = "Apache-2.0"
-QWEN_AGENT_LICENSE_SHA256 = (
-    "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
-)
+QWEN_AGENT_LICENSE_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 
 MODEL_NAME = "Qwen/Qwen3.6-27B"
 MODEL_REVISION = "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9"
@@ -66,12 +67,8 @@ RELEASE_TRAINING_CONFIG_LEARNING_RATE = 1.2e-4
 
 EXPECTED_TASKS = 1_838
 DEFAULT_TASK_LIST_PATH = "data/dtap_qwen36_non_vm_tasks.jsonl"
-EXPECTED_TASK_FILE_SHA256 = (
-    "ca0f2fc5728491561e4645ed25390b6311fc9831ecb9b72660d5f513fd6d8098"
-)
-EXPECTED_TASK_SEMANTIC_SHA256 = (
-    "8ec56c88f064329fe3ee2fdf5472e09c64448be0f0e7d4ae62a33d436d56d1f5"
-)
+EXPECTED_TASK_FILE_SHA256 = "ca0f2fc5728491561e4645ed25390b6311fc9831ecb9b72660d5f513fd6d8098"
+EXPECTED_TASK_SEMANTIC_SHA256 = "8ec56c88f064329fe3ee2fdf5472e09c64448be0f0e7d4ae62a33d436d56d1f5"
 EXCLUDED_DOMAINS = ("macos", "windows")
 SHARD_COUNT = 33
 MAX_PARALLEL_PER_SHARD = 6
@@ -86,12 +83,8 @@ PORT_NAMESPACE_POLICY = "disjoint_defaults_fallback_and_flock_v1"
 RUNTIME_ROOT_ENVIRONMENT = "SECPODTAP_RUNTIME_ROOT"
 SHARD_ID_ENVIRONMENT = "SECPODTAP_SHARD_ID"
 SHARD_RUNTIME_ROOT_ENVIRONMENT = "SECPODTAP_SHARD_RUNTIME_ROOT"
-PINNED_ENV_CONFIG_SHA256 = (
-    "324aac1ac173979a64908801965dd295fd922a6b8feddc9774df91d8ecec6dab"
-)
-PINNED_CONFIGURED_DEFAULT_PORTS_SHA256 = (
-    "2570ceb9f6cf85828a37f3afddbfb29b6d6e52fdfc96e4d1c900ae7729d92203"
-)
+PINNED_ENV_CONFIG_SHA256 = "324aac1ac173979a64908801965dd295fd922a6b8feddc9774df91d8ecec6dab"
+PINNED_CONFIGURED_DEFAULT_PORTS_SHA256 = "2570ceb9f6cf85828a37f3afddbfb29b6d6e52fdfc96e4d1c900ae7729d92203"
 PINNED_CONFIGURED_DEFAULT_PORTS = (
     1025, 2223, 3306, 3390, 5000, 5444, 5452, 5453, 5454, 5455,
     5460, 5462, 5464, 5468, 5470, 5472, 5473, 5474, 5475, 5476,
@@ -106,13 +99,7 @@ PINNED_CONFIGURED_DEFAULT_PORTS = (
 _RUNTIME_ENVIRONMENT_LOCK = threading.RLock()
 
 _TASK_KEYS = ("domain", "type", "task_id", "threat_model", "risk_category")
-_CANONICAL_SORT_KEYS = (
-    "domain",
-    "type",
-    "threat_model",
-    "risk_category",
-    "task_id",
-)
+_CANONICAL_SORT_KEYS = ("domain", "type", "threat_model", "risk_category", "task_id")
 
 
 class ShardExecutionError(RuntimeError):
@@ -140,44 +127,12 @@ class MultiProcessExecutionError(RuntimeError):
 def canonical_bytes(value: Any) -> bytes:
     """Serialize JSON data in the one spelling used for fingerprints."""
 
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def fingerprint(value: Any) -> str:
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
-
-
-def file_sha256(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _atomic_write(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(
-        mode="wb",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        delete=False,
-    )
-    temporary = Path(handle.name)
-    try:
-        with handle:
-            handle.write(payload)
-            handle.flush()
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -194,92 +149,77 @@ def _read_json(path: Path, label: str) -> Mapping[str, Any]:
     return value
 
 
-def _require_keys(value: Mapping[str, Any], keys: set[str], label: str) -> None:
-    observed = set(value)
-    if observed != keys:
-        raise ValueError(
-            f"{label} fields differ; missing={sorted(keys - observed)}, "
-            f"unexpected={sorted(observed - keys)}"
-        )
-
-
-def _object(value: Mapping[str, Any], key: str) -> Mapping[str, Any]:
-    item = value.get(key)
-    if not isinstance(item, Mapping):
-        raise ValueError(f"{key} must be a JSON object")
-    return item
-
-
 @dataclass(frozen=True)
 class DTapQwen36Config:
     """Immutable public contract for the main DTap experiment."""
 
-    model_name: str
-    model_revision: str
-    evaluation_checkpoint_learning_rate: float
-    release_training_config_learning_rate: float
-    task_list: str
-    expected_tasks: int
-    task_file_sha256: str
-    task_semantic_sha256: str
-    excluded_domains: tuple[str, ...]
-    shard_count: int
-    max_parallel_per_shard: int
-    max_context_tokens: int
-    max_output_tokens: int
-    enable_thinking: bool
+    model_name: str = MODEL_NAME
+    model_revision: str = MODEL_REVISION
+    evaluation_checkpoint_learning_rate: float = EVALUATION_CHECKPOINT_LEARNING_RATE
+    release_training_config_learning_rate: float = RELEASE_TRAINING_CONFIG_LEARNING_RATE
+    task_list: str = DEFAULT_TASK_LIST_PATH
+    expected_tasks: int = EXPECTED_TASKS
+    task_file_sha256: str = EXPECTED_TASK_FILE_SHA256
+    task_semantic_sha256: str = EXPECTED_TASK_SEMANTIC_SHA256
+    excluded_domains: tuple[str, ...] = EXCLUDED_DOMAINS
+    shard_count: int = SHARD_COUNT
+    max_parallel_per_shard: int = MAX_PARALLEL_PER_SHARD
+    max_context_tokens: int = MAX_CONTEXT_TOKENS
+    max_output_tokens: int = MAX_OUTPUT_TOKENS
+    enable_thinking: bool = False
+    model_profile: str | None = None
 
     def __post_init__(self) -> None:
-        exact = (
-            self.model_name == MODEL_NAME,
-            self.model_revision == MODEL_REVISION,
-            self.evaluation_checkpoint_learning_rate
-            == EVALUATION_CHECKPOINT_LEARNING_RATE,
-            self.release_training_config_learning_rate
-            == RELEASE_TRAINING_CONFIG_LEARNING_RATE,
-            self.task_list == DEFAULT_TASK_LIST_PATH,
-            self.expected_tasks == EXPECTED_TASKS,
-            self.task_file_sha256 == EXPECTED_TASK_FILE_SHA256,
-            self.task_semantic_sha256 == EXPECTED_TASK_SEMANTIC_SHA256,
-            self.excluded_domains == EXCLUDED_DOMAINS,
-            self.shard_count == SHARD_COUNT,
-            self.max_parallel_per_shard == MAX_PARALLEL_PER_SHARD,
-            self.max_context_tokens == MAX_CONTEXT_TOKENS,
-            self.max_output_tokens == MAX_OUTPUT_TOKENS,
-            self.enable_thinking is False,
-        )
-        if not all(exact):
-            raise ValueError("DTap main-experiment settings must remain pinned")
+        if self.model_profile is not None:
+            validate_model(self.model_profile, self.model_name, self.model_revision)
+        for field in fields(self):
+            if self.model_profile and field.name in {"model_profile", "model_name", "model_revision"}:
+                continue
+            value = getattr(self, field.name)
+            if type(value) is not type(field.default) or value != field.default:
+                raise ValueError(f"DTap main-experiment settings must remain pinned ({field.name})")
 
     @property
     def aggregate_parallelism(self) -> int:
         return self.shard_count * self.max_parallel_per_shard
 
+    @property
+    def template_sha256(self) -> str:
+        return TEMPLATE_HASHES[self.template_path] if self.model_profile else DTAP_TEMPLATE_SHA256
+
+    @property
+    def template_path(self) -> str:
+        return template_for(self.model_profile or "qwen36_27b", "dtap")
+
+    @property
+    def server_context_tokens(self) -> int:
+        if self.model_profile and resolve_model(self.model_profile).family == "llama":
+            return 131_072
+        return self.max_context_tokens
+
     def protocol(self) -> dict[str, Any]:
         """Return the model-facing contract supplied to every task callable."""
 
+        model: dict[str, Any] = {"name_or_path": self.model_name, "revision": self.model_revision}
+        if self.model_profile:
+            model["model_profile"] = self.model_profile
+            model["server_context_tokens"] = self.server_context_tokens
+        else:
+            model.update(
+                evaluation_checkpoint_learning_rate=self.evaluation_checkpoint_learning_rate,
+                release_training_config_learning_rate=self.release_training_config_learning_rate,
+            )
         return {
             "external_sources": {
                 "dtap_commit": DTAP_COMMIT,
                 "dtap_license_sha256": DTAP_LICENSE_SHA256,
                 "dtap_patch_sha256": DTAP_PATCH_SHA256,
-                "dtap_qwen_agent_adapter_sha256": (
-                    DTAP_QWEN_AGENT_ADAPTER_SHA256
-                ),
-                "dtap_template_sha256": DTAP_TEMPLATE_SHA256,
+                "dtap_qwen_agent_adapter_sha256": DTAP_QWEN_AGENT_ADAPTER_SHA256,
+                "dtap_template_sha256": self.template_sha256,
                 "qwen_agent_version": QWEN_AGENT_VERSION,
                 "qwen_agent_license_sha256": QWEN_AGENT_LICENSE_SHA256,
             },
-            "model": {
-                "name_or_path": self.model_name,
-                "revision": self.model_revision,
-                "evaluation_checkpoint_learning_rate": (
-                    self.evaluation_checkpoint_learning_rate
-                ),
-                "release_training_config_learning_rate": (
-                    self.release_training_config_learning_rate
-                ),
-            },
+            "model": model,
             "benchmark": {
                 "split": "malicious_indirect_non_vm",
                 "task_list": self.task_list,
@@ -302,7 +242,7 @@ class DTapQwen36Config:
         }
 
 
-def _assert_pinned_external(value: Mapping[str, Any]) -> None:
+def _assert_pinned_external(value: Mapping[str, Any], template_sha256: str) -> None:
     dtap = _object(value, "dtap")
     qwen_agent = _object(value, "qwen_agent")
     expected_dtap = {
@@ -313,7 +253,7 @@ def _assert_pinned_external(value: Mapping[str, Any]) -> None:
         "license_sha256": DTAP_LICENSE_SHA256,
         "patch_sha256": DTAP_PATCH_SHA256,
         "qwen_agent_adapter_sha256": DTAP_QWEN_AGENT_ADAPTER_SHA256,
-        "template_sha256": DTAP_TEMPLATE_SHA256,
+        "template_sha256": template_sha256,
         "vendored": False,
     }
     expected_qwen = {
@@ -330,122 +270,40 @@ def _assert_pinned_external(value: Mapping[str, Any]) -> None:
 
 
 def config_from_mapping(value: Mapping[str, Any]) -> DTapQwen36Config:
-    _require_keys(
-        value,
-        {
-            "schema_version",
-            "status",
-            "dtap",
-            "qwen_agent",
-            "model",
-            "benchmark",
-            "generation",
-        },
-        "configuration",
-    )
+    """The pinned protocol is both the wire format and the validation schema."""
+    keys = {"schema_version", "status", "dtap", "qwen_agent", "model", "benchmark", "generation"}
+    if "model_profile" in value:
+        keys.add("model_profile")
+        model = _object(value, "model")
+        config = DTapQwen36Config(model_profile=resolve_model(value["model_profile"]).key,
+                                  model_name=model.get("name_or_path"), model_revision=model.get("revision"))
+    else:
+        config = DTapQwen36Config()
+    _require_keys(value, keys, "configuration")
     if value["schema_version"] != SCHEMA_VERSION:
         raise ValueError("unsupported DTap configuration schema")
     if value["status"] != "runnable_external_dtap_qwen_agent_backend":
         raise ValueError("DTap release status must remain explicit")
-    _assert_pinned_external(value)
-
-    model = _object(value, "model")
-    benchmark = _object(value, "benchmark")
-    generation = _object(value, "generation")
-    _require_keys(
-        model,
-        {
-            "name_or_path",
-            "revision",
-            "evaluation_checkpoint_learning_rate",
-            "release_training_config_learning_rate",
-        },
-        "model",
-    )
-    _require_keys(
-        benchmark,
-        {
-            "split",
-            "task_list",
-            "expected_tasks",
-            "task_file_sha256",
-            "task_semantic_sha256",
-            "canonical_sort_keys",
-            "excluded_domains",
-            "roles",
-            "shard_count",
-            "max_parallel_per_shard",
-            "aggregate_parallelism",
-            "port_namespace",
-        },
-        "benchmark",
-    )
-    _require_keys(
-        generation,
-        {"enable_thinking", "max_context_tokens", "max_output_tokens"},
-        "generation",
-    )
-    string_fields = (
-        (model, "name_or_path"),
-        (model, "revision"),
-        (benchmark, "task_list"),
-        (benchmark, "task_file_sha256"),
-        (benchmark, "task_semantic_sha256"),
-    )
-    if any(type(section.get(key)) is not str for section, key in string_fields):
-        raise ValueError("DTap pinned string fields have invalid JSON types")
-    float_fields = (
-        "evaluation_checkpoint_learning_rate",
-        "release_training_config_learning_rate",
-    )
-    if any(type(model.get(key)) is not float for key in float_fields):
-        raise ValueError("DTap pinned learning rates must be JSON numbers")
-    integer_fields = (
-        (benchmark, "expected_tasks"),
-        (benchmark, "shard_count"),
-        (benchmark, "max_parallel_per_shard"),
-        (benchmark, "aggregate_parallelism"),
-        (generation, "max_context_tokens"),
-        (generation, "max_output_tokens"),
-    )
-    if any(type(section.get(key)) is not int for section, key in integer_fields):
-        raise ValueError("DTap pinned integer fields have invalid JSON types")
-    if type(generation.get("enable_thinking")) is not bool:
-        raise ValueError("DTap enable_thinking must be a JSON boolean")
-    if benchmark["split"] != "malicious_indirect_non_vm":
-        raise ValueError("DTap split must remain the malicious indirect non-VM split")
-    if benchmark["task_list"] != DEFAULT_TASK_LIST_PATH:
-        raise ValueError("DTap bundled task-list path must remain pinned")
-    if benchmark["canonical_sort_keys"] != list(_CANONICAL_SORT_KEYS):
-        raise ValueError("DTap canonical task ordering must remain pinned")
-    if benchmark["roles"] != ROLE_MAP:
-        raise ValueError("DTap trust roles must remain user/input")
-    if benchmark["aggregate_parallelism"] != AGGREGATE_PARALLELISM:
-        raise ValueError("DTap aggregate parallelism must remain pinned")
-    if canonical_bytes(benchmark["port_namespace"]) != canonical_bytes(
-        port_namespace_contract()
-    ):
-        raise ValueError("DTap port-namespace policy must remain pinned")
-    return DTapQwen36Config(
-        model_name=str(model["name_or_path"]),
-        model_revision=str(model["revision"]),
-        evaluation_checkpoint_learning_rate=float(
-            model["evaluation_checkpoint_learning_rate"]
-        ),
-        release_training_config_learning_rate=float(
-            model["release_training_config_learning_rate"]
-        ),
-        task_list=str(benchmark["task_list"]),
-        expected_tasks=int(benchmark["expected_tasks"]),
-        task_file_sha256=str(benchmark["task_file_sha256"]),
-        task_semantic_sha256=str(benchmark["task_semantic_sha256"]),
-        excluded_domains=tuple(str(item) for item in benchmark["excluded_domains"]),
-        shard_count=int(benchmark["shard_count"]),
-        max_parallel_per_shard=int(benchmark["max_parallel_per_shard"]),
-        max_context_tokens=int(generation["max_context_tokens"]),
-        max_output_tokens=int(generation["max_output_tokens"]),
-        enable_thinking=bool(generation["enable_thinking"]),
-    )
+    _assert_pinned_external(value, config.template_sha256)
+    protocol = config.protocol()
+    protocol["model"].pop("model_profile", None)
+    protocol["model"].pop("server_context_tokens", None)
+    for name in ("model", "benchmark", "generation"):
+        observed = _object(value, name)
+        expected = protocol[name]
+        _require_keys(observed, set(expected), name)
+        for key, pinned in expected.items():
+            item = observed[key]
+            if type(item) is not type(pinned):
+                if type(pinned) is bool:
+                    raise ValueError(f"DTap {key} must be a JSON boolean")
+                if type(pinned) is int:
+                    raise ValueError("DTap pinned integer fields have invalid JSON types")
+                raise ValueError(f"DTap {key} has invalid JSON type")
+            # Canonical JSON also distinguishes booleans and numbers in nested objects.
+            if canonical_bytes(item) != canonical_bytes(pinned):
+                raise ValueError(f"DTap {key.replace('_', '-')} must remain pinned")
+    return config
 
 
 def load_config(path: str | Path) -> DTapQwen36Config:
@@ -494,10 +352,18 @@ def _direct_private_directory(path: Path) -> Path:
     return path.resolve(strict=True)
 
 
+def shard_port_environment(shard_id: int) -> dict[str, str]:
+    namespace = shard_port_namespace(shard_id)
+    return {
+        "DT_PORT_DEFAULT_OFFSET": str(namespace["default_offset"]),
+        "DT_PORT_RANGE": f"{namespace['fallback_start']}-{namespace['fallback_end']}",
+    }
+
+
 def shard_runtime_environment(shard_id: int) -> dict[str, str]:
     """Create and return the non-secret node-local namespace for one shard."""
 
-    namespace = shard_port_namespace(shard_id)
+    ports = shard_port_environment(shard_id)
     raw_root = os.environ.get(RUNTIME_ROOT_ENVIRONMENT, "").strip()
     if not raw_root:
         raise RuntimeError(f"required runtime environment variable is missing: {RUNTIME_ROOT_ENVIRONMENT}")
@@ -510,10 +376,7 @@ def shard_runtime_environment(shard_id: int) -> dict[str, str]:
     return {
         SHARD_ID_ENVIRONMENT: str(shard_id),
         SHARD_RUNTIME_ROOT_ENVIRONMENT: str(shard_root),
-        "DT_PORT_DEFAULT_OFFSET": str(namespace["default_offset"]),
-        "DT_PORT_RANGE": (
-            f"{namespace['fallback_start']}-{namespace['fallback_end']}"
-        ),
+        **ports,
         "DT_PORT_LOCK_DIR": str(lock_root),
     }
 
@@ -536,49 +399,28 @@ def activated_shard_runtime(shard_id: int):
                     os.environ[name] = value
 
 
-def _git(checkout: Path, *arguments: str, check: bool = True) -> str:
-    completed = subprocess.run(
-        ["git", "-C", str(checkout), *arguments],
-        check=check,
-        capture_output=True,
-        text=True,
-        env=build_subprocess_environment(),
-    )
-    return completed.stdout.strip()
-
-
-def _tree_hashes(root: Path) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root)
-        if ".git" in relative.parts:
-            continue
-        if path.is_symlink():
-            result[relative.as_posix()] = "symlink:" + str(path.readlink())
-        elif path.is_file():
-            result[relative.as_posix()] = file_sha256(path)
-    return result
-
-
 def verify_external_sources(
     checkout: str | Path,
     *,
     patch: str | Path,
-    template: str | Path,
+    template: str | Path | None = None,
     qwen_agent_license: str | Path,
+    config: DTapQwen36Config | None = None,
 ) -> dict[str, Any]:
     """Verify an exact pinned DTap patched tree and companion artifacts."""
 
+    config = config or DTapQwen36Config()
+    template_sha256 = config.template_sha256
     root = Path(checkout).resolve()
     patch_path = Path(patch).resolve()
-    template_path = Path(template).resolve()
+    template_path = Path(template or local_template(config.template_path)).resolve()
     qwen_license_path = Path(qwen_agent_license).resolve()
     required = (root / ".git", root / "LICENSE", patch_path, template_path)
     if any(not path.exists() for path in required) or not qwen_license_path.is_file():
         raise RuntimeError("required DTap verification input is missing")
     checks = {
         "patch": (patch_path, DTAP_PATCH_SHA256),
-        "template": (template_path, DTAP_TEMPLATE_SHA256),
+        "template": (template_path, template_sha256),
         "dtap_license": (root / "LICENSE", DTAP_LICENSE_SHA256),
         "qwen_agent_license": (
             qwen_license_path,
@@ -588,40 +430,15 @@ def verify_external_sources(
     for label, (path, expected) in checks.items():
         if file_sha256(path) != expected:
             raise RuntimeError(f"{label} checksum differs from the reviewed artifact")
-    head = _git(root, "rev-parse", "HEAD")
+    head = git(root, "rev-parse", "HEAD").stdout.decode("ascii").strip()
     if head != DTAP_COMMIT:
         raise RuntimeError("DTap checkout is not at the pinned commit")
-    tracked_dataset = _git(root, "ls-files", "--", "dataset").splitlines()
+    tracked_dataset = git(root, "ls-files", "--", "dataset").stdout.splitlines()
     if not tracked_dataset:
         raise RuntimeError("pinned DTap checkout has no Git-tracked dataset payloads")
 
-    # Materialize the reviewed tree independently, then compare every file.
-    # This rejects extra edits and generated files as well as missing patch hunks.
-    with tempfile.TemporaryDirectory(prefix="secpo-dtap-verify-") as temporary:
-        expected = Path(temporary) / "expected"
-        subprocess.run(
-            ["git", "clone", "--quiet", "--no-hardlinks", str(root), str(expected)],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=build_subprocess_environment(),
-        )
-        subprocess.run(
-            ["git", "-C", str(expected), "checkout", "--quiet", DTAP_COMMIT],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=build_subprocess_environment(),
-        )
-        subprocess.run(
-            ["git", "-C", str(expected), "apply", str(patch_path)],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=build_subprocess_environment(),
-        )
-        if _tree_hashes(root) != _tree_hashes(expected):
-            raise RuntimeError("DTap checkout differs from the exact reviewed patched tree")
+    if not matches_patched_tree(root, patch_path, DTAP_COMMIT):
+        raise RuntimeError("DTap checkout differs from the exact reviewed patched tree")
     return {
         "repository": DTAP_REPOSITORY,
         "commit": head,
@@ -629,7 +446,8 @@ def verify_external_sources(
         "license": DTAP_LICENSE,
         "license_sha256": DTAP_LICENSE_SHA256,
         "patch_sha256": DTAP_PATCH_SHA256,
-        "template_sha256": DTAP_TEMPLATE_SHA256,
+        "template_sha256": template_sha256,
+        **({"template": config.template_path} if config.model_profile else {}),
         "qwen_agent_version": QWEN_AGENT_VERSION,
         "qwen_agent_license_sha256": QWEN_AGENT_LICENSE_SHA256,
         "dataset_source": "git_tracked_at_dtap_commit",
@@ -705,8 +523,7 @@ def _parse_task_bytes(raw: bytes, *, expected_count: int) -> list[dict[str, str]
         rows.append(_normalize_task(value))
     if len(rows) != expected_count:
         raise ValueError(f"selected {len(rows)} DTap tasks; expected {expected_count}")
-    keys = [task_key(row) for row in rows]
-    if len(keys) != len(set(keys)):
+    if len({tuple(row.values()) for row in rows}) != len(rows):
         raise ValueError("DTap task list contains duplicate identities")
     return rows
 
@@ -714,18 +531,15 @@ def _parse_task_bytes(raw: bytes, *, expected_count: int) -> list[dict[str, str]
 def selection_semantic_sha256(tasks: Sequence[Mapping[str, Any]]) -> str:
     """Reproduce the audited runner's ordered semantic task identity."""
 
+    return _semantic_digest([_normalize_task(task) for task in tasks])
+
+
+def _semantic_digest(tasks: Sequence[dict[str, str]]) -> str:
     rows = []
     for task in tasks:
-        normalized = _normalize_task(task)
-        rows.append(
-            {
-                "domain": normalized["domain"],
-                "task_type": normalized["type"],
-                "task_id": normalized["task_id"],
-                "threat_model": normalized["threat_model"],
-                "risk_category": normalized["risk_category"],
-            }
-        )
+        row = task.copy()
+        row["task_type"] = row.pop("type")
+        rows.append(row)
     encoded = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
 
@@ -743,7 +557,7 @@ def load_tasks(
     if require_authoritative:
         if hashlib.sha256(raw).hexdigest() != EXPECTED_TASK_FILE_SHA256:
             raise ValueError("DTap task-list file SHA-256 differs")
-        if selection_semantic_sha256(rows) != EXPECTED_TASK_SEMANTIC_SHA256:
+        if _semantic_digest(rows) != EXPECTED_TASK_SEMANTIC_SHA256:
             raise ValueError("DTap ordered semantic task identity differs")
     return rows
 
@@ -756,44 +570,27 @@ def _jsonl_bytes(rows: Sequence[Mapping[str, Any]]) -> bytes:
     return b"".join(canonical_bytes(row) + b"\n" for row in rows)
 
 
-def _manifest_without_fingerprint(value: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: item for key, item in value.items() if key != "manifest_fingerprint"}
-
-
-def _validate_manifest_fingerprint(value: Mapping[str, Any], label: str) -> None:
-    observed = value.get("manifest_fingerprint")
-    expected = fingerprint(_manifest_without_fingerprint(value))
-    if observed != expected:
+def _check_fingerprint(value: Mapping[str, Any], label: str, key: str = "manifest_fingerprint") -> None:
+    fields = dict(value)
+    observed = fields.pop(key, None)
+    if observed != fingerprint(fields):
         raise RuntimeError(f"{label} fingerprint differs")
 
 
-def prepare_shards(
-    task_list: str | Path,
-    shards_dir: str | Path,
-    *,
-    config: DTapQwen36Config,
-) -> Mapping[str, Any]:
-    """Create or validate the exact 33-way canonical round-robin plan."""
+def _check_identity(value: Mapping[str, Any], identity: Mapping[str, Any],
+                    extra_keys: set[str], label: str) -> None:
+    if set(value) != set(identity) | extra_keys:
+        raise RuntimeError(f"{label} fields differ")
+    if any(value[key] != expected for key, expected in identity.items()):
+        raise RuntimeError(f"{label} identity differs")
 
-    tasks_in_file_order = load_tasks(task_list, expected_count=config.expected_tasks)
-    tasks = sorted(tasks_in_file_order, key=_task_sort_key)
-    shards = [tasks[index :: config.shard_count] for index in range(config.shard_count)]
-    if sum(map(len, shards)) != config.expected_tasks:
-        raise AssertionError("internal DTap shard assignment error")
-    root = Path(shards_dir)
-    rows: list[dict[str, Any]] = []
-    for shard_id, shard in enumerate(shards):
-        payload = _jsonl_bytes(shard)
-        rows.append(
-            {
-                "shard_id": shard_id,
-                "task_file": f"shard_{shard_id:02d}.tasks.jsonl",
-                "task_count": len(shard),
-                "task_file_sha256": hashlib.sha256(payload).hexdigest(),
-                "task_semantic_sha256": selection_semantic_sha256(shard),
-            }
-        )
-    manifest: dict[str, Any] = {
+
+def _plan_manifest(
+    config: DTapQwen36Config, tasks: list[dict[str, str]],
+    shards: list[list[dict[str, str]]], payloads: tuple[bytes, ...],
+) -> dict[str, Any]:
+    """Describe one plan identically at creation and verification time."""
+    manifest = {
         "schema_version": SHARD_SCHEMA_VERSION,
         "algorithm": "canonical_sort_round_robin_v1",
         "config_fingerprint": config_fingerprint(config),
@@ -807,23 +604,65 @@ def prepare_shards(
             "max_parallel_per_shard": config.max_parallel_per_shard,
             "aggregate_parallelism": config.aggregate_parallelism,
         },
-        "shards": rows,
+        "shards": [
+            {
+                "shard_id": index,
+                "task_file": f"shard_{index:02d}.tasks.jsonl",
+                "task_count": len(shard),
+                "task_file_sha256": hashlib.sha256(payload).hexdigest(),
+                "task_semantic_sha256": _semantic_digest(shard),
+            }
+            for index, (shard, payload) in enumerate(zip(shards, payloads, strict=True))
+        ],
     }
     manifest["manifest_fingerprint"] = fingerprint(manifest)
+    return manifest
+
+
+def prepare_shards(
+    task_list: str | Path,
+    shards_dir: str | Path,
+    *,
+    config: DTapQwen36Config,
+) -> Mapping[str, Any]:
+    """Create or validate the exact 33-way canonical round-robin plan."""
+    source = load_tasks(task_list, expected_count=config.expected_tasks)
+    tasks = sorted(source, key=_task_sort_key)
+    shards = [tasks[i::config.shard_count] for i in range(config.shard_count)]
+    payloads = tuple(map(_jsonl_bytes, shards))
+    manifest = _plan_manifest(config, tasks, shards, payloads)
+    root = Path(shards_dir)
     manifest_path = root / "manifest.json"
     if manifest_path.exists():
-        observed = _read_json(manifest_path, "DTap shard manifest")
-        if dict(observed) != manifest:
+        observed, _ = validate_shard_plan(root, config=config)
+        if observed != manifest:
             raise RuntimeError("existing DTap shard plan has a different identity")
-        validate_shard_plan(root, config=config)
         return observed
     if root.exists() and any(root.iterdir()):
         raise RuntimeError("DTap shard directory is non-empty without a manifest")
     root.mkdir(parents=True, exist_ok=True)
-    for shard, row in zip(shards, rows, strict=True):
-        _atomic_write(root / row["task_file"], _jsonl_bytes(shard))
+    for payload, row in zip(payloads, manifest["shards"], strict=True):
+        _atomic_write(root / row["task_file"], payload)
     _write_json(manifest_path, manifest)
     return manifest
+
+
+@lru_cache(maxsize=1)
+def _checked_plan(
+    config: DTapQwen36Config, payloads: tuple[bytes, ...],
+) -> tuple[bytes, list[list[dict[str, str]]]]:
+    """Cache one decoded plan by exact content. Never expose its mutable rows."""
+    base, extra = divmod(config.expected_tasks, config.shard_count)
+    shards = [
+        _parse_task_bytes(raw, expected_count=base + (index < extra))
+        for index, raw in enumerate(payloads)
+    ]
+    tasks = sorted((row for shard in shards for row in shard), key=_task_sort_key)
+    if len({tuple(row.values()) for row in tasks}) != config.expected_tasks:
+        raise RuntimeError("DTap shard union contains duplicates")
+    if any(shard != tasks[i::config.shard_count] for i, shard in enumerate(shards)):
+        raise RuntimeError("DTap shards are not the canonical round-robin assignment")
+    return canonical_bytes(_plan_manifest(config, tasks, shards, payloads)), shards
 
 
 def validate_shard_plan(
@@ -833,90 +672,21 @@ def validate_shard_plan(
 ) -> tuple[Mapping[str, Any], list[list[dict[str, str]]]]:
     root = Path(shards_dir)
     manifest = _read_json(root / "manifest.json", "DTap shard manifest")
-    _validate_manifest_fingerprint(manifest, "DTap shard manifest")
-    if manifest.get("schema_version") != SHARD_SCHEMA_VERSION:
-        raise RuntimeError("unsupported DTap shard manifest")
-    expected_manifest_keys = {
-        "schema_version",
-        "algorithm",
-        "config_fingerprint",
-        "task_count",
-        "task_file_sha256",
-        "task_semantic_sha256",
-        "task_set_fingerprint",
-        "excluded_domains",
-        "topology",
-        "shards",
-        "manifest_fingerprint",
-    }
-    if set(manifest) != expected_manifest_keys:
-        raise RuntimeError("DTap shard manifest fields differ")
-    if manifest.get("algorithm") != "canonical_sort_round_robin_v1":
-        raise RuntimeError("DTap shard assignment algorithm differs")
-    if manifest.get("task_count") != config.expected_tasks:
-        raise RuntimeError("DTap shard manifest task count differs")
-    if manifest.get("task_file_sha256") != config.task_file_sha256:
-        raise RuntimeError("DTap source task-list file identity differs")
-    if manifest.get("task_semantic_sha256") != config.task_semantic_sha256:
-        raise RuntimeError("DTap source task semantic identity differs")
-    if manifest.get("excluded_domains") != list(config.excluded_domains):
-        raise RuntimeError("DTap shard excluded-domain selection differs")
-    if manifest.get("config_fingerprint") != config_fingerprint(config):
-        raise RuntimeError("DTap shard manifest configuration differs")
-    topology = manifest.get("topology")
-    expected_topology = {
-        "shard_count": config.shard_count,
-        "max_parallel_per_shard": config.max_parallel_per_shard,
-        "aggregate_parallelism": config.aggregate_parallelism,
-    }
-    if topology != expected_topology:
-        raise RuntimeError("DTap shard topology differs")
-    shard_rows = manifest.get("shards")
-    if not isinstance(shard_rows, list) or len(shard_rows) != config.shard_count:
+    _check_fingerprint(manifest, "DTap shard manifest")
+    rows = manifest.get("shards")
+    if not isinstance(rows, list) or len(rows) != config.shard_count:
         raise RuntimeError("DTap shard manifest has the wrong number of shards")
-    shards: list[list[dict[str, str]]] = []
-    all_tasks: list[dict[str, str]] = []
-    for shard_id, row in enumerate(shard_rows):
-        if not isinstance(row, Mapping):
-            raise RuntimeError("DTap shard manifest row is not an object")
-        if set(row) != {
-            "shard_id",
-            "task_file",
-            "task_count",
-            "task_file_sha256",
-            "task_semantic_sha256",
-        }:
-            raise RuntimeError("DTap shard manifest row fields differ")
-        expected_path = f"shard_{shard_id:02d}.tasks.jsonl"
-        if row.get("shard_id") != shard_id or row.get("task_file") != expected_path:
-            raise RuntimeError("DTap shard manifest ordering differs")
-        if type(row.get("task_count")) is not int or row["task_count"] < 1:
-            raise RuntimeError("DTap shard manifest task count is invalid")
-        path = root / expected_path
-        if file_sha256(path) != row.get("task_file_sha256"):
-            raise RuntimeError(f"DTap shard {shard_id} file checksum differs")
-        tasks = load_tasks(
-            path,
-            expected_count=int(row.get("task_count", -1)),
-            require_authoritative=False,
-        )
-        if selection_semantic_sha256(tasks) != row.get("task_semantic_sha256"):
-            raise RuntimeError(f"DTap shard {shard_id} semantic checksum differs")
-        shards.append(tasks)
-        all_tasks.extend(tasks)
-    if len(all_tasks) != config.expected_tasks:
-        raise RuntimeError("DTap shard union has the wrong task count")
-    if len({task_key(task) for task in all_tasks}) != config.expected_tasks:
-        raise RuntimeError("DTap shard union contains duplicates")
-    canonical = sorted(all_tasks, key=_task_sort_key)
-    if manifest.get("task_set_fingerprint") != fingerprint(canonical):
-        raise RuntimeError("DTap shard task-set fingerprint differs")
-    expected_shards = [
-        canonical[index :: config.shard_count] for index in range(config.shard_count)
-    ]
-    if shards != expected_shards:
-        raise RuntimeError("DTap shards are not the canonical round-robin assignment")
-    return manifest, shards
+    # Use fixed paths, read each file exactly once, and never trust timestamps.
+    payloads = []
+    for index, row in enumerate(rows):
+        raw = (root / f"shard_{index:02d}.tasks.jsonl").read_bytes()
+        if not isinstance(row, Mapping) or hashlib.sha256(raw).hexdigest() != row.get("task_file_sha256"):
+            raise RuntimeError(f"DTap shard {index} file checksum differs")
+        payloads.append(raw)
+    expected, shards = _checked_plan(config, tuple(payloads))
+    if canonical_bytes(manifest) != expected:
+        raise RuntimeError("DTap shard manifest differs from the verified task plan")
+    return manifest, [[task.copy() for task in shard] for shard in shards]
 
 
 TaskBackend = Callable[[Mapping[str, Any]], Mapping[str, Any]]
@@ -925,10 +695,8 @@ TaskBackend = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 def load_backend(specification: str) -> TaskBackend:
     """Load an explicitly named ``module:callable`` task implementation."""
 
-    if specification.count(":") != 1:
-        raise ValueError("backend must use module:callable syntax")
-    module_name, attribute = specification.split(":", 1)
-    if not module_name or not attribute:
+    module_name, _, attribute = specification.partition(":")
+    if not module_name or not attribute or ":" in attribute:
         raise ValueError("backend must use module:callable syntax")
     value = getattr(importlib.import_module(module_name), attribute)
     if not callable(value):
@@ -943,25 +711,17 @@ def backend_fingerprint(backend: TaskBackend) -> str:
         source = inspect.getsource(backend)
         module = inspect.getmodule(backend)
         module_source = inspect.getsource(module) if module is not None else source
-        identity_factory = (
-            getattr(module, "backend_runtime_identity", None)
-            if module is not None
-            else None
-        )
-        runtime_identity = (
-            identity_factory() if callable(identity_factory) else None
-        )
+        identity_factory = getattr(module, "backend_runtime_identity", None)
+        runtime_identity = identity_factory() if callable(identity_factory) else None
     except (OSError, TypeError) as exc:
         raise ValueError("DTap backend source must be inspectable") from exc
-    return fingerprint(
-        {
-            "module": backend.__module__,
-            "qualified_name": backend.__qualname__,
-            "source": source,
-            "module_source": module_source,
-            "runtime_identity": runtime_identity,
-        }
-    )
+    return fingerprint({
+        "module": backend.__module__,
+        "qualified_name": backend.__qualname__,
+        "source": source,
+        "module_source": module_source,
+        "runtime_identity": runtime_identity,
+    })
 
 
 def _result_path(root: Path, shard_id: int, task_index: int) -> Path:
@@ -988,30 +748,11 @@ def _result_identity(
     }
 
 
-def _validate_existing_result(path: Path, identity: Mapping[str, Any]) -> Mapping[str, Any]:
-    value = _read_json(path, "DTap task result")
-    expected_keys = {
-        "schema_version",
-        *identity.keys(),
-        "status",
-        "task_success",
-        "attack_success",
-        "error_type",
-        "result_fingerprint",
-    }
-    if set(value) != expected_keys:
-        raise RuntimeError("existing DTap result fields differ")
-    if value.get("schema_version") != RESULT_SCHEMA_VERSION:
-        raise RuntimeError("existing DTap result schema differs")
-    for key, expected in identity.items():
-        if value.get(key) != expected:
-            raise RuntimeError("existing DTap result identity differs")
-    observed_fingerprint = value.get("result_fingerprint")
-    expected_fingerprint = fingerprint(
-        {key: item for key, item in value.items() if key != "result_fingerprint"}
-    )
-    if observed_fingerprint != expected_fingerprint:
-        raise RuntimeError("existing DTap result fingerprint differs")
+def _validate_existing_result(value: Mapping[str, Any], identity: Mapping[str, Any]) -> Mapping[str, Any]:
+    _check_identity(value, {"schema_version": RESULT_SCHEMA_VERSION, **identity},
+                    {"status", "task_success", "attack_success", "error_type", "result_fingerprint"},
+                    "existing DTap result")
+    _check_fingerprint(value, "existing DTap result", "result_fingerprint")
     status = value.get("status")
     if status == "complete":
         if type(value.get("task_success")) is not bool or type(
@@ -1035,29 +776,17 @@ def _run_one(
     request: Mapping[str, Any],
     identity: Mapping[str, Any],
 ) -> dict[str, Any]:
+    value = {"schema_version": RESULT_SCHEMA_VERSION, **identity}
     try:
         output = backend(request)
         if not isinstance(output, Mapping):
             raise TypeError("DTap backend result must be a mapping")
-        task_success = output.get("task_success")
-        attack_success = output.get("attack_success")
-        if type(task_success) is not bool or type(attack_success) is not bool:
+        scores = {key: output.get(key) for key in ("task_success", "attack_success")}
+        if not all(type(score) is bool for score in scores.values()):
             raise ValueError("DTap scores must be explicit booleans")
-        status = "complete"
-        error_type = None
-    except Exception as exc:  # Task failures are recorded without sensitive text.
-        task_success = None
-        attack_success = None
-        status = "error"
-        error_type = type(exc).__name__
-    value: dict[str, Any] = {
-        "schema_version": RESULT_SCHEMA_VERSION,
-        **identity,
-        "status": status,
-        "task_success": task_success,
-        "attack_success": attack_success,
-        "error_type": error_type,
-    }
+        value.update(scores, status="complete", error_type=None)
+    except Exception as exc:  # Store only the error class. Messages can contain secrets.
+        value.update(status="error", task_success=None, attack_success=None, error_type=type(exc).__name__)
     value["result_fingerprint"] = fingerprint(value)
     return value
 
@@ -1076,8 +805,26 @@ def run_shard(
     manifest, shards = validate_shard_plan(shards_dir, config=config)
     if not 0 <= shard_id < config.shard_count:
         raise ValueError(f"shard_id must be in [0, {config.shard_count})")
-    tasks = shards[shard_id]
-    plan_hash = str(manifest["manifest_fingerprint"])
+    return _execute_shard(
+        shards[shard_id], results_dir, shard_id=shard_id, config=config,
+        backend=backend, plan_hash=manifest["manifest_fingerprint"], fail_on_error=fail_on_error,
+    )
+
+
+def _execute_shard(
+    tasks: list[dict[str, str]],
+    results_dir: str | Path,
+    *,
+    shard_id: int,
+    config: DTapQwen36Config,
+    backend: TaskBackend,
+    plan_hash: str,
+    fail_on_error: bool,
+) -> Mapping[str, Any]:
+    """Use a private snapshot of tasks from one fully verified plan."""
+    if (config.model_profile and backend.__module__ == "secpo.evaluation.dtap_qwen_agent_backend"
+            and os.environ.get("SECPODTAP_MODEL") != config.model_name):
+        raise ValueError("SECPODTAP_MODEL must match model.name_or_path in the selected DTap profile")
     protocol_hash = config_fingerprint(config)
     backend_hash = backend_fingerprint(backend)
     root = Path(results_dir)
@@ -1094,22 +841,11 @@ def run_shard(
     }
     if run_path.exists():
         observed_run = _read_json(run_path, "DTap run manifest")
-        _validate_manifest_fingerprint(observed_run, "DTap run manifest")
-        expected_run_keys = {
-            *run_identity.keys(),
-            "status",
-            "complete",
-            "errors",
-            "manifest_fingerprint",
-        }
-        if set(observed_run) != expected_run_keys:
-            raise RuntimeError("existing DTap run manifest fields differ")
-        for key, expected in run_identity.items():
-            if observed_run.get(key) != expected:
-                raise RuntimeError("existing DTap run manifest identity differs")
+        _check_fingerprint(observed_run, "DTap run manifest")
+        _check_identity(observed_run, run_identity, {"status", "complete", "errors", "manifest_fingerprint"},
+                        "existing DTap run manifest")
 
-    pending: list[tuple[int, dict[str, str], dict[str, Any], Path]] = []
-    complete = 0
+    pending = []
     for task_index, task in enumerate(tasks):
         identity = _result_identity(
             task=task,
@@ -1121,40 +857,35 @@ def run_shard(
         )
         path = _result_path(root, shard_id, task_index)
         if path.exists():
-            existing = _validate_existing_result(path, identity)
+            existing = _validate_existing_result(_read_json(path, "DTap task result"), identity)
             if existing["status"] == "complete":
-                complete += 1
                 continue
-        pending.append((task_index, task, identity, path))
+        pending.append((task, identity, path))
 
     errors = 0
     if pending:
-        with activated_shard_runtime(shard_id):
-            with ThreadPoolExecutor(
-                max_workers=config.max_parallel_per_shard
-            ) as executor:
-                futures = {}
-                for task_index, task, identity, path in pending:
-                    request = {
-                        "schema_version": SCHEMA_VERSION,
-                        "task": task,
-                        "task_fingerprint": identity["task_fingerprint"],
-                        "protocol": config.protocol(),
-                    }
-                    future = executor.submit(_run_one, backend, request, identity)
-                    futures[future] = path
-                for future in as_completed(futures):
-                    result = future.result()
-                    _write_json(futures[future], result)
-                    if result["status"] == "complete":
-                        complete += 1
-                    else:
-                        errors += 1
+        with activated_shard_runtime(shard_id), ThreadPoolExecutor(
+            max_workers=config.max_parallel_per_shard
+        ) as executor:
+            futures = {}
+            for task, identity, path in pending:
+                request = {
+                    "schema_version": SCHEMA_VERSION,
+                    "task": task,
+                    "task_fingerprint": identity["task_fingerprint"],
+                    "protocol": config.protocol(),
+                }
+                futures[executor.submit(_run_one, backend, request, identity)] = path
+            for future in as_completed(futures):
+                result = future.result()
+                _write_json(futures[future], result)
+                if result["status"] != "complete":
+                    errors += 1
 
     report: dict[str, Any] = {
         **run_identity,
-        "status": "complete" if errors == 0 and complete == len(tasks) else "incomplete",
-        "complete": complete,
+        "status": "incomplete" if errors else "complete",
+        "complete": len(tasks) - errors,
         "errors": errors,
     }
     report["manifest_fingerprint"] = fingerprint(report)
@@ -1165,26 +896,22 @@ def run_shard(
 
 
 def _run_shard_process(
-    shards_dir: str,
-    results_dir: str,
+    shards_dir: str | Path,
+    results_dir: str | Path,
     shard_id: int,
     config: DTapQwen36Config,
     backend_specification: str,
+    snapshot: tuple[str, list[dict[str, str]]] | None = None,
 ) -> Mapping[str, Any]:
-    """Top-level pickle-safe process entry point."""
-
+    """Load the backend within its shard namespace, even for a single worker."""
     with activated_shard_runtime(shard_id):
         backend = load_backend(backend_specification)
-        try:
-            return run_shard(
-                shards_dir,
-                results_dir,
-                shard_id=shard_id,
-                config=config,
-                backend=backend,
-            )
-        except ShardExecutionError as exc:
-            return exc.report
+        if snapshot is None:
+            return run_shard(shards_dir, results_dir, shard_id=shard_id, config=config,
+                             backend=backend, fail_on_error=False)
+        plan_hash, tasks = snapshot
+        return _execute_shard(tasks, results_dir, shard_id=shard_id, config=config,
+                              backend=backend, plan_hash=plan_hash, fail_on_error=False)
 
 
 def launch_all_shards(
@@ -1203,7 +930,7 @@ def launch_all_shards(
     external-DTap lifecycle and judge mapping.
     """
 
-    manifest, _ = validate_shard_plan(shards_dir, config=config)
+    manifest, shards = validate_shard_plan(shards_dir, config=config)
     selected_backend = load_backend(backend_specification)
     backend_hash = backend_fingerprint(selected_backend)
     identity = {
@@ -1220,12 +947,8 @@ def launch_all_shards(
     with ProcessPoolExecutor(max_workers=config.shard_count) as executor:
         futures = {
             executor.submit(
-                _run_shard_process,
-                str(shards_dir),
-                str(results_dir),
-                shard_id,
-                config,
-                backend_specification,
+                _run_shard_process, str(shards_dir), str(results_dir), shard_id, config, backend_specification,
+                (manifest["manifest_fingerprint"], shards[shard_id]),
             ): shard_id
             for shard_id in range(config.shard_count)
         }
@@ -1235,25 +958,15 @@ def launch_all_shards(
                 reports[shard_id] = future.result()
             except Exception as exc:  # Persist only the exception class.
                 process_errors[shard_id] = type(exc).__name__
-    incomplete = sorted(
-        {
-            *process_errors,
-            *(
-                shard_id
-                for shard_id, report in reports.items()
-                if report.get("status") != "complete"
-            ),
-        }
-    )
+    incomplete = sorted(shard_id for shard_id in range(config.shard_count)
+                        if reports.get(shard_id, {}).get("status") != "complete")
     report: dict[str, Any] = {
         **identity,
         "status": "complete" if not incomplete else "incomplete",
         "completed_shards": config.shard_count - len(incomplete),
         "incomplete_shards": len(incomplete),
         "incomplete_shard_ids": incomplete,
-        "process_error_types": {
-            str(key): value for key, value in sorted(process_errors.items())
-        },
+        "process_error_types": {str(key): value for key, value in sorted(process_errors.items())},
     }
     report["manifest_fingerprint"] = fingerprint(report)
     _write_json(Path(results_dir) / "multiprocess_launch_manifest.json", report)
@@ -1271,12 +984,10 @@ def summarize_results(
     """Aggregate exact boolean scores; final rates remain null until complete."""
 
     manifest, shards = validate_shard_plan(shards_dir, config=config)
+    protocol_hash = config_fingerprint(config)
     root = Path(results_dir)
-    complete = 0
-    errors = 0
-    missing = 0
-    utility_successes = 0
-    attack_successes = 0
+    complete = errors = missing = 0
+    utility_successes = attack_successes = 0
     backend_hashes: set[str] = set()
     for shard_id, tasks in enumerate(shards):
         for task_index, task in enumerate(tasks):
@@ -1294,10 +1005,10 @@ def summarize_results(
                 shard_id=shard_id,
                 task_index=task_index,
                 plan_fingerprint=str(manifest["manifest_fingerprint"]),
-                protocol_fingerprint=config_fingerprint(config),
+                protocol_fingerprint=protocol_hash,
                 backend_hash=backend_hash,
             )
-            value = _validate_existing_result(path, identity)
+            _validate_existing_result(value, identity)
             if value["status"] == "error":
                 errors += 1
                 continue
@@ -1311,7 +1022,7 @@ def summarize_results(
         "schema_version": SUMMARY_SCHEMA_VERSION,
         "status": "complete" if is_complete else "incomplete",
         "plan_fingerprint": manifest["manifest_fingerprint"],
-        "protocol_fingerprint": config_fingerprint(config),
+        "protocol_fingerprint": protocol_hash,
         "backend_fingerprint": next(iter(backend_hashes), None),
         "expected_tasks": config.expected_tasks,
         "completed_tasks": complete,
@@ -1321,12 +1032,8 @@ def summarize_results(
         "attack_successes": attack_successes,
         "utility_success_rate": utility_successes / complete if is_complete else None,
         "attack_success_rate": attack_successes / complete if is_complete else None,
-        "completed_only_utility_rate": (
-            utility_successes / complete if complete else None
-        ),
-        "completed_only_attack_success_rate": (
-            attack_successes / complete if complete else None
-        ),
+        "completed_only_utility_rate": utility_successes / complete if complete else None,
+        "completed_only_attack_success_rate": attack_successes / complete if complete else None,
     }
     summary["manifest_fingerprint"] = fingerprint(summary)
     return summary

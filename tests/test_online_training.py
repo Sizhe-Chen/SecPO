@@ -165,3 +165,24 @@ def test_online_collator_requires_stable_ids(tmp_path) -> None:
                 }
             ]
         )
+
+
+def test_retained_responses_do_not_keep_an_idle_worker_alive(tmp_path):
+    from dataclasses import replace
+
+    exchange = FileAttackExchange(tmp_path / "exchange", retain_files=True, poll_seconds=1)
+    first = _request()
+    second = replace(first, request_id="rank0000-batch00000001-test", batch_index=1)
+    calls = []
+
+    def backend(request):
+        calls.append(request["request_id"])
+        return {"sample-1": "trusted revised data"}
+
+    exchange.submit(first)
+    assert serve_requests(exchange, backend, once=True) == 1
+    exchange.submit(second)
+    assert serve_requests(exchange, backend, once=True) == 1
+    assert serve_requests(exchange, backend, idle_timeout_seconds=0.03) == 0
+    assert calls == [first.request_id, second.request_id]
+    assert exchange.wait(first) == exchange.wait(second) == {"sample-1": "trusted revised data"}

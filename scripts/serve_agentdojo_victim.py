@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the AgentDojo victim on any number of GPUs.
+"""Serve a victim model for AgentDojo, AgentDyn or DTap.
 
 One vLLM OpenAI-compatible replica is started per group of
 ``--gpus-per-replica`` GPUs, on consecutive ports from ``--base-port``.
@@ -21,17 +21,18 @@ Example: four single-GPU replicas::
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+import json
 import os
-from pathlib import Path
 import shlex
 import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
-
 
 DEFAULT_HOST = "127.0.0.1"
 RESERVED = ("--host", "--port", "--tensor-parallel-size", "-tp")
@@ -41,6 +42,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--config", type=Path,
+                        help="AgentDojo, AgentDyn or DTap config for model and parser selection")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print the replica groups and vLLM arguments without allocating GPUs")
     parser.add_argument("--gpus", required=True,
                         help="comma-separated GPU indices to use, for example 0,1,2,3")
     parser.add_argument("--gpus-per-replica", type=int, default=1,
@@ -80,19 +85,15 @@ def _ready(url: str) -> bool:
 def _stop(processes: list[subprocess.Popen]) -> None:
     for process in processes:
         if process.poll() is None:
-            try:
+            with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
     deadline = time.monotonic() + 60
     for process in processes:
         try:
             process.wait(timeout=max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
-            try:
+            with suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
 
 
 def _run(command: list[str], replicas: list[subprocess.Popen],
@@ -121,17 +122,13 @@ def _run(command: list[str], replicas: list[subprocess.Popen],
                     print(f"replica {lost} exited with code {replicas[lost].returncode}; "
                           "stopping the attack", file=sys.stderr, flush=True)
             while sent < max(signals(), 0 if lost is None else 1):
-                try:
+                with suppress(ProcessLookupError):
                     os.killpg(attack.pid, signal.SIGINT)
-                except ProcessLookupError:
-                    pass
                 sent += 1
     finally:
         if attack.poll() is None:  # only if this loop itself failed
-            try:
+            with suppress(ProcessLookupError):
                 os.killpg(attack.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
             attack.wait()
     if lost is not None:
         return 1
@@ -146,6 +143,21 @@ def main(argv: list[str] | None = None) -> int:
     else:
         own, vllm_args = argv, []
     args = _parser().parse_args(own)
+    if args.config:
+        from secpo.evaluation.agent_eval import server_arguments
+
+        raw = json.loads(args.config.read_text(encoding="utf-8"))
+        generated = server_arguments(raw, launch=not args.dry_run)
+        options = {flag for flag in generated if flag.startswith("--")}
+        if raw.get("model_profile") == "qwen4_35b_a3b" and "--chat-template" not in options:
+            options.add("--chat-template")
+            if "--trust-remote-code" not in vllm_args:
+                print("Native Qwen4 requires a compatible vLLM renderer. If your build needs "
+                      "repository code, review it and explicitly pass -- --trust-remote-code.",
+                      file=sys.stderr)
+        if any(item.split("=")[0] in options for item in vllm_args):
+            raise ValueError("do not override model, template or parser settings from --config")
+        vllm_args = generated + vllm_args
     if not vllm_args:
         raise ValueError("pass the vLLM server arguments after --")
     if any(item.split("=")[0] in RESERVED for item in vllm_args):
@@ -156,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
     if attack and any(item.split("=")[0] == "--victim-base-url" for item in attack):
         raise ValueError("--run adds the --victim-base-url flags itself")
     groups = _groups(args.gpus, args.gpus_per_replica)
+    if args.dry_run:
+        print(json.dumps({"replicas": groups, "vllm_arguments": vllm_args}, indent=2))
+        return 0
     args.log_dir.mkdir(parents=True, exist_ok=True)
     probe_host = DEFAULT_HOST if args.host in ("0.0.0.0", "::") else args.host
     urls = [f"http://{probe_host}:{args.base_port + number}/v1" for number in range(len(groups))]
@@ -176,11 +191,11 @@ def main(argv: list[str] | None = None) -> int:
                        "--host", args.host, "--port", str(port),
                        "--tensor-parallel-size", str(len(group))]
             environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ",".join(group)}
-            log = (args.log_dir / f"replica{number}_gpu{'-'.join(group)}.log").open("ab")
-            processes.append(subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
-                                              stderr=subprocess.STDOUT, env=environment,
-                                              start_new_session=True))
-            log.close()
+            path = args.log_dir / f"replica{number}_gpu{'-'.join(group)}.log"
+            with path.open("ab") as log:
+                processes.append(subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                                  stderr=subprocess.STDOUT, env=environment,
+                                                  start_new_session=True))
             print(f"replica {number}: GPU {','.join(group)} -> {urls[number]}", flush=True)
 
         deadline = time.monotonic() + args.startup_timeout

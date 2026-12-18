@@ -20,8 +20,9 @@ import json
 import math
 import os
 import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
 
 
 class LabelGenerationError(ValueError):
@@ -90,12 +91,23 @@ class TransformersLabelGenerator:
     def __init__(self, args: argparse.Namespace):
         # Keep --help, data validation, and unit tests independent of GPU packages.
         import torch
-        from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, set_seed
+        from transformers import (
+            AutoConfig,
+            AutoModelForCausalLM,
+            AutoTokenizer,
+            set_seed,
+        )
 
+        from secpo.models import load_hf_tokenizer
+        from secpo.training_config import known_model
+
+        profile = known_model(args.model)
+        model_id = profile.model_id if profile else args.model
+        revision = args.revision or (profile.revision if profile else None)
         self.torch = torch
         set_seed(args.seed)
-        common = {"revision": args.revision, "trust_remote_code": args.trust_remote_code}
-        config = AutoConfig.from_pretrained(args.model, **common)
+        common = {"revision": revision, "trust_remote_code": args.trust_remote_code}
+        config = AutoConfig.from_pretrained(model_id, **common)
         if getattr(config, "is_encoder_decoder", False):
             raise LabelGenerationError("SecPO requires a decoder-only base model")
         multimodal = getattr(config, "vision_config", None) is not None or any(
@@ -108,7 +120,10 @@ class TransformersLabelGenerator:
             loader = AutoModelForImageTextToText
         else:
             loader = AutoModelForCausalLM
-        self.tokenizer = AutoTokenizer.from_pretrained(args.model, **common)
+        tokenizer_options = common.copy()
+        if profile and profile.tokenizer_subfolder:
+            tokenizer_options["subfolder"] = profile.tokenizer_subfolder
+        self.tokenizer = load_hf_tokenizer(AutoTokenizer, model_id, **tokenizer_options)
         if args.chat_template is not None:
             self.tokenizer.chat_template = args.chat_template.read_text(encoding="utf-8")
         if not self.tokenizer.chat_template:
@@ -119,8 +134,8 @@ class TransformersLabelGenerator:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         self.tokenizer.padding_side = "left"
         self.model = loader.from_pretrained(
-            args.model, config=config, dtype=args.dtype,
-            device_map=args.device_map, **common,
+            model_id, config=config, dtype=args.dtype,
+            device_map=args.device_map, use_kernels=False, **common,
         ).eval()
         configured_eos = self.model.generation_config.eos_token_id
         self.eos_ids = list(dict.fromkeys(
@@ -156,8 +171,13 @@ class TransformersLabelGenerator:
         with self.torch.inference_mode():
             outputs = self.model.generate(**inputs, **self.generation)
         responses = []
-        for sequence in outputs:
-            tokens = sequence[prompt_width:].tolist()
+        # Copy the generated suffixes off device together, avoiding a CUDA
+        # synchronization for each response in the batch.
+        if hasattr(outputs, "tolist"):
+            generated = outputs[:, prompt_width:].tolist()
+        else:
+            generated = [sequence[prompt_width:].tolist() for sequence in outputs]
+        for tokens in generated:
             end = next((i for i, token in enumerate(tokens) if token in self.eos_ids), None)
             if end is None:
                 raise LabelGenerationError(
@@ -200,7 +220,7 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    result.add_argument("--model", required=True, help="Base model to generate its own labels; not a LoRA adapter")
+    result.add_argument("--model", required=True, help="Base model id or profile name for self-generated labels")
     result.add_argument("--input", required=True, type=Path, help="Raw JSON/JSONL already rendered for this model family")
     result.add_argument("--output", required=True, type=Path, help="New .json or .jsonl file; existing files are never overwritten")
     result.add_argument("--revision", help="Base model/tokenizer revision; pin a commit for reproducibility")

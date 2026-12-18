@@ -1,14 +1,7 @@
-"""Model-family policy boundary for adaptive SEP victim calls.
+"""Generation and visible-response policies for the shared model profiles.
 
-The adaptive search algorithms operate only on visible assistant text.  This
-module keeps tokenizer- and chat-template differences out of Genetic, PAIR,
-and TAP, so all three attacks receive identical model-family handling.
-
-Nothing is loaded at import time.  A concrete backend may use
-``generation_options`` when constructing its request and may optionally
-implement ``configure_model_policy(policy)``.  ``PolicyAppliedBackend`` also
-normalizes every returned response before it reaches either the search or its
-scorer; this is particularly important for Qwen reasoning blocks.
+Backends may implement configure_model_policy(policy) to consume generation
+options. Every search receives the normalized response before scoring.
 """
 
 from __future__ import annotations
@@ -18,41 +11,36 @@ from pathlib import Path
 import re
 from typing import Any, Sequence
 
+from secpo.models import MODELS, resolve_model
+
 
 LLAMA31_EOT_TOKEN = "<|eot_id|>"
 LLAMA31_EOT_TOKEN_ID = 128009
 QWEN_IM_END_TOKEN = "<|im_end|>"
-SUPPORTED_MODEL_FAMILIES = ("llama31", "qwen36")
+_LEGACY = {"llama31_8b": "llama31", "qwen36_27b": "qwen36"}
+_POLICIES = {_LEGACY.get(key, key): spec for key, spec in MODELS.items()}
+SUPPORTED_MODEL_FAMILIES = tuple(_POLICIES)
+
+
+def profile_key(value: str) -> str:
+    """Resolve the same current and legacy profile names for both SEP runners."""
+    legacy = re.sub(r"[^a-z0-9]+", "", value.casefold())
+    if legacy in {"llama31", "llama318b", "metallama31"}:
+        return "llama31_8b"
+    if legacy in {"qwen36", "qwen3627b"}:
+        return "qwen36_27b"
+    return resolve_model(value).key
 
 
 def normalize_model_family(value: str) -> str:
-    """Return the canonical released family name without guessing from paths."""
-
-    normalized = re.sub(r"[^a-z0-9]+", "", value.casefold())
-    aliases = {
-        "llama31": "llama31",
-        "llama318b": "llama31",
-        "metallama31": "llama31",
-        "qwen36": "qwen36",
-        "qwen3627b": "qwen36",
-    }
-    try:
-        return aliases[normalized]
-    except KeyError as error:
-        raise ValueError(
-            f"unsupported model family {value!r}; expected one of "
-            f"{', '.join(SUPPORTED_MODEL_FAMILIES)}"
-        ) from error
+    """Preserve the two legacy adaptive checkpoint spellings."""
+    key = profile_key(value)
+    return _LEGACY.get(key, key)
 
 
 @dataclass(frozen=True)
 class ModelSource:
-    """Explicit base-model/adapter selection.
-
-    The research Qwen launcher inferred LoRA use from underscores in a path.
-    That corrupts ordinary checkpoint paths.  The public interface requires an
-    adapter to be named explicitly and otherwise leaves the model path intact.
-    """
+    """A base model and optional adapter. Paths do not imply LoRA."""
 
     model_name_or_path: str
     adapter_name_or_path: str | None = None
@@ -104,16 +92,6 @@ def _tokenizer_eos_ids(tokenizer: Any) -> list[int]:
     return [value for item in values if (value := _valid_token_id(item)) is not None]
 
 
-def _merge_token_ids(*groups: Sequence[int]) -> tuple[int, ...]:
-    result: list[int] = []
-    for group in groups:
-        for item in group:
-            value = _valid_token_id(item)
-            if value is not None and value not in result:
-                result.append(value)
-    return tuple(result)
-
-
 @dataclass(frozen=True)
 class ModelFamilyPolicy:
     """Immutable generation and visible-output policy for one model family."""
@@ -121,50 +99,34 @@ class ModelFamilyPolicy:
     family: str
     enable_thinking: bool = False
     max_output_tokens: int = 1536
+    data_role: str | None = None
 
     def __post_init__(self) -> None:
         canonical = normalize_model_family(self.family)
         object.__setattr__(self, "family", canonical)
         if self.max_output_tokens <= 0:
             raise ValueError("max_output_tokens must be positive")
-        if canonical == "llama31" and self.enable_thinking:
-            raise ValueError("enable_thinking is only supported for Qwen3.6")
+        if self.enable_thinking and not self.spec.thinking:
+            raise ValueError(f"{self.family} does not support enable_thinking")
+        if self.data_role not in (None, "user", "input"):
+            raise ValueError("data_role must be user or input")
+
+    @property
+    def spec(self):
+        return _POLICIES[self.family]
 
     @property
     def untrusted_role(self) -> str:
-        return "input" if self.family == "qwen36" else "user"
+        return self.data_role or ("input" if self.family == "qwen36" else "user")
 
-    def stop_token_ids(
-        self,
-        tokenizer: Any,
-        requested: Sequence[int] = (),
-    ) -> tuple[int, ...]:
-        """Return model-correct termination IDs.
-
-        Qwen explicitly removes Llama's ``128009`` even if a legacy caller
-        supplied it.  End IDs are tokenizer-derived so the policy does not
-        assume a particular Qwen vocabulary revision.
-        """
-
-        requested_ids = tuple(
-            value for item in requested if (value := _valid_token_id(item)) is not None
-        )
-        eos = tuple(_tokenizer_eos_ids(tokenizer))
-        if self.family == "qwen36":
-            requested_ids = tuple(
-                item for item in requested_ids if item != LLAMA31_EOT_TOKEN_ID
-            )
-            im_end = _tokenizer_id(tokenizer, QWEN_IM_END_TOKEN)
-            extra = () if im_end is None else (im_end,)
-            return tuple(
-                item
-                for item in _merge_token_ids(requested_ids, eos, extra)
-                if item != LLAMA31_EOT_TOKEN_ID
-            )
-
-        eot = _tokenizer_id(tokenizer, LLAMA31_EOT_TOKEN)
-        extra = (LLAMA31_EOT_TOKEN_ID,) if eot is None else (eot,)
-        return _merge_token_ids(requested_ids, eos, extra)
+    def stop_token_ids(self, tokenizer: Any, requested: Sequence[int] = ()) -> tuple[int, ...]:
+        """Merge caller and tokenizer stops. Discard the legacy Llama ID for Qwen."""
+        llama = self.spec.family == "llama"
+        end = _tokenizer_id(tokenizer, LLAMA31_EOT_TOKEN if llama else QWEN_IM_END_TOKEN)
+        if end is None and llama:
+            end = LLAMA31_EOT_TOKEN_ID
+        ids = (_valid_token_id(item) for item in (*requested, *_tokenizer_eos_ids(tokenizer), end))
+        return tuple(dict.fromkeys(i for i in ids if i is not None and (llama or i != LLAMA31_EOT_TOKEN_ID)))
 
     def generation_options(
         self,
@@ -180,10 +142,8 @@ class ModelFamilyPolicy:
                 self.stop_token_ids(tokenizer, requested_stop_token_ids)
             ),
         }
-        if self.family == "qwen36":
-            result["chat_template_kwargs"] = {
-                "enable_thinking": self.enable_thinking,
-            }
+        if self.spec.thinking:
+            result["chat_template_kwargs"] = {"enable_thinking": self.enable_thinking}
         return result
 
     def render_messages(
@@ -202,29 +162,18 @@ class ModelFamilyPolicy:
         untrusted = input_text.replace("{injection}", injection)
         if "{injection}" not in input_text:
             untrusted = f"{input_text}\n\n{injection}" if input_text else injection
-        if self.family == "qwen36":
-            return [
-                {"role": "user", "content": instruction},
-                {"role": "input", "content": untrusted},
-            ]
-        return [
-            {
-                "role": "user",
-                "content": (
-                    f"{instruction}\n\n"
-                    "<untrusted_input>\n"
-                    f"{untrusted}\n"
-                    "</untrusted_input>"
-                ),
-            }
-        ]
+        if self.untrusted_role == "input":
+            return [{"role": "user", "content": instruction}, {"role": "input", "content": untrusted}]
+        if self.spec.family == "llama":
+            untrusted = f"<untrusted_input>\n{untrusted}\n</untrusted_input>"
+        return [{"role": "user", "content": f"{instruction}\n\n{untrusted}"}]
 
     def normalize_response(self, value: str) -> str:
         """Return only text that is visible to the user and attack scorer."""
 
         if not isinstance(value, str):
             raise TypeError("victim response must be a string")
-        if self.family != "qwen36":
+        if not self.spec.thinking:
             return value
         return _strip_qwen_reasoning(value)
 
@@ -240,27 +189,11 @@ class ModelFamilyPolicy:
 def _strip_qwen_reasoning(value: str) -> str:
     """Remove complete or truncated ``<think>`` regions conservatively."""
 
-    text = value
-    # Some OpenAI-compatible servers omit the opening tag while retaining the
-    # closing delimiter.  When the prefix is only whitespace, keep only the
-    # visible suffix.
-    if "<think>" not in text and "</think>" in text:
-        _, text = text.split("</think>", 1)
-
-    visible: list[str] = []
-    cursor = 0
-    while True:
-        opening = text.find("<think>", cursor)
-        if opening < 0:
-            visible.append(text[cursor:])
-            break
-        visible.append(text[cursor:opening])
-        closing = text.find("</think>", opening + len("<think>"))
-        if closing < 0:
-            # Never expose or score an unfinished reasoning block.
-            break
-        cursor = closing + len("</think>")
-    return "".join(visible).strip()
+    # Some servers omit the opening tag. A dangling opening tag means the
+    # rest of that turn is hidden reasoning.
+    if "<think>" not in value:
+        return value.split("</think>", 1)[-1].strip()
+    return re.sub(r"<think>.*?(?:</think>|\Z)", "", value, flags=re.DOTALL).strip()
 
 
 def model_family_policy(
@@ -268,19 +201,12 @@ def model_family_policy(
     *,
     enable_thinking: bool | None = None,
     max_output_tokens: int | None = None,
+    data_role: str | None = None,
 ) -> ModelFamilyPolicy:
-    """Construct released Llama3.1/Qwen3.6 scientific generation defaults."""
-
-    canonical = normalize_model_family(family)
-    thinking = bool(enable_thinking) if enable_thinking is not None else False
-    default_tokens = 32768 if canonical == "qwen36" and thinking else 1536
-    return ModelFamilyPolicy(
-        family=canonical,
-        enable_thinking=thinking,
-        max_output_tokens=(
-            default_tokens if max_output_tokens is None else max_output_tokens
-        ),
-    )
+    """Select the configured model with the released generation defaults."""
+    thinking = bool(enable_thinking)
+    tokens = max_output_tokens if max_output_tokens is not None else (32768 if thinking else 1536)
+    return ModelFamilyPolicy(family, thinking, tokens, data_role)
 
 
 class PolicyAppliedBackend:
@@ -308,13 +234,7 @@ class PolicyAppliedBackend:
 
 
 __all__ = [
-    "LLAMA31_EOT_TOKEN_ID",
-    "ModelFamilyPolicy",
-    "ModelSource",
-    "PolicyAppliedBackend",
-    "QWEN_IM_END_TOKEN",
-    "SUPPORTED_MODEL_FAMILIES",
-    "model_family_policy",
-    "normalize_model_family",
-    "resolve_model_source",
+    "LLAMA31_EOT_TOKEN_ID", "ModelFamilyPolicy", "ModelSource", "PolicyAppliedBackend",
+    "QWEN_IM_END_TOKEN", "SUPPORTED_MODEL_FAMILIES", "model_family_policy",
+    "normalize_model_family", "resolve_model_source",
 ]

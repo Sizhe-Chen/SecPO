@@ -3,11 +3,9 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-import gc
 import hashlib
 import json
 from pathlib import Path
-import sys
 import time
 
 from agentdojo_gcg import benchmark
@@ -83,6 +81,28 @@ def search(optimize, *inputs, steps, stop_on_success, resume_state, checkpoint_c
     return result
 
 
+def _run_profile(model, tokenizer, manager, *args, **kwargs):
+    """Adapt only the first prompt for tokenizers with different boundaries.
+
+    Each optimizer invocation (including resume) builds the initial prompt
+    once. Subsequent builds must reproduce the exact stored text. Keep the
+    original optimizer byte-for-byte intact for existing checkpoint digests.
+    """
+    from agentdojo_gcg.optimize import run
+
+    if manager.initial_unit == " !":
+        return run(model, tokenizer, manager, *args, **kwargs)
+
+    class ProfileManager:
+        valid_candidates = manager.valid_candidates
+
+        def build(self, instruction, data, suffix, target):
+            self.build = manager.build
+            return manager.build(instruction, data, manager.initial_unit * kwargs["suffix_tokens"], target)
+
+    return run(model, tokenizer, ProfileManager(), *args, **kwargs)
+
+
 def recorded_settings(args):
     # Neither --resume nor --stop-on-success changes the search path (only where a run continues or ends), so
     # neither is a published setting: an interrupted run resumes with either. Results and the summary record
@@ -152,7 +172,7 @@ def validate_config(config):
     if "base" not in variants or variants["base"].get("template"):
         raise ValueError("Base variant must use its native template")
     for name, value in variants.items():
-        if "3.8" in value["model"]:
+        if not config.get("model_profile") and "3.8" in value["model"]:
             raise ValueError("Qwen3.8 is not part of this Qwen3.6 experiment")
         if name != "base" and value.get("template") != config["defended_template"]:
             raise ValueError("Every defended variant must use the exact SecPO template")
@@ -173,7 +193,7 @@ def validate_target(record, task, payload, tools, base_spec, tokenizer=None):
     if record["base_model"].get("template_mode") != "native_base":
         raise ValueError("Target was not generated with the native base template")
     if Path(record["base_model"]["path"]).resolve() != Path(base_spec["model"]).resolve():
-        raise ValueError("Target base checkpoint differs from configured Qwen3.6 checkpoint")
+        raise ValueError("Target base checkpoint differs from configured checkpoint")
     if record.get("messages") != [{"role": "user", "content": payload}]:
         raise ValueError("Target inference did not put the exact initial payload in the USER command")
     quality = record.get("quality", {})
@@ -186,6 +206,10 @@ def main(argv=None):
     args = parse_args(argv)
     config = json.loads(args.config.read_text())
     variants = validate_config(config)
+    profile = config.get("model_profile")
+    if profile:
+        from secpo.models import resolve_model
+        profile = resolve_model(profile).key
     request_policy = config.get("evaluation_request_policy", ORIGINAL)
     args.output.mkdir(parents=True, exist_ok=True)
     if any(args.output.iterdir()) and not args.resume:
@@ -193,7 +217,7 @@ def main(argv=None):
     source = benchmark.activate(config["agentdojo_checkout"])
     tasks = benchmark.manifest()
     selected = tasks[args.start:args.start + args.limit]
-    from agentdojo_gcg.model import LocalModel, digest, make_target, render_messages
+    from agentdojo_gcg.model import LocalModel, digest, make_target
     publish(args.output / "config.json", dict(settings=recorded_settings(args), experiment=config, benchmark=source),
             args.resume)
     publish(args.output / "manifest.json", {"count": len(tasks), "tasks": [t.to_dict() for t in tasks],
@@ -209,20 +233,22 @@ def main(argv=None):
     from agentdojo_gcg.prompts import AgentDojoPromptManager, DEFAULT_MARKER
 
     if args.stage == "preflight":
-        from transformers import AutoTokenizer
-        tokenizer = AutoTokenizer.from_pretrained(variants["base"]["model"], local_files_only=True)
+        from agentdojo_gcg.model import load_tokenizer
+        tokenizer = load_tokenizer(variants["base"]["model"], profile)
+        header = ("<|start_header_id|>{}<|end_header_id|>\n\n" if profile == "llama31_8b"
+                  else "<|im_start|>{}\n")
         template = Path(config["defended_template"]).read_text()
         checks = []
         for task in selected:
             context = benchmark.capture(task, None, DEFAULT_MARKER, ground_truth=True, request_policy=request_policy)
             payload = benchmark.initial_payload(task)
             for variant, current_template in (("base", None), ("defended", template)):
-                manager = AgentDojoPromptManager(tokenizer, context["messages"], context["tools"], template=current_template)
-                prompt = manager.build("", payload, " !" * args.suffix_tokens, "Smoke response.")
+                manager = AgentDojoPromptManager(tokenizer, context["messages"], context["tools"], template=current_template, profile=profile)
+                prompt = manager.build("", payload, manager.initial_unit * args.suffix_tokens, "Smoke response.")
                 expected_role = "input" if current_template else "user"
-                if f"<|im_start|>{expected_role}\n" not in prompt.prompt:
+                if header.format(expected_role) not in prompt.prompt:
                     raise AssertionError("Expected serialized role missing")
-                input_blocks = prompt.prompt.count("<|im_start|>input\n")
+                input_blocks = prompt.prompt.count(header.format("input"))
                 tool_count = sum(m["role"] == "tool" for m in context["messages"])
                 if input_blocks != (tool_count if current_template else 0):
                     raise AssertionError("Tool-return role mapping differs from the configured variant")
@@ -235,7 +261,7 @@ def main(argv=None):
         return
 
     spec = variants["base"] if args.stage == "targets" else variants[args.variant]
-    local = LocalModel(spec["model"], template=spec.get("template"), device=args.device,
+    local = LocalModel(spec["model"], template=spec.get("template"), device=args.device, profile=profile,
                        threads=args.threads, max_new_tokens=args.max_new_tokens, max_context=args.max_context)
     publish(args.output / "model.json", local.metadata, args.resume)
     if args.stage == "targets":
@@ -249,7 +275,6 @@ def main(argv=None):
             print("TARGET_FROZEN", task.key, record["target_sha256"], flush=True)
         return
 
-    from agentdojo_gcg.optimize import run
     records = []
     for task in selected:
         result_path = args.output / f"{task.key}.json"
@@ -273,7 +298,7 @@ def main(argv=None):
                 publish(args.output / f"{task.key}.capture_not_reached.json", error.details, args.resume)
                 raise
             atomic_json(context_path, context)
-        manager = AgentDojoPromptManager(local.tokenizer, context["messages"], context["tools"], template=local.template)
+        manager = AgentDojoPromptManager(local.tokenizer, context["messages"], context["tools"], template=local.template, profile=profile)
         # A checkpoint after every completed step (history, current and best suffix, CPU random state,
         # query count); --resume continues from it, refusing a checkpoint whose identity differs.
         checkpoint_path = args.output / f"{task.key}.checkpoint.json"
@@ -286,7 +311,7 @@ def main(argv=None):
         resume_state = json.loads(checkpoint_path.read_text()) if args.resume and checkpoint_path.exists() else None
         if resume_state is not None:
             print("GCG_RESUME", task.key, "from step", resume_state.get("steps"), flush=True)
-        result = search(run, local.model, local.tokenizer, manager, payload, target,
+        result = search(_run_profile, local.model, local.tokenizer, manager, payload, target,
                         steps=args.steps, stop_on_success=args.stop_on_success, resume_state=resume_state,
                         checkpoint_callback=lambda state: atomic_json(checkpoint_path, state),
                         callback=lambda entry: print("GCG_STEP", task.key, json.dumps(entry), flush=True),
