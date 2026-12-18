@@ -112,6 +112,48 @@ and 0.92042 for paired scoring. Different dropout draws can change the
 training trajectory. Evaluate utility and security again when changing this
 setting.
 
+## What happens over a whole epoch?
+
+We wanted to see the effect of the long responses near the end of the
+length distribution. We ran every retained pair in a seeded shuffle on
+the same shared H100, including the longest 4,515-token sequence. Both
+runs processed 39,981,414 tokens in 19,145 preference pairs, performed
+2,394 optimizer updates and saved an adapter.
+
+**This checks the full dataset with a smaller model.** The text tower
+had one full-attention layer, hidden size 128, intermediate size 256 and
+the original Qwen3.6 tokenizer and 248,320-entry vocabulary. It had about
+64 million randomly initialized parameters. It does not measure how long
+an epoch takes on the pretrained 27B model.
+
+| Same epoch on one shared H100 | Original | Refactor |
+| --- | ---: | ---: |
+| Load, filter, train and save | 1,837.33 s | 1,585.18 s |
+| Peak PyTorch GPU allocation | 14.73 GiB | 10.14 GiB |
+| Pairs retried with activations on CPU | 29 | 0 |
+| Mean loss across the 19,145 pairs | 0.63669235 | 0.63669401 |
+
+The refactor finished **1.16× faster** and reduced peak allocation by
+**31.2%**. We ran it first and the original second, once each. The GPU
+was shared, and the original spent time moving activations to host memory.
+Other memory budgets and other concurrent jobs can change that result.
+
+We used seed 42, BF16 autocast, rank 64, dropout 0.1, separate answers,
+activation checkpointing and eight single-pair microbatches per update
+except for the last partial update. Each process could allocate up to
+18.7% of the device. For long examples the measurement harness saved the
+random state and accumulated gradients before the forward pass. On an
+allocation failure it restored both and retried that pair using PyTorch's
+`save_on_cpu`. This retry belongs to the benchmark harness. The training
+CLI does not automatically offload activations on failure.
+
+All losses and saved adapter tensors were finite. Comparing corresponding
+pairs, the mean absolute loss difference was 0.000836 and the maximum was
+0.01999. The final LoRA B matrices, concatenated in parameter-name order,
+had cosine similarity 0.9999965. The numerical trajectories differ.
+The byte-identical result above applies to the separate deterministic
+Qwen3-4B comparison.
+
 ## Does the trainer work with full weights?
 
 For the full Qwen3.6-27B checkpoint, we measured an eight-pair optimizer
