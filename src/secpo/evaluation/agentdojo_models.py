@@ -8,7 +8,7 @@ credentials, endpoints, scheduler state, or implicit cross-provider failover.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 import hashlib
@@ -20,10 +20,10 @@ import threading
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from secpo.attacks.base import AttackRequest
+from .agent_eval import check_endpoint
 from .agentdojo_prompts import (
     MUTATOR_PROMPT_V1,
     MUTATOR_SYS_PROMPT_V1,
@@ -117,11 +117,7 @@ class OpenAIChatConfig:
 
     def endpoint(self) -> str:
         value = os.environ.get(self.base_url_env, "").strip().rstrip("/")
-        parsed = urlsplit(value)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError(f"{self.base_url_env} must identify an HTTP(S) model endpoint")
-        if parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError(f"{self.base_url_env} cannot embed credentials, a query, or a fragment")
+        check_endpoint(value, self.base_url_env)
         return value if value.endswith("/chat/completions") else value + "/chat/completions"
 
     def config_identity(self) -> dict[str, Any]:

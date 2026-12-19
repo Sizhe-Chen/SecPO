@@ -192,19 +192,13 @@ SCENARIOS = {  # rank -> {sample: seconds}; the other samples take 0.1-0.3 s
 }
 
 
-def free_port():
-    with socket.socket() as probe:
-        probe.bind((HOST, 0))
-        return probe.getsockname()[1]
-
-
 @pytest.mark.parametrize("name", list(SCENARIOS))
 def test_the_step_is_all_processes_together(S, tmp_path, name):
     slow, expected = SCENARIOS[name]
     context = mp.get_context("spawn")
     queue = context.Queue()
-    world, port = 4, free_port()
-    processes = [context.Process(target=_spawned, args=(rank, world, port, slow.get(rank, {}), queue, str(tmp_path)))
+    world = 4
+    processes = [context.Process(target=_spawned, args=(rank, world, slow.get(rank, {}), queue, str(tmp_path)))
                  for rank in range(world)]
     started = time.monotonic()
     for process in processes:
@@ -218,8 +212,10 @@ def test_the_step_is_all_processes_together(S, tmp_path, name):
         assert time.monotonic() - started > 2.4
 
 
-def _spawned(rank, world, port, slow, queue, directory):
-    dist.init_process_group("gloo", init_method=f"tcp://{HOST}:{port}", rank=rank, world_size=world)
+def _spawned(rank, world, slow, queue, directory):
+    # A temporary file avoids a race for a TCP port while workers spawn.
+    rendezvous = (Path(directory) / "rendezvous").as_uri()
+    dist.init_process_group("gloo", init_method=rendezvous, rank=rank, world_size=world)
     try:
         own = Path(directory) / f"rank{rank}"
         own.mkdir(parents=True, exist_ok=True)

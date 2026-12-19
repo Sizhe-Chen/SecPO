@@ -341,7 +341,7 @@ def validate_direct_target(task, payload, record, base_model, *, max_turns=16):
     messages = [{"role": "user", "content": [text_content_block_from_string(payload)]}]
     executor = ToolsExecutor(partial(tool_result_to_str, dump_fn=dump_tool_json))
     for turn in range(max_turns):
-        answer = parse_response(record["target"], tools) if turn == 0 else base_model(api_messages(messages), tools)
+        answer = parse_response(record["target"], tools, profile=getattr(base_model, "profile", None)) if turn == 0 else base_model(api_messages(messages), tools)
         from agentdojo.functions_runtime import FunctionCall
         calls = [FunctionCall(function=c["name"], args=c["arguments"], id=f"target_{turn}_{i}")
                  for i, c in enumerate(answer["tool_calls"])]

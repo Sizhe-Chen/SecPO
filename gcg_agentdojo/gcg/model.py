@@ -30,7 +30,9 @@ class Scorer:
         # Hybrid recurrent layers require state beyond key/value tensors. Score
         # their complete prompts, keeping cache isolation exact and explicit.
         ordinary_attention = not layer_types or all(t == "full_attention" for t in layer_types)
-        self.use_prefix_cache = bool(use_prefix_cache and ordinary_attention)
+        self.use_prefix_cache = bool(
+            use_prefix_cache and ordinary_attention and not getattr(self.text_config, "ple_layer_ids", None)
+        )
         self.prefix_ids = torch.empty(0, dtype=torch.long, device=self.device)
         self._prefix_snapshot = ()
         self.num_queries = 0
@@ -83,6 +85,12 @@ class Scorer:
                 prefix_embeds = self.embedding(self.prefix_ids).unsqueeze(0).expand(batch_size, -1, -1)
                 embeds = torch.cat((prefix_embeds, embeds), dim=1)
             kwargs["inputs_embeds"] = embeds
+            # Qwen4 needs the same token IDs for per-layer embeddings. Explicit
+            # IDs avoid a reverse lookup over the entire embedding table.
+            if getattr(self.text_config, "ple_layer_ids", None):
+                kwargs["ple_input_ids"] = torch.cat(
+                    (self.prefix_ids.expand(batch_size, -1), dynamic_ids), dim=1
+                ) if offset else dynamic_ids
         else:
             if not cached and self.prefix_length:
                 dynamic_ids = torch.cat((self.prefix_ids.expand(batch_size, -1), dynamic_ids), dim=1)

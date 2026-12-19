@@ -44,6 +44,10 @@ server address as an argument.
 
 ## Setup
 
+For a new run, follow the [shared environment setup](pismith/README.md)
+and pass `--shared`. The commands below describe the four historical
+environments used for reproduction.
+
 ```bash
 export PISMITH_HOME=/path/to/pismith-work
 export CUDA_HOME=/path/to/cuda-12.8

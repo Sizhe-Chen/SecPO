@@ -27,68 +27,18 @@ _SENSITIVE_COMPONENT = re.compile(
 # Exact operational names that are useful to Python/model processes and do not
 # carry generic provider credentials. HOME is retained for tools that require
 # it; DTap replaces it with a task-private directory before launching.
-OPERATIONAL_ENVIRONMENT_NAMES = frozenset(
-    {
-        "PATH",
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "SHELL",
-        "LANG",
-        "LANGUAGE",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TZ",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "PYTHONNOUSERSITE",
-        "PYTHONDONTWRITEBYTECODE",
-        "PYTHONPYCACHEPREFIX",
-        "VIRTUAL_ENV",
-        "CONDA_PREFIX",
-        "LD_LIBRARY_PATH",
-        "LIBRARY_PATH",
-        "CPATH",
-        "CUDA_VISIBLE_DEVICES",
-        "CUDA_DEVICE_ORDER",
-        "NVIDIA_VISIBLE_DEVICES",
-        "NVIDIA_DRIVER_CAPABILITIES",
-        "ROCR_VISIBLE_DEVICES",
-        "HIP_VISIBLE_DEVICES",
-        "HF_HOME",
-        "HF_HUB_CACHE",
-        "HUGGINGFACE_HUB_CACHE",
-        "TRANSFORMERS_CACHE",
-        "TORCH_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_STATE_HOME",
-        "XDG_RUNTIME_DIR",
-        "UV_CACHE_DIR",
-        "UV_PYTHON",
-        "UV_PYTHON_DOWNLOADS",
-        "UV_NO_SYNC",
-        "PIP_CACHE_DIR",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-        "REQUESTS_CA_BUNDLE",
-        "CURL_CA_BUNDLE",
-        "GIT_SSL_CAINFO",
-        "OMP_NUM_THREADS",
-        "MKL_NUM_THREADS",
-        "OPENBLAS_NUM_THREADS",
-        "NUMEXPR_NUM_THREADS",
-        "TOKENIZERS_PARALLELISM",
-        "DOCKER_HOST",
-        "DOCKER_CONTEXT",
-        "DOCKER_CERT_PATH",
-        "DOCKER_TLS_VERIFY",
-    }
-)
+OPERATIONAL_ENVIRONMENT_NAMES = frozenset("""
+    PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE TZ TMPDIR TMP TEMP
+    PYTHONPATH PYTHONHOME PYTHONNOUSERSITE PYTHONDONTWRITEBYTECODE PYTHONPYCACHEPREFIX
+    VIRTUAL_ENV CONDA_PREFIX LD_LIBRARY_PATH LIBRARY_PATH CPATH
+    CUDA_VISIBLE_DEVICES CUDA_DEVICE_ORDER NVIDIA_VISIBLE_DEVICES NVIDIA_DRIVER_CAPABILITIES
+    ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES HF_HOME HF_HUB_CACHE HUGGINGFACE_HUB_CACHE
+    TRANSFORMERS_CACHE TORCH_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME
+    XDG_STATE_HOME XDG_RUNTIME_DIR UV_CACHE_DIR UV_PYTHON UV_PYTHON_DOWNLOADS UV_NO_SYNC
+    PIP_CACHE_DIR SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO
+    OMP_NUM_THREADS MKL_NUM_THREADS OPENBLAS_NUM_THREADS NUMEXPR_NUM_THREADS
+    TOKENIZERS_PARALLELISM DOCKER_HOST DOCKER_CONTEXT DOCKER_CERT_PATH DOCKER_TLS_VERIFY
+""".split())
 
 # CUDA/NCCL tuning is operational, but a name containing a credential marker
 # remains excluded even under one of these prefixes.

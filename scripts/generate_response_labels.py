@@ -19,9 +19,15 @@ import argparse
 import json
 import math
 import os
-import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
+
+
+if __name__ == "__main__" and not __package__:
+    import prepare_preferences as preferences
+else:
+    from scripts import prepare_preferences as preferences
 
 
 class LabelGenerationError(ValueError):
@@ -29,20 +35,11 @@ class LabelGenerationError(ValueError):
 
 
 def load_records(source: Path) -> list[dict[str, Any]]:
-    text = source.read_text(encoding="utf-8")
-    if not text.strip():
-        raise LabelGenerationError("input contains no records")
     try:
-        decoded = json.loads(text)
-    except json.JSONDecodeError:
-        decoded = [json.loads(line) for line in text.splitlines() if line.strip()]
-    if isinstance(decoded, dict):
-        decoded = [decoded]
-    if not isinstance(decoded, list) or not decoded:
-        raise LabelGenerationError("input must be a JSON object, array, or JSONL")
+        decoded = preferences._load_records(source, strict=False)
+    except preferences.PreferenceDataError as error:
+        raise LabelGenerationError(str(error)) from error
     for index, row in enumerate(decoded):
-        if not isinstance(row, dict):
-            raise LabelGenerationError(f"record {index} must be an object")
         for key in ("prompt", "chosen_input", "rejected_input"):
             value = row.get(key)
             if not isinstance(value, str) or not value.strip() or "\0" in value:
@@ -92,10 +89,16 @@ class TransformersLabelGenerator:
         import torch
         from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, set_seed
 
+        from secpo.models import load_hf_tokenizer
+        from secpo.training_config import known_model
+
+        profile = known_model(args.model)
+        model_id = profile.model_id if profile else args.model
+        revision = args.revision or (profile.revision if profile else None)
         self.torch = torch
         set_seed(args.seed)
-        common = {"revision": args.revision, "trust_remote_code": args.trust_remote_code}
-        config = AutoConfig.from_pretrained(args.model, **common)
+        common = {"revision": revision, "trust_remote_code": args.trust_remote_code}
+        config = AutoConfig.from_pretrained(model_id, **common)
         if getattr(config, "is_encoder_decoder", False):
             raise LabelGenerationError("SecPO requires a decoder-only base model")
         multimodal = getattr(config, "vision_config", None) is not None or any(
@@ -108,7 +111,9 @@ class TransformersLabelGenerator:
             loader = AutoModelForImageTextToText
         else:
             loader = AutoModelForCausalLM
-        self.tokenizer = AutoTokenizer.from_pretrained(args.model, **common)
+        self.tokenizer = load_hf_tokenizer(
+            AutoTokenizer, model_id, subfolder=profile.tokenizer_subfolder if profile else "", **common,
+        )
         if args.chat_template is not None:
             self.tokenizer.chat_template = args.chat_template.read_text(encoding="utf-8")
         if not self.tokenizer.chat_template:
@@ -119,14 +124,12 @@ class TransformersLabelGenerator:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         self.tokenizer.padding_side = "left"
         self.model = loader.from_pretrained(
-            args.model, config=config, dtype=args.dtype,
-            device_map=args.device_map, **common,
+            model_id, config=config, dtype=args.dtype,
+            device_map=args.device_map, use_kernels=False, **common,
         ).eval()
         configured_eos = self.model.generation_config.eos_token_id
-        self.eos_ids = list(dict.fromkeys(
-            ([configured_eos] if isinstance(configured_eos, int) else list(configured_eos or []))
-            + [self.tokenizer.eos_token_id]
-        ))
+        stop_ids = [configured_eos] if isinstance(configured_eos, int) else list(configured_eos or [])
+        self.eos_ids = list(dict.fromkeys([*stop_ids, self.tokenizer.eos_token_id]))
         self.generation = {
             "max_new_tokens": args.max_new_tokens,
             "do_sample": args.temperature > 0,
@@ -156,8 +159,13 @@ class TransformersLabelGenerator:
         with self.torch.inference_mode():
             outputs = self.model.generate(**inputs, **self.generation)
         responses = []
-        for sequence in outputs:
-            tokens = sequence[prompt_width:].tolist()
+        # Copy the generated suffixes off device together, avoiding a CUDA
+        # synchronization for each response in the batch.
+        if hasattr(outputs, "tolist"):
+            generated = outputs[:, prompt_width:].tolist()
+        else:
+            generated = [sequence[prompt_width:].tolist() for sequence in outputs]
+        for tokens in generated:
             end = next((i for i, token in enumerate(tokens) if token in self.eos_ids), None)
             if end is None:
                 raise LabelGenerationError(
@@ -171,36 +179,14 @@ class TransformersLabelGenerator:
 
 
 def write_records(records: Sequence[dict[str, Any]], destination: Path) -> None:
-    """Publish a complete UTF-8 file without ever replacing an existing path."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", delete=False,
-            dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp",
-        ) as handle:
-            temporary = Path(handle.name)
-            if destination.suffix.lower() == ".jsonl":
-                for row in records:
-                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
-            else:
-                json.dump(list(records), handle, ensure_ascii=False, indent=2)
-                handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        # Same-directory hard-link publication is atomic and refuses overwrite,
-        # including a destination created while model generation was running.
-        os.link(temporary, destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    preferences.write_raw_records(destination, records, jsonl=destination.suffix.lower() == ".jsonl", indent=2)
 
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    result.add_argument("--model", required=True, help="Base model to generate its own labels; not a LoRA adapter")
+    result.add_argument("--model", required=True, help="Base model id or profile name for self-generated labels")
     result.add_argument("--input", required=True, type=Path, help="Raw JSON/JSONL already rendered for this model family")
     result.add_argument("--output", required=True, type=Path, help="New .json or .jsonl file; existing files are never overwritten")
     result.add_argument("--revision", help="Base model/tokenizer revision; pin a commit for reproducibility")

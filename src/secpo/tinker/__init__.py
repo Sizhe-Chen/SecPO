@@ -7,9 +7,22 @@ Tinker SDK; only training needs ``pip install -e '.[tinker]'``.
 """
 
 from .config import TinkerTrainingConfig, load_tinker_config, parse_tinker_config
-from .data import LoadedPreferences, ShiftedSequence, TokenizedPair, load_preferences, tokenize_pair
+from .data import (
+    LoadedPreferences,
+    ShiftedSequence,
+    TokenizedPair,
+    load_preferences,
+    tokenize_pair,
+)
 from .loss import compute_preference_loss
-from .runner import Preflight, RunResult, TrainingPlan, build_training_plan, run_preflight, run_training
+from .runner import (
+    Preflight,
+    RunResult,
+    TrainingPlan,
+    build_training_plan,
+    run_preflight,
+    run_training,
+)
 
 __all__ = [
     "LoadedPreferences",

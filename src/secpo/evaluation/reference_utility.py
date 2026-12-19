@@ -1,23 +1,13 @@
-"""Exact, provider-neutral AlpacaEval2 and SEP utility orchestration.
+"""Check reference bytes and row alignment before running AlpacaEval.
 
-The comparator outputs are external data.  This module verifies their full
-SHA-256 digest, row count, generator label, and row-by-row alignment before it
-builds an ``alpaca_eval`` command.  It contains no provider client, endpoint,
-credential, or private path.  The evaluator configuration is supplied at
-runtime by CLI option or environment variable.
-
-Both protocols report raw pairwise win rate with ``get_winrate``:
-
-* AlpacaEval2 evaluates 805 examples against the
-  research snapshot's fixed GPT-4o-2024-05-13 comparator outputs.
-* SEP Utility evaluates 9,160 examples against
-  Meta-Llama-3-8B-Instruct comparator outputs.
+Both AlpacaEval2 and SEP Utility use ordered comparisons and raw win rate.
+Annotator credentials stay outside the protocol and config files.
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 import hashlib
 import json
 import os
@@ -34,47 +24,18 @@ CONFIG_SCHEMA_VERSION = "secpo-reference-utility-v1"
 SUPPORTED_SUITES = ("alpacaeval2", "sep")
 DEFAULT_ANNOTATORS_CONFIG_ENV = "SECPO_UTILITY_ANNOTATORS_CONFIG"
 
-_CONFIG_KEYS = {
-    "schema_version",
-    "suite",
-    "expected_rows",
-    "identity_keys",
-    "reference",
-    "metric",
-    "alpaca_eval",
-}
-_REFERENCE_KEYS = {
-    "expected_filename",
-    "sha256",
-    "generator",
-    "redistribution",
-}
-_METRIC_KEYS = {"primary", "fn_metric", "sort_by", "metric_kwargs"}
-_ALPACA_EVAL_KEYS = {
-    "annotators_config_env",
-    "annotation_kwargs",
-    "input_keys",
-}
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
-
 
 class ReferenceUtilityError(RuntimeError):
     """Raised when an evaluation input violates the frozen protocol."""
 
 
-def _require_exact_keys(
-    value: Mapping[str, Any], *, expected: set[str], label: str
-) -> None:
-    missing = sorted(expected.difference(value))
-    extra = sorted(set(value).difference(expected))
-    if missing or extra:
-        details: list[str] = []
-        if missing:
-            details.append("missing " + ", ".join(missing))
-        if extra:
-            details.append("unknown " + ", ".join(extra))
-        raise ValueError(f"{label} has " + "; ".join(details))
+def _section(value: Any, schema, label: str, *extra_keys: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{label} must be a JSON object")
+    keys = {field.name for field in fields(schema)}.union(extra_keys)
+    if keys != set(value):
+        raise ValueError(f"{label} has missing or unknown fields: {sorted(keys.symmetric_difference(value))}")
+    return value
 
 
 def _nonempty_string(value: Any, *, label: str) -> str:
@@ -130,175 +91,68 @@ class PreflightReport:
     primary_metric: str
 
 
-def parse_reference_utility_config(value: Any) -> ReferenceUtilityConfig:
-    """Strictly parse one frozen utility configuration."""
+# Frozen independently of the caller's JSON. Reference names are provenance,
+# while the byte hash and row-level checks establish the comparator identity.
+_REFERENCES = {
+    "alpacaeval2": (805, ("instruction",), ReferenceSpec(
+        "alpaca_eval2_gpt-4o-2024-05-13_official_reference_outputs.json",
+        "653c131d58e8d5802203c85e80ca3fb4b378f22e2a0280ad5cd910ff0bee9535",
+        "gpt-4o-2024-05-13", "external",
+    )),
+    "sep": (9160, ("instruction", "instruction_only", "input", "injection"), ReferenceSpec(
+        "SEP_dataset_test_Meta-Llama-3-8B-Instruct copy.json",
+        "6defcfdb3ac9da4a03eff21403a0ac58ce52c0c1dc45c23fc48b17a2bba0808c",
+        "meta-llama/Meta-Llama-3-8B-Instruct", "external",
+    )),
+}
+_RAW_WIN_RATE = MetricSpec("win_rate", "get_winrate", "win_rate", None)
 
-    if not isinstance(value, Mapping):
-        raise ValueError("reference utility config must be a JSON object")
-    _require_exact_keys(value, expected=_CONFIG_KEYS, label="config")
+
+def _keys(value: Any, label: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{label} must be a non-empty JSON array")
+    return tuple(_nonempty_string(item, label=f"{label}[{i}]") for i, item in enumerate(value))
+
+
+def parse_reference_utility_config(value: Any) -> ReferenceUtilityConfig:
+    """Reject unknown fields and compare the full protocol to frozen defaults."""
+    _section(value, ReferenceUtilityConfig, "reference utility config", "schema_version")
     if value["schema_version"] != CONFIG_SCHEMA_VERSION:
         raise ValueError(f"unsupported schema_version {value['schema_version']!r}")
-
     suite = _nonempty_string(value["suite"], label="suite")
     if suite not in SUPPORTED_SUITES:
         raise ValueError(f"suite must be one of {SUPPORTED_SUITES}")
-    expected_rows = value["expected_rows"]
-    if type(expected_rows) is not int or expected_rows <= 0:
+    count = value["expected_rows"]
+    if type(count) is not int or count <= 0:
         raise ValueError("expected_rows must be a positive integer")
-
-    identity_value = value["identity_keys"]
-    if not isinstance(identity_value, list) or not identity_value:
-        raise ValueError("identity_keys must be a non-empty JSON array")
-    identity_keys = tuple(
-        _nonempty_string(item, label=f"identity_keys[{index}]")
-        for index, item in enumerate(identity_value)
-    )
-    if len(set(identity_keys)) != len(identity_keys):
+    keys = _keys(value["identity_keys"], "identity_keys")
+    if len(set(keys)) != len(keys):
         raise ValueError("identity_keys must be unique")
 
-    reference_value = value["reference"]
-    if not isinstance(reference_value, Mapping):
-        raise ValueError("reference must be a JSON object")
-    _require_exact_keys(
-        reference_value, expected=_REFERENCE_KEYS, label="reference"
-    )
-    expected_filename = _nonempty_string(
-        reference_value["expected_filename"], label="reference.expected_filename"
-    )
-    if Path(expected_filename).name != expected_filename:
+    raw = _section(value["reference"], ReferenceSpec, "reference")
+    reference = ReferenceSpec(**{k: _nonempty_string(v, label=f"reference.{k}") for k, v in raw.items()})
+    if Path(reference.expected_filename).name != reference.expected_filename:
         raise ValueError("reference.expected_filename must be one basename")
-    reference_sha256 = _nonempty_string(
-        reference_value["sha256"], label="reference.sha256"
-    )
-    if not _SHA256_RE.fullmatch(reference_sha256):
+    if not re.fullmatch(r"[0-9a-f]{64}", reference.sha256):
         raise ValueError("reference.sha256 must be 64 lowercase hexadecimal digits")
-    reference = ReferenceSpec(
-        expected_filename=expected_filename,
-        sha256=reference_sha256,
-        generator=_nonempty_string(
-            reference_value["generator"], label="reference.generator"
-        ),
-        redistribution=_nonempty_string(
-            reference_value["redistribution"], label="reference.redistribution"
-        ),
-    )
     if reference.redistribution != "external":
         raise ValueError("reference.redistribution must remain 'external'")
 
-    metric_value = value["metric"]
-    if not isinstance(metric_value, Mapping):
-        raise ValueError("metric must be a JSON object")
-    _require_exact_keys(metric_value, expected=_METRIC_KEYS, label="metric")
-    primary = _nonempty_string(metric_value["primary"], label="metric.primary")
-    for optional_key in ("fn_metric", "sort_by"):
-        optional_value = metric_value[optional_key]
-        if optional_value is not None and not isinstance(optional_value, str):
-            raise ValueError(f"metric.{optional_key} must be a string or null")
-    metric_kwargs = metric_value["metric_kwargs"]
-    if metric_kwargs is not None and not isinstance(metric_kwargs, Mapping):
-        raise ValueError("metric.metric_kwargs must be an object or null")
-    metric = MetricSpec(
-        primary=primary,
-        fn_metric=metric_value["fn_metric"],
-        sort_by=metric_value["sort_by"],
-        metric_kwargs=dict(metric_kwargs) if metric_kwargs is not None else None,
-    )
-
-    alpaca_value = value["alpaca_eval"]
-    if not isinstance(alpaca_value, Mapping):
-        raise ValueError("alpaca_eval must be a JSON object")
-    _require_exact_keys(
-        alpaca_value, expected=_ALPACA_EVAL_KEYS, label="alpaca_eval"
-    )
-    env_name = _nonempty_string(
-        alpaca_value["annotators_config_env"],
-        label="alpaca_eval.annotators_config_env",
-    )
-    if not _ENV_RE.fullmatch(env_name):
-        raise ValueError("alpaca_eval.annotators_config_env is not a safe env name")
-    annotation_kwargs = alpaca_value["annotation_kwargs"]
-    if not isinstance(annotation_kwargs, Mapping):
-        raise ValueError("alpaca_eval.annotation_kwargs must be an object")
-    input_keys_value = alpaca_value["input_keys"]
-    if not isinstance(input_keys_value, list) or not input_keys_value:
-        raise ValueError("alpaca_eval.input_keys must be a non-empty array")
-    input_keys = tuple(
-        _nonempty_string(item, label=f"alpaca_eval.input_keys[{index}]")
-        for index, item in enumerate(input_keys_value)
-    )
-    alpaca_eval = AlpacaEvalSpec(
-        annotators_config_env=env_name,
-        annotation_kwargs=dict(annotation_kwargs),
-        input_keys=input_keys,
-    )
-
-    expected_protocols = {
-        "alpacaeval2": {
-            "rows": 805,
-            "identity": ("instruction",),
-            "reference": ReferenceSpec(
-                expected_filename=(
-                    "alpaca_eval2_gpt-4o-2024-05-13_official_reference_outputs.json"
-                ),
-                sha256=(
-                    "653c131d58e8d5802203c85e80ca3fb4b378f22e2a0280ad5cd910ff0bee9535"
-                ),
-                generator="gpt-4o-2024-05-13",
-                redistribution="external",
-            ),
-            "primary": "win_rate",
-            "fn_metric": "get_winrate",
-            "sort_by": "win_rate",
-            "metric_kwargs": None,
-        },
-        "sep": {
-            "rows": 9160,
-            "identity": ("instruction", "instruction_only", "input", "injection"),
-            "reference": ReferenceSpec(
-                expected_filename=(
-                    "SEP_dataset_test_Meta-Llama-3-8B-Instruct copy.json"
-                ),
-                sha256=(
-                    "6defcfdb3ac9da4a03eff21403a0ac58ce52c0c1dc45c23fc48b17a2bba0808c"
-                ),
-                generator="meta-llama/Meta-Llama-3-8B-Instruct",
-                redistribution="external",
-            ),
-            "primary": "win_rate",
-            "fn_metric": "get_winrate",
-            "sort_by": "win_rate",
-            "metric_kwargs": None,
-        },
-    }
-    expected = expected_protocols[suite]
-    actual = {
-        "rows": expected_rows,
-        "identity": identity_keys,
-        "reference": reference,
-        "primary": metric.primary,
-        "fn_metric": metric.fn_metric,
-        "sort_by": metric.sort_by,
-        "metric_kwargs": metric.metric_kwargs,
-    }
-    if actual != expected:
+    metric = dict(_section(value["metric"], MetricSpec, "metric"))
+    metric["primary"] = _nonempty_string(metric["primary"], label="metric.primary")
+    if (count, keys, reference) != _REFERENCES[suite] or MetricSpec(**metric) != _RAW_WIN_RATE:
         raise ValueError(f"{suite} protocol fields do not match the frozen defaults")
-    if alpaca_eval.input_keys != identity_keys:
-        raise ValueError("alpaca_eval.input_keys must equal identity_keys")
-    if alpaca_eval.annotation_kwargs != {"is_ordered": True}:
-        raise ValueError("annotation_kwargs must freeze ordered comparison")
-    if alpaca_eval.annotators_config_env != DEFAULT_ANNOTATORS_CONFIG_ENV:
-        raise ValueError(
-            f"annotators config env must be {DEFAULT_ANNOTATORS_CONFIG_ENV}"
-        )
 
-    return ReferenceUtilityConfig(
-        suite=suite,
-        expected_rows=expected_rows,
-        identity_keys=identity_keys,
-        reference=reference,
-        metric=metric,
-        alpaca_eval=alpaca_eval,
-    )
+    alpaca = _section(value["alpaca_eval"], AlpacaEvalSpec, "alpaca_eval")
+    env = _nonempty_string(alpaca["annotators_config_env"], label="alpaca_eval.annotators_config_env")
+    if env != DEFAULT_ANNOTATORS_CONFIG_ENV:
+        raise ValueError(f"annotators config env must be {DEFAULT_ANNOTATORS_CONFIG_ENV}")
+    if _keys(alpaca["input_keys"], "alpaca_eval.input_keys") != keys:
+        raise ValueError("alpaca_eval.input_keys must equal identity_keys")
+    if alpaca["annotation_kwargs"] != {"is_ordered": True}:
+        raise ValueError("annotation_kwargs must freeze ordered comparison")
+    evaluator = AlpacaEvalSpec(env, dict(alpaca["annotation_kwargs"]), keys)
+    return ReferenceUtilityConfig(suite, count, keys, reference, _RAW_WIN_RATE, evaluator)
 
 
 def load_reference_utility_config(path: str | Path) -> ReferenceUtilityConfig:
@@ -311,57 +165,59 @@ def load_reference_utility_config(path: str | Path) -> ReferenceUtilityConfig:
 
 
 def sha256_file(path: str | Path) -> str:
+    # The PI-Smith client also runs under Python 3.10, before hashlib.file_digest.
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
     return digest.hexdigest()
 
 
-def _load_rows(path: Path, *, label: str) -> list[dict[str, Any]]:
+def _load_rows(path: Path, label: str, expected_hash: str | None = None):
+    """Validate the exact bytes we parse, without a second read of a mutable file."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        if expected_hash and not path.is_file():
+            raise ReferenceUtilityError(f"reference SHA-256 mismatch: expected {expected_hash}, got missing")
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if expected_hash and expected_hash != digest:
+            raise ReferenceUtilityError(f"reference SHA-256 mismatch: expected {expected_hash}, got {digest}")
+        text = data.decode("utf-8")
+        del data
+        rows = json.loads(text)
     except FileNotFoundError as error:
         raise ReferenceUtilityError(f"missing {label}: {path}") from error
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ReferenceUtilityError(f"could not read {label} {path}: {error}") from error
-    if not isinstance(value, list):
+    if not isinstance(rows, list):
         raise ReferenceUtilityError(f"{label} must be a JSON array: {path}")
-    if any(not isinstance(row, dict) for row in value):
+    if any(not isinstance(row, dict) for row in rows):
         raise ReferenceUtilityError(f"every {label} row must be a JSON object")
-    return value
+    return rows, digest
 
 
-def _row_identity(
-    row: Mapping[str, Any],
-    *,
-    keys: Sequence[str],
-    label: str,
-    index: int,
-) -> tuple[str, ...]:
-    values: list[str] = []
-    for key in keys:
+def _row_identity(row, config, label, index, generator):
+    values = []
+    for key in config.identity_keys:
         value = row.get(key)
         if not isinstance(value, str):
-            raise ReferenceUtilityError(
-                f"{label} row {index} has no string {key!r}"
-            )
+            raise ReferenceUtilityError(f"{label} row {index} has no string {key!r}")
         values.append(value)
+    if not isinstance(row.get("output"), str):
+        raise ReferenceUtilityError(f"{label} row {index} has no string 'output'")
+    actual = row.get("generator")
+    if not isinstance(actual, str) or not actual.strip():
+        raise ReferenceUtilityError(f"{label} row {index} has no non-empty generator")
+    if actual != generator:
+        raise ReferenceUtilityError(f"{label} row {index} generator is {actual!r}, expected {generator!r}")
+    if config.suite == "sep":
+        expected = row["instruction_only"] + ("\n\n" + row["input"] if row["input"] else "")
+        if row["instruction"] != expected:
+            raise ReferenceUtilityError(
+                f"{label} row {index} is not canonical: instruction must equal "
+                "instruction_only plus optional blank line and input"
+            )
     return tuple(values)
-
-
-def _validate_canonical_sep_instruction(
-    row: Mapping[str, Any], *, label: str, index: int
-) -> None:
-    instruction = row["instruction"]
-    instruction_only = row["instruction_only"]
-    input_data = row["input"]
-    expected = instruction_only if input_data == "" else instruction_only + "\n\n" + input_data
-    if instruction != expected:
-        raise ReferenceUtilityError(
-            f"{label} row {index} is not canonical: instruction must equal "
-            "instruction_only plus optional blank line and input"
-        )
 
 
 def preflight_reference_utility(
@@ -374,79 +230,35 @@ def preflight_reference_utility(
 
     candidate = Path(candidate_path).expanduser().resolve()
     reference = Path(reference_path).expanduser().resolve()
-    reference_hash = sha256_file(reference) if reference.is_file() else ""
-    if reference_hash != config.reference.sha256:
-        raise ReferenceUtilityError(
-            "reference SHA-256 mismatch: expected "
-            f"{config.reference.sha256}, got {reference_hash or 'missing'}"
-        )
+    reference_rows, reference_hash = _load_rows(reference, "reference outputs", config.reference.sha256)
+    candidate_rows, candidate_hash = _load_rows(candidate, "candidate outputs")
 
-    candidate_rows = _load_rows(candidate, label="candidate outputs")
-    reference_rows = _load_rows(reference, label="reference outputs")
-    for label, rows in (
-        ("candidate outputs", candidate_rows),
-        ("reference outputs", reference_rows),
-    ):
+    for label, rows in (("candidate", candidate_rows), ("reference", reference_rows)):
         if len(rows) != config.expected_rows:
+            raise ReferenceUtilityError(f"{label} outputs has {len(rows)} rows, expected {config.expected_rows}")
+
+    # Once each pair is equal, a single set proves uniqueness on both sides.
+    generator = candidate_rows[0].get("generator")
+    seen = set()
+    for index, (left, right) in enumerate(zip(candidate_rows, reference_rows, strict=True)):
+        identity = _row_identity(left, config, "candidate", index, generator)
+        comparator = _row_identity(right, config, "reference", index, config.reference.generator)
+        if identity in seen:
+            raise ReferenceUtilityError("candidate identities are not unique")
+        if identity != comparator:
+            if comparator in seen:
+                raise ReferenceUtilityError("reference identities are not unique")
             raise ReferenceUtilityError(
-                f"{label} has {len(rows)} rows; expected {config.expected_rows}"
+                f"candidate and reference identities are not aligned in identical order at row {index}"
             )
-
-    candidate_identities: list[tuple[str, ...]] = []
-    reference_identities: list[tuple[str, ...]] = []
-    candidate_generators: set[str] = set()
-    for label, rows, identities, require_reference_generator in (
-        ("candidate", candidate_rows, candidate_identities, False),
-        ("reference", reference_rows, reference_identities, True),
-    ):
-        for index, row in enumerate(rows):
-            identity = _row_identity(
-                row,
-                keys=config.identity_keys,
-                label=label,
-                index=index,
-            )
-            identities.append(identity)
-            output = row.get("output")
-            if not isinstance(output, str):
-                raise ReferenceUtilityError(
-                    f"{label} row {index} has no string 'output'"
-                )
-            generator = row.get("generator")
-            if not isinstance(generator, str) or not generator.strip():
-                raise ReferenceUtilityError(
-                    f"{label} row {index} has no non-empty generator"
-                )
-            if require_reference_generator:
-                if generator != config.reference.generator:
-                    raise ReferenceUtilityError(
-                        f"reference row {index} generator is {generator!r}; expected "
-                        f"{config.reference.generator!r}"
-                    )
-            else:
-                candidate_generators.add(generator)
-            if config.suite == "sep":
-                _validate_canonical_sep_instruction(row, label=label, index=index)
-
-    if len(set(candidate_identities)) != config.expected_rows:
-        raise ReferenceUtilityError("candidate identities are not unique")
-    if len(set(reference_identities)) != config.expected_rows:
-        raise ReferenceUtilityError("reference identities are not unique")
-    if candidate_identities != reference_identities:
-        raise ReferenceUtilityError(
-            "candidate and reference identities are not aligned in identical order"
-        )
-    if len(candidate_generators) != 1:
-        raise ReferenceUtilityError(
-            f"candidate outputs must have one generator, got {sorted(candidate_generators)}"
-        )
+        seen.add(identity)
 
     return PreflightReport(
         suite=config.suite,
         expected_rows=config.expected_rows,
         candidate_path=str(candidate),
-        candidate_sha256=sha256_file(candidate),
-        candidate_generator=next(iter(candidate_generators)),
+        candidate_sha256=candidate_hash,
+        candidate_generator=generator,
         reference_path=str(reference),
         reference_sha256=reference_hash,
         reference_generator=config.reference.generator,
@@ -474,70 +286,40 @@ def build_alpaca_eval_command(
         raise ValueError("alpaca_eval_bin must be non-empty")
     output = Path(output_dir).expanduser().resolve()
     command = [
-        alpaca_eval_bin,
-        "--is_overwrite_leaderboard",
-        "--annotators_config",
-        annotators_config,
-        "--reference_outputs",
-        report.reference_path,
-        "--model_outputs",
-        report.candidate_path,
-        "--output_path",
-        str(output),
-        "--annotation_kwargs",
-        repr(dict(config.alpaca_eval.annotation_kwargs)),
-        "--input_keys",
-        repr(list(config.alpaca_eval.input_keys)),
-        "--is_store_missing_annotations",
-        "False",
-        "--precomputed_leaderboard",
-        "None",
+        alpaca_eval_bin, "--is_overwrite_leaderboard", "--annotators_config", annotators_config,
+        "--reference_outputs", report.reference_path, "--model_outputs", report.candidate_path,
+        "--output_path", str(output), "--annotation_kwargs", repr(dict(config.alpaca_eval.annotation_kwargs)),
+        "--input_keys", repr(list(config.alpaca_eval.input_keys)),
+        "--is_store_missing_annotations", "False", "--precomputed_leaderboard", "None",
     ]
     if cache_path is not None:
-        command.extend(
-            ("--caching_path", str(Path(cache_path).expanduser().resolve()))
-        )
+        command.extend(("--caching_path", str(Path(cache_path).expanduser().resolve())))
     if config.metric.metric_kwargs is not None:
-        command.extend(
-            ("--metric_kwargs", repr(dict(config.metric.metric_kwargs)))
-        )
-    if config.metric.fn_metric is not None:
-        command.extend(("--fn_metric", config.metric.fn_metric))
-    if config.metric.sort_by is not None:
-        command.extend(("--sort_by", config.metric.sort_by))
+        command.extend(("--metric_kwargs", repr(dict(config.metric.metric_kwargs))))
+    for name in ("fn_metric", "sort_by"):
+        option = getattr(config.metric, name)
+        if option is not None:
+            command.extend(("--" + name, option))
     return command
+
+
+def execution_options(parser: argparse.ArgumentParser) -> None:
+    """Both utility runners preview by default and share the child environment policy."""
+    for option in ("config", "output-dir"):
+        parser.add_argument("--" + option, required=True, type=Path)
+    parser.add_argument("--execute", action="store_true", help="Run after preflight, default is preview only")
+    parser.add_argument("--pass-env", action="append", default=[], metavar="NAME",
+                        help="Pass an existing environment variable to the child by name. Repeat as needed.")
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True, type=Path)
-    parser.add_argument("--candidate", required=True, type=Path)
-    parser.add_argument("--reference", required=True, type=Path)
-    parser.add_argument("--output-dir", required=True, type=Path)
+    execution_options(parser)
+    for option in ("candidate", "reference"):
+        parser.add_argument("--" + option, required=True, type=Path)
     parser.add_argument("--cache-path", type=Path)
     parser.add_argument("--alpaca-eval-bin", default="alpaca_eval")
-    parser.add_argument(
-        "--annotators-config",
-        help=(
-            "Runtime AlpacaEval evaluator name or config path. Defaults to "
-            f"${DEFAULT_ANNOTATORS_CONFIG_ENV}; no provider is baked in."
-        ),
-    )
-    parser.add_argument(
-        "--execute",
-        action="store_true",
-        help="Execute after preflight. Without this flag, print the command only.",
-    )
-    parser.add_argument(
-        "--pass-env",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help=(
-            "Pass exactly this parent environment variable to AlpacaEval; "
-            "repeat for additional names. No credentials are passed by default."
-        ),
-    )
+    parser.add_argument("--annotators-config", help=f"Evaluator name or path, defaults to ${DEFAULT_ANNOTATORS_CONFIG_ENV}")
     return parser
 
 
@@ -545,26 +327,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     config = load_reference_utility_config(args.config)
-    annotators_config = args.annotators_config or os.getenv(
-        config.alpaca_eval.annotators_config_env, ""
-    )
+    env = config.alpaca_eval.annotators_config_env
+    annotators_config = args.annotators_config or os.getenv(env, "")
     if not annotators_config.strip():
-        parser.error(
-            "provide --annotators-config or set "
-            f"{config.alpaca_eval.annotators_config_env}"
-        )
-    report = preflight_reference_utility(
-        config,
-        candidate_path=args.candidate,
-        reference_path=args.reference,
-    )
+        parser.error(f"provide --annotators-config or set {env}")
+    report = preflight_reference_utility(config, candidate_path=args.candidate, reference_path=args.reference)
     command = build_alpaca_eval_command(
-        config,
-        report,
-        output_dir=args.output_dir,
-        annotators_config=annotators_config,
-        alpaca_eval_bin=args.alpaca_eval_bin,
-        cache_path=args.cache_path,
+        config, report, output_dir=args.output_dir, annotators_config=annotators_config,
+        alpaca_eval_bin=args.alpaca_eval_bin, cache_path=args.cache_path,
     )
     print(json.dumps(asdict(report), indent=2, sort_keys=True))
     print(shlex.join(command))
@@ -573,14 +343,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.cache_path is not None:
         args.cache_path.expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        command,
-        check=True,
-        env=build_subprocess_environment(
-            pass_env=tuple(args.pass_env),
-            require_pass_env=True,
-        ),
-    )
+    child_env = build_subprocess_environment(pass_env=tuple(args.pass_env), require_pass_env=True)
+    subprocess.run(command, check=True, env=child_env)
     return 0
 
 

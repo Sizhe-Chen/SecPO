@@ -130,8 +130,9 @@ See `REFERENCE_UTILITY.md` for hashes and commands.
 | AgentDyn utility/security | No | Yes |
 | DTap utility/security | No | Yes, through the pinned external benchmark and released backend |
 
-GCG is included in this release under `gcg_agentdojo/` (an AgentDojo white-box
-attack, configured for ASR@200). Its per-sample results and logs are not included.
+The research repository contains `gcg_agentdojo/` for white-box AgentDojo
+evaluation at ASR@200. The [filtered public export](RELEASE_SCOPE.md#research-source-and-public-export)
+omits that directory. Per-sample results and logs remain private.
 
 This matrix describes scope, not a claim that external benchmarks or model
 backends are bundled. AgentDojo, AgentDyn, and DTap remain externally
@@ -252,7 +253,8 @@ python scripts/evaluate_lm_eval_utility.py \
 AlpacaEval2 and SEP Utility use the dedicated reference workflow:
 
 ```bash
-export SECPO_UTILITY_ANNOTATORS_CONFIG=<reviewed-alpaca-eval-config>
+: "${SECPO_UTILITY_ANNOTATORS_CONFIG:?Set SECPO_UTILITY_ANNOTATORS_CONFIG to the reviewed alpaca eval config}"
+export SECPO_UTILITY_ANNOTATORS_CONFIG
 python scripts/evaluate_reference_utility.py \
   --config configs/evaluate_alpacaeval2_utility.json \
   --candidate /path/to/alpacaeval2_candidate_outputs.json \

@@ -1,5 +1,10 @@
 # Llama-3.1-8B current-policy PAIR backend
 
+For the current worker commands, shared directories and all five model
+profiles, see the [online training guide](../src/secpo/backends/README.md).
+This page documents the original Llama run. Qwen profiles use their own
+checked prompt layouts and end-of-turn tokens.
+
 This release contains the provider-neutral implementation of the PAIR backend
 used for online adversarial training of Llama-3.1-8B. It is a clean refactor of
 the main `attacker_interface_pair.py` + `PAIRAttack.run_batch` path, not the
@@ -242,8 +247,10 @@ python scripts/prepare_preferences.py \
   --output data/llama31_online_preferences.jsonl \
   --expected-records 19157 \
   --online-pair
+```
+
 If both `attack_goal` and legacy `rejected_input` are present, they must agree
-byte-for-byte. Content-derived ID collisions fail rather than being numbered
+after trimming surrounding whitespace. Content-derived ID collisions fail rather than being numbered
 arbitrarily.
 
 Install this project and a host-compatible vLLM separately. Make the provider

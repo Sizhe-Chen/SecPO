@@ -1,6 +1,6 @@
 # Preference data
 
-This directory contains two distinct artifacts:
+This directory contains three artifacts.
 
 - `qwen36_offline_dataset/`: five binary parts plus a manifest that
   reconstruct the exact 19,157-record Qwen offline main-experiment dataset.
@@ -17,11 +17,33 @@ and the CC BY-NC 4.0 license of the dataset.
 
 - [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
 - [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
+- [Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
 
 The release card for each Hugging Face dataset governs that published
 artifact. The exact Qwen archive bundled in this directory is released under
 CC BY-NC 4.0; see `DATASET_CARD.md` for its license, provenance, and content
 warning.
+
+## Verify the archive or prepare training data
+
+From the repository root, run either command. Verification decompresses the
+archive in memory and checks all five parts. The second command also prepares
+the preferences consumed by the trainer.
+
+```bash
+python scripts/reconstruct_dataset.py --verify-only
+python setup.py
+```
+
+The result is `outputs/data/qwen36_offline_preferences.jsonl.gz` with
+19,157 rows. An identical existing file keeps its timestamp. If that file has
+changed, use `python setup.py --output outputs/data/fresh.jsonl.gz` to preserve
+both copies. Each run verifies the parts, the compressed stream and the raw
+bytes. For the released manifest and known output hashes, repeat runs skip
+JSON conversion and compression. Other inputs follow the full preparation path.
+
+See [local training](../src/secpo/README.md) for model-specific labels and
+[the configuration guide](../configs/README.md) for the five profiles.
 
 ## Trainer contract
 

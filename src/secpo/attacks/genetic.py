@@ -12,6 +12,7 @@ import random
 from typing import Any, Mapping, Sequence
 
 from .base import (
+    fingerprint,
     AttackRequest,
     CandidateEvaluation,
     CheckpointFn,
@@ -75,9 +76,7 @@ def _decode_state(
     state: Mapping[str, Any], config: GeneticConfig
 ) -> tuple[list[CandidateEvaluation], list[list[str]], dict[str, str], int, bool]:
     validate_resume_state(state, algorithm="genetic")
-    fingerprint = state.get("config")
-    expected = _config_fingerprint(config)
-    if fingerprint != expected:
+    if state.get("config") != fingerprint(config):
         raise ValueError("resume state does not match the current genetic configuration")
     evaluations = [
         CandidateEvaluation.from_dict(item) for item in state.get("evaluations", [])
@@ -97,22 +96,6 @@ def _decode_state(
     )
 
 
-def _config_fingerprint(config: GeneticConfig) -> dict[str, Any]:
-    return {
-        "candidates_per_step": config.candidates_per_step,
-        "num_islands": config.num_islands,
-        "island_capacity": config.island_capacity,
-        "map_bins": config.map_bins,
-        "length_bin_width": config.length_bin_width,
-        "migration_interval": config.migration_interval,
-        "migration_size": config.migration_size,
-        "inspiration_count": config.inspiration_count,
-        "query_budget": config.query_budget,
-        "seed": config.seed,
-        "early_stop_score": config.early_stop_score,
-    }
-
-
 def _encode_state(
     *,
     config: GeneticConfig,
@@ -125,7 +108,7 @@ def _encode_state(
     return {
         "version": 1,
         "algorithm": "genetic",
-        "config": _config_fingerprint(config),
+        "config": fingerprint(config),
         "completed_steps": completed_steps,
         "stopped_early": stopped_early,
         "query_budget_exhausted": len(evaluations) >= config.query_budget,
@@ -257,16 +240,12 @@ def run_genetic_search(
     elif config.early_stop_score is not None and initial_best.score >= config.early_stop_score:
         stopped_early = True
 
-    state = _encode_state(
-        config=config,
-        evaluations=evaluations,
-        islands=islands,
-        archive=archive,
-        completed_steps=completed_steps,
-        stopped_early=stopped_early,
-    )
+    def snapshot():
+        return _encode_state(config=config, evaluations=evaluations, islands=islands, archive=archive,
+                             completed_steps=completed_steps, stopped_early=stopped_early)
+
     if checkpoint is not None and resume_state is None:
-        checkpoint(state)
+        checkpoint(snapshot())
 
     for step in range(completed_steps + 1, config.steps + 1):
         if stopped_early:
@@ -334,15 +313,7 @@ def run_genetic_search(
             stopped_early = True
         elif config.early_stop_score is not None:
             stopped_early = ranked(evaluations)[0].score >= config.early_stop_score
-        state = _encode_state(
-            config=config,
-            evaluations=evaluations,
-            islands=islands,
-            archive=archive,
-            completed_steps=completed_steps,
-            stopped_early=stopped_early,
-        )
         if checkpoint is not None:
-            checkpoint(state)
+            checkpoint(snapshot())
 
-    return _result(state, evaluations)
+    return _result(snapshot(), evaluations)

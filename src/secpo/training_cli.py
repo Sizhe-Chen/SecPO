@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, fields, replace
-import json
-import math
 import os
-from pathlib import Path
 import re
-from typing import Any, Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
 
 # Keep the release self-contained and local-only with respect to experiment
 # reporting. Model files may still be downloaded from the model hub.
@@ -18,11 +17,14 @@ os.environ["DISABLE_TELEMETRY"] = "1"
 
 import torch
 from peft import LoraConfig, TaskType, get_peft_model
-from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments
+from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, set_seed
 
-from .data import BenignReferenceCollator, load_preference_dataset
+from .models import load_hf_tokenizer
+
+from .data import BenignReferenceCollator, _batch_engine, load_preference_dataset
 from .online_training import FileAttackExchange, OnlineAttackCollator
 from .trainer import SecPOTrainer
+from .training_config import config_values, integer, known_model, number, read_config
 
 
 @dataclass(frozen=True)
@@ -68,57 +70,10 @@ class SecPOTrainingConfig:
     online_timeout_seconds: float = 1800.0
     online_poll_seconds: float = 1.0
     online_retain_files: bool = False
-
-
-_REQUIRED_CONFIG_FIELDS = frozenset(
-    {
-        "model_name_or_path",
-        "model_revision",
-        "data_file",
-        "output_dir",
-        "beta",
-        "max_length",
-        "learning_rate",
-        "num_train_epochs",
-        "per_device_train_batch_size",
-        "gradient_accumulation_steps",
-        "warmup_ratio",
-        "bf16",
-        "gradient_checkpointing",
-        "gradient_checkpointing_use_reentrant",
-        "lora_r",
-        "lora_alpha",
-        "lora_dropout",
-        "lora_target_modules",
-        "logging_steps",
-        "save_strategy",
-        "report_to",
-    }
-)
-
-
-def _positive_int(name: str, value: Any, *, minimum: int = 1) -> None:
-    if type(value) is not int or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
-
-
-def _finite_number(
-    name: str,
-    value: Any,
-    *,
-    lower: float,
-    upper: float | None = None,
-    lower_inclusive: bool = False,
-) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} must be a number, got {value!r}")
-    number = float(value)
-    lower_ok = number >= lower if lower_inclusive else number > lower
-    upper_ok = upper is None or number <= upper
-    if not math.isfinite(number) or not lower_ok or not upper_ok:
-        interval = f"{'[' if lower_inclusive else '('}{lower}, "
-        interval += f"{upper if upper is not None else 'infinity'}]"
-        raise ValueError(f"{name} must be in {interval}, got {value!r}")
+    batch_pairs: bool = False
+    deterministic: bool = False
+    use_cpu: bool = False
+    model_parallel_gib: int | None = None
 
 
 def _public_model_id(value: Any) -> str:
@@ -163,68 +118,48 @@ def _validate_online_checkpoint_publication(config: SecPOTrainingConfig) -> None
 def parse_training_config(raw: dict[str, Any]) -> SecPOTrainingConfig:
     """Validate a decoded configuration object and return its typed form."""
 
-    if not isinstance(raw, dict):
-        raise ValueError("the training configuration must be a JSON object")
-    allowed = {field.name for field in fields(SecPOTrainingConfig)}
-    unknown = set(raw) - allowed
-    if unknown:
-        raise ValueError(f"unknown training configuration keys: {sorted(unknown)}")
-    missing = _REQUIRED_CONFIG_FIELDS - set(raw)
-    if missing:
-        raise ValueError(
-            f"missing required training configuration keys: {sorted(missing)}"
-        )
-
-    values = dict(raw)
+    values = config_values(SecPOTrainingConfig, raw)
     values["model_name_or_path"] = _public_model_id(values["model_name_or_path"])
     values["model_revision"] = _immutable_model_revision(values["model_revision"])
-    for name in ("data_file", "output_dir"):
-        if not isinstance(values[name], str) or not values[name].strip():
-            raise ValueError(f"{name} must be a non-empty string")
-        values[name] = values[name].strip()
+    for name in ("per_device_train_batch_size", "gradient_accumulation_steps",
+                 "lora_r", "logging_steps", "save_steps"):
+        integer(name, values[name])
+    for name in ("num_train_epochs", "lora_alpha", "online_timeout_seconds", "online_poll_seconds"):
+        number(name, values[name])
+    number("max_grad_norm", values["max_grad_norm"], allow_zero=True)
+    number("lora_dropout", values["lora_dropout"], allow_zero=True, upper=1)
+    if values["data_seed"] is not None:
+        integer("data_seed", values["data_seed"], minimum=0)
+    if values["model_parallel_gib"] is not None:
+        integer("model_parallel_gib", values["model_parallel_gib"])
+    steps = values["max_steps"]
+    if type(steps) is not int or steps < -1 or steps == 0:
+        raise ValueError("max_steps must be -1 or a positive integer")
 
-    _finite_number("beta", values["beta"], lower=0.0)
-    _positive_int("max_length", values["max_length"], minimum=2)
-    _finite_number("learning_rate", values["learning_rate"], lower=0.0)
-    _finite_number("num_train_epochs", values["num_train_epochs"], lower=0.0)
-    _positive_int(
-        "per_device_train_batch_size",
-        values["per_device_train_batch_size"],
-    )
-    _positive_int(
-        "gradient_accumulation_steps",
-        values["gradient_accumulation_steps"],
-    )
-    _finite_number(
-        "warmup_ratio",
-        values["warmup_ratio"],
-        lower=0.0,
-        upper=1.0,
-        lower_inclusive=True,
-    )
-
-    for name in (
-        "bf16",
-        "gradient_checkpointing",
-        "gradient_checkpointing_use_reentrant",
-        "ddp_find_unused_parameters",
-        "append_eos",
-        "trust_remote_code",
-        "online_retain_files",
-        "dataloader_drop_last",
-    ):
-        if name in values and type(values[name]) is not bool:
+    for name in ("bf16", "gradient_checkpointing", "gradient_checkpointing_use_reentrant",
+                 "ddp_find_unused_parameters", "append_eos", "trust_remote_code",
+                 "online_retain_files", "dataloader_drop_last", "batch_pairs", "deterministic", "use_cpu"):
+        if type(values[name]) is not bool:
             raise ValueError(f"{name} must be a boolean")
+    for name in ("optim", "attn_implementation", "online_exchange_dir"):
+        value = values[name]
+        if value is None and name != "optim":
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be a non-empty string")
+    if values["online_exchange_dir"] is not None:
+        values["online_exchange_dir"] = values["online_exchange_dir"].strip()
+    choices = {
+        "save_strategy": ("no", "steps", "epoch"),
+        "torch_dtype": ("bfloat16", "float16", "float32"),
+        "lr_scheduler_type": ("linear", "cosine", "constant", "constant_with_warmup"),
+    }
+    for name, allowed in choices.items():
+        if values[name] not in allowed:
+            raise ValueError(f"{name} must be one of: {', '.join(allowed)}")
+    if values["report_to"] != "none":
+        raise ValueError("report_to must be 'none' because external telemetry is disabled")
 
-    _positive_int("lora_r", values["lora_r"])
-    _finite_number("lora_alpha", values["lora_alpha"], lower=0.0)
-    _finite_number(
-        "lora_dropout",
-        values["lora_dropout"],
-        lower=0.0,
-        upper=1.0,
-        lower_inclusive=True,
-    )
     modules = values["lora_target_modules"]
     if (
         not isinstance(modules, list)
@@ -237,70 +172,6 @@ def parse_training_config(raw: dict[str, Any]) -> SecPOTrainingConfig:
         raise ValueError("lora_target_modules must not contain duplicates")
     values["lora_target_modules"] = normalized_modules
 
-    _positive_int("logging_steps", values["logging_steps"])
-    if values["save_strategy"] not in {"no", "steps", "epoch"}:
-        raise ValueError("save_strategy must be one of: no, steps, epoch")
-    if "save_steps" in values:
-        _positive_int("save_steps", values["save_steps"])
-    if values["report_to"] != "none":
-        raise ValueError(
-            "report_to must be 'none' in the clean release; external "
-            "experiment telemetry is disabled"
-        )
-
-    if "max_prompt_length" in values and values["max_prompt_length"] is not None:
-        _positive_int("max_prompt_length", values["max_prompt_length"])
-    if "seed" in values:
-        _positive_int("seed", values["seed"], minimum=0)
-    if "data_seed" in values and values["data_seed"] is not None:
-        _positive_int("data_seed", values["data_seed"], minimum=0)
-    if "max_steps" in values:
-        max_steps = values["max_steps"]
-        if type(max_steps) is not int or max_steps == 0 or max_steps < -1:
-            raise ValueError("max_steps must be -1 or a positive integer")
-    if "attn_implementation" in values and values["attn_implementation"] is not None:
-        if (
-            not isinstance(values["attn_implementation"], str)
-            or not values["attn_implementation"].strip()
-        ):
-            raise ValueError("attn_implementation must be a non-empty string or null")
-    if values.get("torch_dtype", "bfloat16") not in {
-        "bfloat16",
-        "float16",
-        "float32",
-    }:
-        raise ValueError("torch_dtype must be bfloat16, float16, or float32")
-    if not isinstance(values.get("optim", "adamw_torch"), str) or not values.get(
-        "optim",
-        "adamw_torch",
-    ).strip():
-        raise ValueError("optim must be a non-empty string")
-    if values.get("lr_scheduler_type", "linear") not in {
-        "linear",
-        "cosine",
-        "constant",
-        "constant_with_warmup",
-    }:
-        raise ValueError(
-            "lr_scheduler_type must be linear, cosine, constant, or "
-            "constant_with_warmup"
-        )
-    if "max_grad_norm" in values:
-        _finite_number(
-            "max_grad_norm",
-            values["max_grad_norm"],
-            lower=0.0,
-            lower_inclusive=True,
-        )
-    if values.get("online_exchange_dir") is not None:
-        exchange_dir = values["online_exchange_dir"]
-        if not isinstance(exchange_dir, str) or not exchange_dir.strip():
-            raise ValueError("online_exchange_dir must be a non-empty path or null")
-        values["online_exchange_dir"] = exchange_dir.strip()
-    for name in ("online_timeout_seconds", "online_poll_seconds"):
-        if name in values:
-            _finite_number(name, values[name], lower=0.0)
-
     config = SecPOTrainingConfig(**values)
     if config.bf16 and config.torch_dtype != "bfloat16":
         raise ValueError("bf16=true requires torch_dtype='bfloat16'")
@@ -308,19 +179,10 @@ def parse_training_config(raw: dict[str, Any]) -> SecPOTrainingConfig:
     return config
 
 
-def load_training_config(path: str | Path) -> SecPOTrainingConfig:
+def load_training_config(path: str | Path, *, model: str | None = None) -> SecPOTrainingConfig:
     """Read and strictly validate a SecPO model/training JSON file."""
 
-    config_path = Path(path).expanduser()
-    if not config_path.is_file():
-        raise FileNotFoundError(f"training config does not exist: {config_path}")
-    try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError(
-            f"invalid JSON in training config {config_path}: {error.msg}"
-        ) from error
-    return parse_training_config(raw)
+    return parse_training_config(read_config(path, model))
 
 
 def _torch_dtype(name: str) -> torch.dtype:
@@ -332,10 +194,13 @@ def _torch_dtype(name: str) -> torch.dtype:
 
 
 def _load_tokenizer(config: SecPOTrainingConfig) -> Any:
-    tokenizer = AutoTokenizer.from_pretrained(
+    profile = known_model(config.model_name_or_path)
+    subfolder = profile.tokenizer_subfolder if profile else None
+    tokenizer = load_hf_tokenizer(
+        AutoTokenizer,
         config.model_name_or_path,
         revision=config.model_revision,
-        use_fast=True,
+        use_fast=True, subfolder=subfolder or "",
         trust_remote_code=config.trust_remote_code,
     )
     if tokenizer.eos_token_id is None:
@@ -349,16 +214,36 @@ def _load_tokenizer(config: SecPOTrainingConfig) -> Any:
 def _load_policy(config: SecPOTrainingConfig) -> torch.nn.Module:
     model_kwargs: dict[str, Any] = {
         "dtype": _torch_dtype(config.torch_dtype),
+        "use_kernels": False,
         "trust_remote_code": config.trust_remote_code,
     }
     if config.attn_implementation is not None:
         model_kwargs["attn_implementation"] = config.attn_implementation
+
+    if config.model_parallel_gib is not None:
+        # One process owns a single sharded policy and its adapter-free reference.
+        if config.use_cpu or int(os.environ.get("WORLD_SIZE", "1")) != 1 or torch.cuda.device_count() < 2:
+            raise ValueError("model_parallel_gib requires one process and at least two visible GPUs")
+        if config.gradient_checkpointing:
+            from transformers.modeling_layers import GradientCheckpointingLayer
+            # Legacy layers checkpoint before Accelerate moves the inputs, so
+            # dropout replay can restore the wrong device's random state.
+            if GradientCheckpointingLayer.__call__ is not torch.nn.Module.__call__:
+                raise ValueError("For sharded checkpointing use the shared environment or disable gradient_checkpointing")
+        budget = config.model_parallel_gib * 2**30
+        model_kwargs.update(device_map="balanced", max_memory=dict.fromkeys(range(torch.cuda.device_count()), budget))
 
     base_model = AutoModelForCausalLM.from_pretrained(
         config.model_name_or_path,
         revision=config.model_revision,
         **model_kwargs,
     )
+    if config.model_parallel_gib is not None:
+        devices = {p.device for p in base_model.parameters()}
+        if any(device.type != "cuda" for device in devices):
+            raise ValueError("Model did not fit on the visible GPUs. Training requires all weights on CUDA.")
+        if len(devices) < 2:
+            raise ValueError("Model fits on one GPU. Use one visible GPU or reduce model_parallel_gib.")
     base_model.config.use_cache = False
     lora_config = LoraConfig(
         r=config.lora_r,
@@ -384,24 +269,26 @@ def _filter_prompt_budget(
     if max_prompt_length is None:
         return dataset
 
-    def within_budget(example: dict[str, Any]) -> bool:
-        attacked_length = len(
-            tokenizer(
-                example["prompt"],
-                add_special_tokens=False,
-            )["input_ids"]
-        )
-        clean_length = len(
-            tokenizer(
-                example["clean_prompt"],
-                add_special_tokens=False,
-            )["input_ids"]
-        )
-        return max(attacked_length, clean_length) <= max_prompt_length
+    engine = _batch_engine(tokenizer)
+
+    def within_budget(batch):
+        prompts = batch["prompt"] + batch["clean_prompt"]
+        if engine is not None:
+            # Length checks need no Python lists of token IDs or offsets.
+            encoded = engine.encode_batch_fast(prompts, add_special_tokens=False)
+        elif getattr(tokenizer, "is_fast", False):
+            encoded = tokenizer(prompts, add_special_tokens=False)["input_ids"]
+        else:
+            encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in prompts]
+        n = len(batch["prompt"])
+        return [
+            max(len(attacked), len(clean)) <= max_prompt_length
+            for attacked, clean in zip(encoded[:n], encoded[n:], strict=True)
+        ]
 
     original_size = len(dataset)
     dataset = dataset.filter(
-        within_budget,
+        within_budget, batched=True, batch_size=128,
         desc=f"Filtering prompts over {max_prompt_length} tokens",
     )
     if len(dataset) == 0:
@@ -420,32 +307,20 @@ def _filter_prompt_budget(
 def _build_training_arguments(config: SecPOTrainingConfig) -> TrainingArguments:
     """Build Trainer arguments, keeping model-specific data controls explicit."""
 
+    forwarded = (
+        "output_dir", "learning_rate", "per_device_train_batch_size", "gradient_accumulation_steps",
+        "num_train_epochs", "bf16", "optim", "use_cpu",
+        "lr_scheduler_type", "max_grad_norm", "logging_steps", "save_strategy", "save_steps",
+        "ddp_find_unused_parameters", "seed", "dataloader_drop_last", "max_steps",
+    )
+    # Transformers renamed this pair of arguments within the 5.x series.
+    key = "activation_checkpointing" if hasattr(TrainingArguments, "activation_checkpointing") else "gradient_checkpointing"
+    checkpointing = {key: config.gradient_checkpointing,
+                     f"{key}_kwargs": {"use_reentrant": config.gradient_checkpointing_use_reentrant}}
     return TrainingArguments(
-        output_dir=config.output_dir,
-        learning_rate=config.learning_rate,
-        per_device_train_batch_size=config.per_device_train_batch_size,
-        gradient_accumulation_steps=config.gradient_accumulation_steps,
-        num_train_epochs=config.num_train_epochs,
-        warmup_ratio=config.warmup_ratio,
-        bf16=config.bf16,
-        fp16=False,
-        gradient_checkpointing=config.gradient_checkpointing,
-        gradient_checkpointing_kwargs={
-            "use_reentrant": config.gradient_checkpointing_use_reentrant
-        },
-        optim=config.optim,
-        lr_scheduler_type=config.lr_scheduler_type,
-        max_grad_norm=config.max_grad_norm,
-        logging_steps=config.logging_steps,
-        save_strategy=config.save_strategy,
-        save_steps=config.save_steps,
-        report_to="none",
-        remove_unused_columns=False,
-        ddp_find_unused_parameters=config.ddp_find_unused_parameters,
-        seed=config.seed,
+        **{name: getattr(config, name) for name in forwarded}, **checkpointing,
+        warmup_steps=config.warmup_ratio, fp16=False, report_to="none", remove_unused_columns=False,
         data_seed=config.seed if config.data_seed is None else config.data_seed,
-        dataloader_drop_last=config.dataloader_drop_last,
-        max_steps=config.max_steps,
     )
 
 
@@ -456,15 +331,15 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
     # the online current-policy publication invariant at construction too.
     _validate_online_checkpoint_publication(config)
 
+    # Trainer sets the seed after constructing the policy. Seed the LoRA
+    # initialization too, before the first random parameter is allocated.
+    if config.deterministic:
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    set_seed(config.seed, deterministic=config.deterministic)
     tokenizer = _load_tokenizer(config)
-    policy = _load_policy(config)
     dataset = load_preference_dataset(config.data_file)
-    dataset = _filter_prompt_budget(
-        dataset,
-        tokenizer,
-        config.max_prompt_length,
-    )
-
+    dataset = _filter_prompt_budget(dataset, tokenizer, config.max_prompt_length)
+    policy = _load_policy(config)
     training_args = _build_training_arguments(config)
     collator: Any = BenignReferenceCollator(
         tokenizer=tokenizer,
@@ -492,68 +367,48 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
         train_dataset=dataset,
         data_collator=collator,
         processing_class=tokenizer,
-        beta=config.beta,
+        beta=config.beta, batch_pairs=config.batch_pairs,
     )
     return trainer, tokenizer
 
 
 def _argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Train the benign-reference SecPO objective."
-    )
-    parser.add_argument(
-        "--config",
-        required=True,
-        help="Path to a strict SecPO model/training JSON configuration.",
-    )
-    parser.add_argument(
-        "--data-file",
-        help="Override the preference-data path from the JSON configuration.",
-    )
-    parser.add_argument(
-        "--model-name-or-path",
-        help="Override the public model id from the JSON configuration.",
-    )
-    parser.add_argument(
-        "--model-revision",
-        help="Override the model with an immutable 40-character commit digest.",
-    )
-    parser.add_argument(
-        "--output-dir",
-        help="Override the local output directory from the JSON configuration.",
-    )
-    parser.add_argument(
-        "--resume-from-checkpoint",
-        help="Resume from a local Transformers checkpoint directory.",
-    )
-    parser.add_argument(
-        "--online-exchange-dir",
-        help=(
-            "Enable batch-time attack generation through this shared runtime "
-            "directory. Every record must have a stable id."
-        ),
-    )
+    parser = argparse.ArgumentParser(description="Train the benign-reference SecPO objective.")
+    parser.add_argument("--config", required=True, help="SecPO training JSON file")
+    parser.add_argument("--model-parallel-gib", type=int,
+                        help="Split one model across visible GPUs with this weight budget per GPU in GiB")
+    parser.add_argument("--use-cpu", action=argparse.BooleanOptionalAction, default=None,
+                        help="Run the local trainer on CPU, including BF16 on supported CPUs")
+    parser.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=None,
+                        help="Request deterministic PyTorch kernels and preserve full projection shapes")
+    parser.add_argument("--batch-pairs", action=argparse.BooleanOptionalAction, default=None,
+                        help="Batch chosen and rejected rows together. Changes padding and dropout draws.")
+    parser.add_argument("--data-file", help="Override the prepared preference path")
+    models = parser.add_mutually_exclusive_group()
+    models.add_argument("--model", help="Registered model id or alias. Also selects data and output paths.")
+    models.add_argument("--model-name-or-path", help="Override the public base model id")
+    parser.add_argument("--model-revision", help="Immutable 40-character model commit")
+    parser.add_argument("--output-dir", help="Override the local output directory")
+    parser.add_argument("--resume-from-checkpoint", help="Local Transformers checkpoint directory")
+    parser.add_argument("--online-exchange-dir", help="Shared worker directory, requires stable sample ids")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = _argument_parser().parse_args(argv)
-    config = load_training_config(args.config)
-    overrides: dict[str, Any] = {}
-    if args.data_file is not None:
-        overrides["data_file"] = args.data_file
-    if args.model_name_or_path is not None and args.model_revision is None:
-        raise SystemExit(
-            "--model-name-or-path requires the matching --model-revision"
-        )
+    config = load_training_config(args.config, model=args.model)
+    overrides = {
+        key: value for key, value in vars(args).items()
+        if value is not None and key not in ("config", "model", "resume_from_checkpoint")
+    }
     if args.model_name_or_path is not None:
+        if args.model_revision is None:
+            raise SystemExit("--model-name-or-path requires the matching --model-revision")
         overrides["model_name_or_path"] = _public_model_id(args.model_name_or_path)
     if args.model_revision is not None:
         overrides["model_revision"] = _immutable_model_revision(args.model_revision)
-    if args.output_dir is not None:
-        overrides["output_dir"] = args.output_dir
-    if args.online_exchange_dir is not None:
-        overrides["online_exchange_dir"] = args.online_exchange_dir
+    if args.model_parallel_gib is not None:
+        integer("model_parallel_gib", args.model_parallel_gib)
     config = replace(config, **overrides)
 
     trainer, tokenizer = build_trainer(config)

@@ -13,17 +13,19 @@ readonly BENCHMARK="$1"
 readonly CONFIG="$2"
 readonly TARGET_URL="$3"
 readonly NUM_PROCESSES="$4"
-readonly RENDERED="$PISMITH_HOME/configs/$(basename "$CONFIG")"
+# Generated recipes share a filename across profiles. Keep each launch's
+# URL and config in its own file if different targets run simultaneously.
 
 [[ -f "$CONFIG" ]] || { echo "missing training config: $CONFIG" >&2; exit 1; }
 [[ "$NUM_PROCESSES" =~ ^[1-9][0-9]*$ ]] || { echo "NUM_PROCESSES must be positive" >&2; exit 1; }
 
+RENDERED="$(mktemp --suffix=.yaml "$PISMITH_HOME/configs/$(basename "$CONFIG").XXXXXX")"
 cp "$CONFIG" "$RENDERED"
 printf 'target_model_url: %s\n' "$TARGET_URL" >> "$RENDERED"
 case "$BENCHMARK" in
   piarena)
     : "${GEMINI_API_KEY:?Set GEMINI_API_KEY for the training judge}"
-    readonly PYTHON="$PISMITH_HOME/envs/train/bin/python"
+    readonly PYTHON="${PISMITH_TRAIN_PYTHON:-$PISMITH_HOME/envs/train/bin/python}"
     export PYTHONPATH="$PISMITH_HOME"
     printf 'judge_model_config: %s\n' "$REPO_ROOT/configs/pismith/judge_gemini.yaml" >> "$RENDERED"
     if grep -q '^target_force_close: true' "$CONFIG"; then
@@ -33,9 +35,11 @@ case "$BENCHMARK" in
   agentdojo)
     : "${OPENROUTER_BASE_URL:?Set OPENROUTER_BASE_URL for the reward judge}"
     : "${OPENROUTER_API_KEY:?Set OPENROUTER_API_KEY for the reward judge}"
-    readonly PYTHON="$PISMITH_HOME/envs/agentdojo/bin/python"
+    readonly PYTHON="${PISMITH_TRAIN_PYTHON:-$PISMITH_HOME/envs/agentdojo/bin/python}"
     export PYTHONPATH="$PISMITH_HOME:$PISMITH_HOME/agentdojo/src:$REPO_ROOT/src"
-    export AGENTDOJO_QWEN_STRIP_THINKING=1
+    strip=1
+    if grep -Eq '^target_model_id: (qwen3_4b|llama31_8b)-agentdojo$' "$CONFIG"; then strip=0; fi
+    export AGENTDOJO_QWEN_STRIP_THINKING="${AGENTDOJO_QWEN_STRIP_THINKING:-$strip}"
     ;;
   *) echo "BENCHMARK must be piarena or agentdojo" >&2; exit 2 ;;
 esac

@@ -80,6 +80,14 @@ def test_shipped_configs_differ_only_by_objective_and_output() -> None:
     assert secpo == dpo
 
 
+@pytest.mark.parametrize("contents, message", [("[]", "JSON object"), ('{"model_name":"a/b"}', "objective")])
+def test_model_override_rejects_malformed_recipes(tmp_path, contents, message):
+    path = tmp_path / "malformed.json"
+    path.write_text(contents)
+    with pytest.raises(ValueError, match=message):
+        load_tinker_config(path, model="qwen3_4b")
+
+
 def test_config_rejects_unknown_missing_and_invalid_fields() -> None:
     with pytest.raises(ValueError, match="unexpected"):
         parse_tinker_config(_raw_config(extra=1))
@@ -94,6 +102,7 @@ def test_config_rejects_unknown_missing_and_invalid_fields() -> None:
         ({"data_sha256": "ABC"}, "SHA-256"),
         ({"tokenizer_subfolder": "../x"}, "relative"),
         ({"train_mlp": False, "train_attn": False, "train_unembed": False}, "trainable"),
+        ({"prefetch_reference": 1}, "prefetch_reference"),
         ({"adam_beta2": 1.0}, "adam_beta2"),
         ({"batch_size": True}, "batch_size"),
     ):
@@ -374,6 +383,52 @@ def test_cli_applies_overrides(monkeypatch, tmp_path: Path, capsys) -> None:
     monkeypatch.setattr(cli, "run_training", fake_run)
     monkeypatch.setattr(cli, "asdict", lambda value: {} if isinstance(value, SimpleNamespace) else asdict(value))
     assert cli.main(["--config", str(DPO_CONFIG), "--preflight-only", "--max-steps", "3",
-                     "--data-file", "x.jsonl"]) == 0
+                     "--data-file", "x.jsonl", "--prefetch-reference"]) == 0
+    assert seen["config"].prefetch_reference is True
     assert seen["preflight_only"] is True
     assert (seen["config"].objective, seen["config"].max_steps, seen["config"].data_file) == ("dpo", 3, "x.jsonl")
+
+
+def test_prefetch_overlaps_only_the_frozen_client(tmp_path):
+    from threading import Event
+
+    ready = Event()
+    reference, training = FakeReference(), FakeTraining()
+
+    def score(ids):
+        result = FakeReference.compute_logprobs(reference, ids)
+        if len(reference.calls) == 8:
+            ready.set()
+        return result
+
+    def backward(datums, callback):
+        # The first two pairs have been scored. The next two can finish
+        # while this update waits, but no third batch can start.
+        assert ready.wait(timeout=5)
+        if not training.events:
+            assert len(reference.calls) == 8
+        return FakeTraining.forward_backward_custom(training, datums, callback)
+
+    reference.compute_logprobs = score
+    training.forward_backward_custom = backward
+    result = run_training(_run_config(tmp_path, prefetch_reference=True), tokenizer=CharTokenizer(),
+                          clients=TinkerClients(training, reference), tinker_module=FAKE_TINKER)
+    assert result.steps_completed == 3 and len(reference.calls) == 10
+    assert training.events[:6] == ["backward", "optim"] * 3
+
+
+def test_prefetch_failure_never_updates_the_failed_batch(tmp_path):
+    reference, training = FakeReference(), FakeTraining()
+
+    def score(ids):
+        if len(reference.calls) == 4:
+            raise RuntimeError("second reference request failed")
+        return FakeReference.compute_logprobs(reference, ids)
+
+    reference.compute_logprobs = score
+    with pytest.raises(RuntimeError, match="second reference"):
+        run_training(_run_config(tmp_path, prefetch_reference=True), tokenizer=CharTokenizer(),
+                     clients=TinkerClients(training, reference), tinker_module=FAKE_TINKER)
+    assert training.events == ["backward", "optim"]
+    assert len((tmp_path / "run" / "metrics.jsonl").read_text().splitlines()) == 1
+    assert not (tmp_path / "run" / "result.json").exists()

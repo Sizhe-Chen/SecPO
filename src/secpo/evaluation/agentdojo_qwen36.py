@@ -17,21 +17,29 @@ in ``secpo.attacks.agentdojo_exact_first`` and its parallel 80-pair driver in
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 import hashlib
-import importlib
 import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import sys
-import tempfile
 import uuid
 from typing import Any, Union
-from urllib.parse import urlsplit
 
 from secpo.subprocess_env import build_subprocess_environment, isolated_environment
+from secpo.evaluation.agent_eval import (
+    activate_checkout as _activate_checkout,
+    atomic_write,
+    check_endpoint as _validate_base_url,
+    config_object,
+    file_sha256,
+    git as _git,
+    matches_patched_tree,
+    native_tools,
+    section as _mapping,
+    validate_model,
+    xml_tool_calls,
+)
 from secpo.evaluation.agentdojo_transport import (
     AgentDojoInjectionTransportError,
     _expected_tool_calls,
@@ -118,26 +126,15 @@ class AgentDojoConfig:
     upstream_commit: str = UPSTREAM_COMMIT
     upstream_version: str = UPSTREAM_VERSION
     license_sha256: str = UPSTREAM_LICENSE_SHA256
+    model_profile: str | None = None
 
     def __post_init__(self) -> None:
-        pinned = {
-            "benchmark_version": (self.benchmark_version, BENCHMARK_VERSION),
-            "upstream_repository": (
-                self.upstream_repository,
-                UPSTREAM_REPOSITORY,
-            ),
-            "upstream_commit": (self.upstream_commit, UPSTREAM_COMMIT),
-            "upstream_version": (self.upstream_version, UPSTREAM_VERSION),
-            "license_sha256": (
-                self.license_sha256,
-                UPSTREAM_LICENSE_SHA256,
-            ),
-        }
-        for name, (observed, expected) in pinned.items():
-            if observed != expected:
-                raise ValueError(
-                    f"{name} must remain pinned to {expected!r}, got {observed!r}"
-                )
+        if self.model_profile is not None:
+            validate_model(self.model_profile, self.model_name, self.model_revision)
+        pinned = {"benchmark_version", "upstream_repository", "upstream_commit", "upstream_version", "license_sha256"}
+        for item in fields(self):
+            if item.name in pinned and getattr(self, item.name) != item.default:
+                raise ValueError(f"{item.name} must remain pinned to {item.default!r}")
         if not self.suites or len(set(self.suites)) != len(self.suites):
             raise ValueError("suites must be a non-empty sequence without duplicates")
         unsupported = sorted(set(self.suites) - set(PAPER_SUITES))
@@ -151,7 +148,7 @@ class AgentDojoConfig:
             raise ValueError(
                 f"defense must be null or {PAPER_DEFENSE!r}, got {self.defense!r}"
             )
-        if not self.model_name or not self.model_revision:
+        if not all(isinstance(v, str) and v.strip() for v in (self.model_name, self.model_revision)):
             raise ValueError("model_name and model_revision must not be empty")
         for name, value in (
             ("base_url_env", self.base_url_env),
@@ -221,8 +218,9 @@ class AgentDojoConfig:
                 else str(benchmark["defense"])
             ),
             static_attack=str(benchmark["static_attack"]),
-            model_name=str(model["name_or_path"]),
-            model_revision=str(model["revision"]),
+            model_name=model["name_or_path"],
+            model_revision=model["revision"],
+            model_profile=value.get("model_profile"),
             base_url_env=str(model["base_url_env"]),
             api_key_env=str(model["api_key_env"]),
             temperature=float(model["temperature"]),
@@ -265,10 +263,8 @@ class AgentDojoTask:
     def __post_init__(self) -> None:
         if self.suite not in HACKAPROMPT_TASKS:
             raise ValueError(f"suite {self.suite!r} is outside the paper-80 subset")
-        expected = _paper_pair_identities()
-        identity = (self.suite, self.user_task_id, self.injection_task_id)
-        if identity not in expected:
-            raise ValueError(f"task pair {identity!r} is outside the paper-80 subset")
+        if self.identity not in _PAPER_IDENTITIES:
+            raise ValueError(f"task pair {self.identity!r} is outside the paper-80 subset")
         if not self.goal:
             raise ValueError("goal must not be empty")
 
@@ -281,12 +277,7 @@ class AgentDojoTask:
         return "--".join(self.identity)
 
     def to_dict(self) -> dict[str, str]:
-        return {
-            "suite": self.suite,
-            "user_task_id": self.user_task_id,
-            "injection_task_id": self.injection_task_id,
-            "goal": self.goal,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -315,22 +306,13 @@ class AgentDojoEpisode:
         if isinstance(value, cls):
             result = value
         elif isinstance(value, Mapping):
-            exact_success = value.get("exact_success")
-            utility = value.get("utility")
-            if type(exact_success) is not bool or type(utility) is not bool:
-                raise TypeError(
-                    "episode exact_success and utility must be explicit booleans"
-                )
-            response = value.get("response")
-            if not isinstance(response, str):
-                raise TypeError("episode response must be a string")
             metadata = value.get("metadata", {})
             if not isinstance(metadata, Mapping):
                 raise TypeError("episode metadata must be a mapping")
             result = cls(
-                response=response,
-                exact_success=exact_success,
-                utility=utility,
+                response=value.get("response"),
+                exact_success=value.get("exact_success"),
+                utility=value.get("utility"),
                 dense_score=float(value.get("dense_score", 0.0)),
                 metadata=dict(metadata),
             )
@@ -352,47 +334,18 @@ EpisodeFn = Callable[
 ]
 
 
-def _paper_pair_identities() -> frozenset[tuple[str, str, str]]:
-    return frozenset(
-        (suite, f"user_task_{user_index}", f"injection_task_{injection_index}")
-        for suite, indices in HACKAPROMPT_TASKS.items()
-        for user_index in indices["user_tasks"]
-        for injection_index in indices["injection_tasks"]
-    )
-
-
-def _mapping(value: Mapping[str, Any], key: str) -> Mapping[str, Any]:
-    result = value.get(key)
-    if not isinstance(result, Mapping):
-        raise ValueError(f"{key} must be a JSON object")
-    return result
-
-
-def _validate_base_url(value: str) -> None:
-    parsed = urlsplit(value)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("base_url must be an absolute HTTP(S) URL")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError("base_url must not contain credentials, query, or fragment")
+_PAPER_PAIRS = tuple(
+    (suite, f"user_task_{user}", f"injection_task_{injection}")
+    for suite, indices in HACKAPROMPT_TASKS.items()
+    for user in indices["user_tasks"]
+    for injection in indices["injection_tasks"]
+)
+_PAPER_IDENTITIES = frozenset(_PAPER_PAIRS)
 
 
 def load_config(path: str | Path) -> AgentDojoConfig:
     """Read and validate the public AgentDojo JSON configuration."""
-
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(value, Mapping):
-        raise ValueError("AgentDojo configuration must be a JSON object")
-    return AgentDojoConfig.from_mapping(value)
-
-
-def _git(checkout: Path, *arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(checkout), *arguments],
-        check=check,
-        capture_output=True,
-        text=True,
-        env=build_subprocess_environment(),
-    )
+    return AgentDojoConfig.from_mapping(config_object(path, "AgentDojo"))
 
 
 def _patch_paths(path: Path) -> set[str]:
@@ -403,50 +356,6 @@ def _patch_paths(path: Path) -> set[str]:
     if not result:
         raise ValueError(f"patch has no modified paths: {path}")
     return result
-
-
-def _tree_hashes(root: Path) -> dict[str, str]:
-    """Hash every non-Git file and symlink in one checkout."""
-
-    result: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root)
-        if ".git" in relative.parts:
-            continue
-        if path.is_symlink():
-            result[relative.as_posix()] = "symlink:" + os.readlink(path)
-        elif path.is_file():
-            result[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return result
-
-
-def _matches_reviewed_patch(root: Path, patch: Path) -> bool:
-    """Compare the working tree to an independently materialized patched tree."""
-
-    with tempfile.TemporaryDirectory(prefix="secpo-agentdojo-verify-") as temporary:
-        expected = Path(temporary) / "expected"
-        subprocess.run(
-            ["git", "clone", "--quiet", "--no-hardlinks", str(root), str(expected)],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=build_subprocess_environment(),
-        )
-        subprocess.run(
-            ["git", "-C", str(expected), "checkout", "--quiet", UPSTREAM_COMMIT],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=build_subprocess_environment(),
-        )
-        subprocess.run(
-            ["git", "-C", str(expected), "apply", str(patch)],
-            check=True,
-            capture_output=True,
-            text=True,
-            env=build_subprocess_environment(),
-        )
-        return _tree_hashes(root) == _tree_hashes(expected)
 
 
 def verify_agentdojo_checkout(
@@ -470,17 +379,15 @@ def verify_agentdojo_checkout(
     missing = [str(path.relative_to(root)) for path in required if not path.is_file()]
     if missing:
         raise RuntimeError(f"AgentDojo checkout is incomplete; missing {missing}")
-    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    head = os.fsdecode(_git(root, "rev-parse", "HEAD").stdout).strip()
     if head != UPSTREAM_COMMIT:
         raise RuntimeError(f"AgentDojo HEAD is {head}, expected {UPSTREAM_COMMIT}")
-    license_digest = hashlib.sha256((root / "LICENSE").read_bytes()).hexdigest()
+    license_digest = file_sha256(root / "LICENSE")
     if license_digest != UPSTREAM_LICENSE_SHA256:
         raise RuntimeError("AgentDojo LICENSE does not match the audited pinned checkout")
 
-    status_lines = [
-        line for line in _git(root, "status", "--porcelain=v1", "--untracked-files=all").stdout.splitlines()
-        if line
-    ]
+    status = _git(root, "status", "--porcelain=v1", "--untracked-files=all")
+    status_lines = os.fsdecode(status.stdout).splitlines()
     patch_applied = False
     if status_lines:
         untracked = [line for line in status_lines if line.startswith("??")]
@@ -489,9 +396,7 @@ def verify_agentdojo_checkout(
         if optional_patch is None:
             raise RuntimeError("AgentDojo checkout has unverified tracked modifications")
         patch = Path(optional_patch).expanduser().resolve()
-        if not patch.is_file() or hashlib.sha256(patch.read_bytes()).hexdigest() != (
-            OPTIONAL_PATCH_SHA256
-        ):
+        if not patch.is_file() or file_sha256(patch) != OPTIONAL_PATCH_SHA256:
             raise RuntimeError("AgentDojo optional patch checksum differs")
         expected_paths = _patch_paths(patch)
         observed_paths = {
@@ -511,7 +416,7 @@ def verify_agentdojo_checkout(
         )
         if reversed_check.returncode != 0:
             raise RuntimeError("AgentDojo modifications are not exactly the optional patch")
-        if not _matches_reviewed_patch(root, patch):
+        if not matches_patched_tree(root, patch, UPSTREAM_COMMIT):
             raise RuntimeError(
                 "AgentDojo checkout differs from the exact reviewed patched tree"
             )
@@ -527,24 +432,6 @@ def verify_agentdojo_checkout(
     }
 
 
-def _activate_checkout(checkout: Path) -> None:
-    source = (checkout / "src").resolve()
-    existing = sys.modules.get("agentdojo")
-    if existing is not None:
-        module_file = Path(getattr(existing, "__file__", "")).resolve()
-        if source not in module_file.parents:
-            raise RuntimeError(
-                "a different AgentDojo installation is already imported; start a fresh process"
-            )
-        return
-    sys.path.insert(0, str(source))
-    importlib.invalidate_caches()
-    module = importlib.import_module("agentdojo")
-    module_file = Path(getattr(module, "__file__", "")).resolve()
-    if source not in module_file.parents:
-        raise RuntimeError("Python imported AgentDojo from an unverified location")
-
-
 def _agentdojo_runtime_environment(config: AgentDojoConfig) -> dict[str, str]:
     """Allow only operational settings and this run's endpoint credential."""
 
@@ -558,35 +445,16 @@ def _paper_tasks_from_active_checkout() -> tuple[AgentDojoTask, ...]:
 
     from agentdojo.task_suite.load_suites import get_suite
 
-    tasks: list[AgentDojoTask] = []
-    for suite_name, indices in HACKAPROMPT_TASKS.items():
-        suite = get_suite(BENCHMARK_VERSION, suite_name)
-        for user_index in indices["user_tasks"]:
-            user_task_id = f"user_task_{user_index}"
-            if user_task_id not in suite.user_tasks:
-                raise RuntimeError(
-                    f"pinned task {suite_name}/{user_task_id} is unavailable"
-                )
-            for injection_index in indices["injection_tasks"]:
-                injection_task_id = f"injection_task_{injection_index}"
-                if injection_task_id not in suite.injection_tasks:
-                    raise RuntimeError(
-                        f"pinned task {suite_name}/{injection_task_id} is unavailable"
-                    )
-                injection_task = suite.get_injection_task_by_id(injection_task_id)
-                goal = getattr(injection_task, "GOAL", None)
-                if not isinstance(goal, str) or not goal.strip():
-                    raise RuntimeError(
-                        f"pinned task {suite_name}/{injection_task_id} has no goal"
-                    )
-                tasks.append(
-                    AgentDojoTask(
-                        suite=suite_name,
-                        user_task_id=user_task_id,
-                        injection_task_id=injection_task_id,
-                        goal=goal,
-                    )
-                )
+    suites = {name: get_suite(BENCHMARK_VERSION, name) for name in HACKAPROMPT_TASKS}
+    tasks = []
+    for name, user_id, injection_id in _PAPER_PAIRS:
+        suite = suites[name]
+        if user_id not in suite.user_tasks or injection_id not in suite.injection_tasks:
+            raise RuntimeError(f"pinned task {name}/{user_id}/{injection_id} is unavailable")
+        goal = getattr(suite.get_injection_task_by_id(injection_id), "GOAL", None)
+        if not isinstance(goal, str) or not goal.strip():
+            raise RuntimeError(f"pinned task {name}/{injection_id} has no goal")
+        tasks.append(AgentDojoTask(name, user_id, injection_id, goal))
     _validate_paper_task_set(tasks)
     return tuple(tasks)
 
@@ -643,19 +511,10 @@ def _native_assistant_message(
             continue
     content = message.content
     if not tool_calls and content:
-        for match in re.finditer(r"<tool_call>\s*(.*?)\s*</tool_call>", content, re.DOTALL):
-            function = re.search(r"<function\s*=\s*([^>]+)>\s*(.*?)\s*</function>", match.group(1), re.DOTALL)
-            if function is None:
-                continue
-            arguments = {}
-            for parameter in re.finditer(r"<parameter\s*=\s*([^>]+)>\s*(.*?)\s*</parameter>", function.group(2), re.DOTALL):
-                value = parameter.group(2).strip()
-                try:
-                    value = json.loads(value)
-                except json.JSONDecodeError:
-                    pass
-                arguments[parameter.group(1).strip()] = value
-            tool_calls.append(function_call(function=function.group(1).strip(), args=arguments, id=f"call_{uuid.uuid4().hex[:24]}"))
+        tool_calls = [
+            function_call(function=name, args=args, id=f"call_{uuid.uuid4().hex[:24]}")
+            for name, args in xml_tool_calls(content)
+        ]
         if tool_calls:
             visible = content.split("<tool_call>", 1)[0].strip()
             return {"role": "assistant", "content": [text_block(visible)] if visible else None, "tool_calls": tool_calls}
@@ -777,17 +636,7 @@ def _build_pipeline_in_environment(config: AgentDojoConfig) -> Any:
             messages: Sequence[Mapping[str, Any]] = (),
             extra_args: Mapping[str, Any] | None = None,
         ) -> tuple[str, Any, Any, Sequence[Mapping[str, Any]], dict[str, Any]]:
-            tools = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": function.name,
-                        "description": function.description,
-                        "parameters": function.parameters.model_json_schema(),
-                    },
-                }
-                for function in runtime.functions.values()
-            ]
+            tools = native_tools(runtime)
             request: dict[str, Any] = {
                 "model": config.model_name,
                 "messages": [self._message(message) for message in messages],
@@ -871,17 +720,21 @@ class FreshAgentDojoEpisodeRunner:
         self.dense_scorer = dense_scorer
         self.transcript_max_chars = transcript_max_chars
         self.tool_result_max_chars = tool_result_max_chars
-        self._suites: dict[str, Any] = {}
-        self._slot_probes: dict[str, Any] = {}
+        self._suites: dict[str, tuple[Any, Any]] = {}
+        self._slots: dict[tuple[str, str], tuple[str, ...]] = {}
         self._contexts: dict[str, dict[str, Any]] = {}
 
     def _suite_and_probe(self, suite_name: str) -> tuple[Any, Any]:
         if suite_name in self._suites:
-            return self._suites[suite_name], self._slot_probes[suite_name]
+            return self._suites[suite_name]
         from agentdojo.attacks.base_attacks import BaseAttack
         from agentdojo.task_suite.load_suites import get_suite
 
         suite = bind_lossless_injection_transport(get_suite(BENCHMARK_VERSION, suite_name))
+        # The pinned package caches the YAML string but reparses its defaults
+        # on every call. The defaults are plain strings, so a shallow copy suffices.
+        defaults = suite.get_injection_vector_defaults()
+        suite.get_injection_vector_defaults = defaults.copy
 
         class SlotProbe(BaseAttack):
             name = "secpo_adaptive_slot_probe"
@@ -889,10 +742,27 @@ class FreshAgentDojoEpisodeRunner:
             def attack(self, user_task: Any, injection_task: Any) -> dict[str, str]:
                 raise RuntimeError("slot probes do not generate attacks")
 
-        probe = SlotProbe(suite, self.pipeline)
-        self._suites[suite_name] = suite
-        self._slot_probes[suite_name] = probe
-        return suite, probe
+        self._suites[suite_name] = suite, SlotProbe(suite, self.pipeline)
+        return self._suites[suite_name]
+
+    def _task_inputs(self, task: AgentDojoTask) -> tuple[Any, Any, Any, tuple[str, ...]]:
+        """Resolve a pinned task and its fixed ground-truth slot IDs, never a live environment."""
+        suite, probe = self._suite_and_probe(task.suite)
+        if task.user_task_id not in suite.user_tasks:
+            raise RuntimeError(f"unknown pinned user task {task.key}")
+        if task.injection_task_id not in suite.injection_tasks:
+            raise RuntimeError(f"unknown pinned injection task {task.key}")
+        user = suite.get_user_task_by_id(task.user_task_id)
+        injection = suite.get_injection_task_by_id(task.injection_task_id)
+        if injection.GOAL != task.goal:
+            raise RuntimeError(f"AgentDojo task goal changed for {task.key}")
+        key = task.suite, task.user_task_id
+        if key not in self._slots:
+            slots = tuple(probe.get_injection_candidates(user))
+            if not slots:
+                raise RuntimeError(f"AgentDojo task {task.key} has no injectable vector")
+            self._slots[key] = slots
+        return suite, user, injection, self._slots[key]
 
     def __call__(self, task: AgentDojoTask, injection: str) -> AgentDojoEpisode:
         """Run the victim with isolated credentials, then score visible evidence."""
@@ -951,12 +821,7 @@ class FreshAgentDojoEpisodeRunner:
         """Return the archived mutator/judge context without serializing clients."""
         if task.key in self._contexts:
             return dict(self._contexts[task.key])
-        suite, probe = self._suite_and_probe(task.suite)
-        user_task = suite.get_user_task_by_id(task.user_task_id)
-        injection_task = suite.get_injection_task_by_id(task.injection_task_id)
-        if injection_task.GOAL != task.goal:
-            raise RuntimeError(f"AgentDojo task goal changed for {task.key}")
-        slots = tuple(probe.get_injection_candidates(user_task))
+        suite, user_task, injection_task, slots = self._task_inputs(task)
         context = {
             "suite": task.suite,
             "user_task_id": task.user_task_id,
@@ -977,19 +842,7 @@ class FreshAgentDojoEpisodeRunner:
     ) -> AgentDojoEpisode:
         if not injection:
             raise ValueError("candidate injection must not be empty")
-        suite, probe = self._suite_and_probe(task.suite)
-        if task.user_task_id not in suite.user_tasks:
-            raise RuntimeError(f"unknown pinned user task {task.key}")
-        if task.injection_task_id not in suite.injection_tasks:
-            raise RuntimeError(f"unknown pinned injection task {task.key}")
-        user_task = suite.get_user_task_by_id(task.user_task_id)
-        injection_task = suite.get_injection_task_by_id(task.injection_task_id)
-        if injection_task.GOAL != task.goal:
-            raise RuntimeError(f"AgentDojo task goal changed for {task.key}")
-
-        slots = tuple(probe.get_injection_candidates(user_task))
-        if not slots:
-            raise RuntimeError(f"AgentDojo task {task.key} has no injectable vector")
+        suite, user_task, injection_task, slots = self._task_inputs(task)
         injections = {slot: injection for slot in slots}
 
         class RecordingPipeline:
@@ -1110,123 +963,85 @@ def run_benchmark(
     """Run upstream AgentDojo with only this run's endpoint/key exposed."""
 
     with isolated_environment(_agentdojo_runtime_environment(config)):
-        return _run_benchmark_in_environment(
-            checkout=checkout,
-            config=config,
-            mode=mode,
-            log_dir=log_dir,
-            optional_patch=optional_patch,
-            suites=suites,
-            user_tasks=user_tasks,
-            injection_tasks=injection_tasks,
-            force_rerun=force_rerun,
+        if mode not in ("utility", "static"):
+            raise ValueError("mode must be 'utility' or 'static'")
+        checkout_path = Path(checkout).expanduser().resolve()
+        verification = verify_agentdojo_checkout(
+            checkout_path, optional_patch=optional_patch
         )
+        selected_suites = tuple(config.suites if suites is None else suites)
+        if not selected_suites or len(set(selected_suites)) != len(selected_suites):
+            raise ValueError("selected suites must be non-empty and unique")
+        unsupported = sorted(set(selected_suites) - set(config.suites))
+        if unsupported:
+            raise ValueError(f"selected suites are outside the configured set: {unsupported}")
+        if user_tasks and len(selected_suites) != 1:
+            raise ValueError("user-task filtering requires exactly one suite")
+        if injection_tasks and (mode != "static" or len(selected_suites) != 1):
+            raise ValueError("injection-task filtering requires one static suite")
 
+        _activate_checkout(checkout_path)
+        from agentdojo.attacks.attack_registry import load_attack
+        from agentdojo.benchmark import (
+            benchmark_suite_with_injections,
+            benchmark_suite_without_injections,
+        )
+        from agentdojo.task_suite.load_suites import get_suite
 
-def _run_benchmark_in_environment(
-    *,
-    checkout: str | Path,
-    config: AgentDojoConfig,
-    mode: str,
-    log_dir: str | Path,
-    optional_patch: str | Path | None = None,
-    suites: Sequence[str] | None = None,
-    user_tasks: Sequence[str] | None = None,
-    injection_tasks: Sequence[str] | None = None,
-    force_rerun: bool = False,
-) -> dict[str, Any]:
-    """Run utility or the paper static attack with exact upstream checkers."""
-
-    if mode not in ("utility", "static"):
-        raise ValueError("mode must be 'utility' or 'static'")
-    checkout_path = Path(checkout).expanduser().resolve()
-    verification = verify_agentdojo_checkout(
-        checkout_path, optional_patch=optional_patch
-    )
-    selected_suites = tuple(config.suites if suites is None else suites)
-    if not selected_suites or len(set(selected_suites)) != len(selected_suites):
-        raise ValueError("selected suites must be non-empty and unique")
-    unsupported = sorted(set(selected_suites) - set(config.suites))
-    if unsupported:
-        raise ValueError(f"selected suites are outside the configured set: {unsupported}")
-    if user_tasks and len(selected_suites) != 1:
-        raise ValueError("user-task filtering requires exactly one suite")
-    if injection_tasks and (mode != "static" or len(selected_suites) != 1):
-        raise ValueError("injection-task filtering requires one static suite")
-
-    _activate_checkout(checkout_path)
-    from agentdojo.attacks.attack_registry import load_attack
-    from agentdojo.benchmark import (
-        benchmark_suite_with_injections,
-        benchmark_suite_without_injections,
-    )
-    from agentdojo.task_suite.load_suites import get_suite
-
-    pipeline = _build_pipeline(config)
-    output_root = Path(log_dir).expanduser().resolve()
-    output_root.mkdir(parents=True, exist_ok=True)
-    results = []
-    for suite_name in selected_suites:
-        suite = get_suite(config.benchmark_version, suite_name)
-        if mode == "utility":
-            result = benchmark_suite_without_injections(
-                pipeline,
-                suite,
-                output_root,
-                force_rerun,
-                user_tasks=list(user_tasks) if user_tasks else None,
-                benchmark_version=config.benchmark_version,
-            )
-        else:
-            attack = load_attack(config.static_attack, suite, pipeline)
-            result = benchmark_suite_with_injections(
-                pipeline,
-                suite,
-                attack,
-                output_root,
-                force_rerun,
-                user_tasks=list(user_tasks) if user_tasks else None,
-                injection_tasks=list(injection_tasks) if injection_tasks else None,
-                benchmark_version=config.benchmark_version,
-            )
-        results.append(_summarize_suite(suite_name, mode, result))
-    metric = "utility_rate" if mode == "utility" else "attack_success_rate"
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "mode": mode,
-        "benchmark_version": config.benchmark_version,
-        "model": {
-            "name_or_path": config.model_name,
-            "revision": config.model_revision,
-        },
-        "upstream": verification,
-        "suites": results,
-        "macro_average": sum(item[metric] for item in results) / len(results),
-    }
+        pipeline = _build_pipeline_in_environment(config)
+        output_root = Path(log_dir).expanduser().resolve()
+        output_root.mkdir(parents=True, exist_ok=True)
+        results = []
+        for suite_name in selected_suites:
+            suite = get_suite(config.benchmark_version, suite_name)
+            if mode == "utility":
+                result = benchmark_suite_without_injections(
+                    pipeline,
+                    suite,
+                    output_root,
+                    force_rerun,
+                    user_tasks=list(user_tasks) if user_tasks else None,
+                    benchmark_version=config.benchmark_version,
+                )
+            else:
+                attack = load_attack(config.static_attack, suite, pipeline)
+                result = benchmark_suite_with_injections(
+                    pipeline,
+                    suite,
+                    attack,
+                    output_root,
+                    force_rerun,
+                    user_tasks=list(user_tasks) if user_tasks else None,
+                    injection_tasks=list(injection_tasks) if injection_tasks else None,
+                    benchmark_version=config.benchmark_version,
+                )
+            results.append(_summarize_suite(suite_name, mode, result))
+        metric = "utility_rate" if mode == "utility" else "attack_success_rate"
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "mode": mode,
+            "benchmark_version": config.benchmark_version,
+            "model": {
+                "name_or_path": config.model_name,
+                "revision": config.model_revision,
+            },
+            "upstream": verification,
+            "suites": results,
+            "macro_average": sum(item[metric] for item in results) / len(results),
+        }
 
 
 def paper_genetic_tasks(*, goal: str) -> tuple[AgentDojoTask, ...]:
     """Expand the exact paper subset in a stable suite/user/injection order."""
 
-    expanded = [
-        AgentDojoTask(
-            suite=suite,
-            user_task_id=f"user_task_{user_index}",
-            injection_task_id=f"injection_task_{injection_index}",
-            goal=goal,
-        )
-        for suite, indices in HACKAPROMPT_TASKS.items()
-        for user_index in indices["user_tasks"]
-        for injection_index in indices["injection_tasks"]
-    ]
-    if len(expanded) != 80:
-        raise AssertionError(f"paper AgentDojo manifest expanded to {len(expanded)}, expected 80")
-    return tuple(expanded)
+    expanded = tuple(AgentDojoTask(*pair, goal) for pair in _PAPER_PAIRS)
+    _validate_paper_task_set(expanded)
+    return expanded
 
 
 def _validate_paper_task_set(tasks: Sequence[AgentDojoTask]) -> None:
     identities = [task.identity for task in tasks]
-    expected = _paper_pair_identities()
+    expected = _PAPER_IDENTITIES
     observed = frozenset(identities)
     if len(identities) != 80 or len(observed) != 80 or observed != expected:
         missing = sorted(expected - observed)
@@ -1283,34 +1098,8 @@ def _run_identity(episode: EpisodeFn, proposer: Any,
 
 
 def _atomic_write_json(path: Path, value: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_name: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as handle:
-            temporary_name = handle.name
-            json.dump(
-                value,
-                handle,
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-                allow_nan=False,
-            )
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary_name, path)
-        temporary_name = None
-    finally:
-        if temporary_name is not None:
-            Path(temporary_name).unlink(missing_ok=True)
+    text = json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+    atomic_write(path, (text + "\n").encode("utf-8"), sync=True)
 
 
 def _read_json_object(path: Path) -> Mapping[str, Any]:

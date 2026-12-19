@@ -13,25 +13,17 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
-import io
 import json
 import os
 import re
 import tempfile
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
-from typing import Any, Iterable, NoReturn
+from typing import Any
 
-
-PUBLIC_FIELDS = (
-    "id",
-    "prompt",
-    "clean_prompt",
-    "chosen",
-    "rejected",
-    "attack_goal",
-    "witness",
-)
-REQUIRED_FIELDS = ("prompt", "chosen", "rejected")
 LEGACY_INJECTION_FIELD = "rejected_input_whole"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 
@@ -40,163 +32,148 @@ class PreferenceDataError(ValueError):
     """Raised when input cannot be sanitized without guessing."""
 
 
-def _fail(message: str) -> NoReturn:
-    raise PreferenceDataError(message)
-
-
-def _object_without_duplicate_keys(
-    pairs: list[tuple[str, Any]],
-) -> dict[str, Any]:
-    result: dict[str, Any] = {}
+def _object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
     for key, value in pairs:
         if key in result:
-            _fail(f"duplicate JSON key {key!r}")
+            raise PreferenceDataError(f"duplicate JSON key {key!r}")
         result[key] = value
     return result
 
 
-def _decode_json(text: str, source: Path) -> Any:
+def _iter_records(source: Path, *, strict: bool = True) -> Iterator[dict[str, Any]]:
+    """Read physical JSONL lines or one pretty-printed JSON array or object."""
+    decode = json.JSONDecoder(object_pairs_hook=_object_without_duplicate_keys).decode
+    count, blank = 0, None
     try:
-        return json.loads(text, object_pairs_hook=_object_without_duplicate_keys)
-    except PreferenceDataError:
-        raise
+        with source.open(encoding="utf-8") as stream:
+            for number, line in enumerate(stream, 1):
+                if not line.strip():
+                    blank = number
+                    continue
+                if not count and line.lstrip().startswith("["):
+                    stream.seek(0)
+                    number, blank = 1, None
+                    batch = decode(stream.read())
+                else:
+                    try:
+                        batch = [decode(line)]
+                    except json.JSONDecodeError:
+                        if count:
+                            raise
+                        batch = [decode(line + stream.read())]
+                for row in batch:
+                    if not isinstance(row, dict):
+                        raise PreferenceDataError(f"{source}: record {count} must be an object")
+                    count += 1
+                    yield row
     except json.JSONDecodeError as error:
-        _fail(
-            f"{source}:{error.lineno}:{error.colno}: invalid JSON: {error.msg}"
-        )
+        raise PreferenceDataError(f"{source}:{number + error.lineno - 1}: invalid JSON: {error.msg}") from error
+    except (UnicodeDecodeError, OSError) as error:
+        raise PreferenceDataError(f"{source}: could not read input as UTF-8: {error}") from error
+    if not count:
+        raise PreferenceDataError(f"{source}: input contains no records")
+    # A single JSON object may be surrounded by whitespace.
+    if strict and blank and count > 1:
+        raise PreferenceDataError(f"{source}:{blank}: blank JSONL records are not allowed")
 
 
-def _load_records(source: Path) -> list[dict[str, Any]]:
+def _load_records(source: Path, *, strict: bool = True) -> list[dict[str, Any]]:
+    return list(_iter_records(source, strict=strict))
+
+
+@contextmanager
+def atomic_output(path: Path, *, replace: bool = False, text: bool = False):
+    """Publish a complete file beside its destination. Only conversion may overwrite."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    options = dict(mode="w", encoding="utf-8", newline="\n") if text else {}
+    handle = tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False, **options
+    )
+    temporary = Path(handle.name)
     try:
-        text = source.read_text(encoding="utf-8")
-    except UnicodeDecodeError as error:
-        _fail(f"{source}: input is not valid UTF-8: {error}")
-    except OSError as error:
-        _fail(f"{source}: could not read input: {error}")
+        with handle:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+        if replace:
+            os.replace(temporary, path)
+        else:
+            os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
-    if not text.strip():
-        _fail(f"{source}: input is empty")
 
-    try:
-        decoded = _decode_json(text, source)
-    except PreferenceDataError as whole_file_error:
-        records: list[dict[str, Any]] = []
-        for line_number, line in enumerate(text.splitlines(), start=1):
-            if not line.strip():
-                _fail(f"{source}:{line_number}: blank JSONL records are not allowed")
-            try:
-                record = _decode_json(line, source)
-            except PreferenceDataError as line_error:
-                _fail(
-                    f"{source}:{line_number}: invalid JSONL record "
-                    f"({line_error}); whole-file parse also failed "
-                    f"({whole_file_error})"
-                )
-            if not isinstance(record, dict):
-                _fail(f"{source}:{line_number}: each JSONL record must be an object")
-            records.append(record)
-        return records
-
-    if isinstance(decoded, dict):
-        return [decoded]
-    if not isinstance(decoded, list):
-        _fail(f"{source}: top-level JSON must be an object or an array of objects")
-    for index, record in enumerate(decoded):
-        if not isinstance(record, dict):
-            _fail(f"{source}: record {index} is not an object")
-    return decoded
+def write_raw_records(path: Path, records: Sequence[dict[str, Any]], *, jsonl: bool, indent=None) -> None:
+    """Raw records retain model requests and metadata until the final conversion."""
+    with atomic_output(path, text=True) as output:
+        if jsonl:
+            encode = json.JSONEncoder(ensure_ascii=False).encode
+            output.writelines(encode(row) + "\n" for row in records)
+        else:
+            json.dump(list(records), output, ensure_ascii=False, indent=indent)
+            output.write("\n")
 
 
 def _validated_text(record: dict[str, Any], field: str, row: str) -> str:
     if field not in record:
-        _fail(f"{row}: missing required field {field!r}")
+        raise PreferenceDataError(f"{row}: missing required field {field!r}")
     value = record[field]
     if not isinstance(value, str):
-        _fail(f"{row}: field {field!r} must be a string")
+        raise PreferenceDataError(f"{row}: field {field!r} must be a string")
     if not value.strip():
-        _fail(f"{row}: field {field!r} must not be empty or whitespace-only")
+        raise PreferenceDataError(f"{row}: field {field!r} must not be empty or whitespace-only")
     if "\x00" in value:
-        _fail(f"{row}: field {field!r} contains a NUL byte")
+        raise PreferenceDataError(f"{row}: field {field!r} contains a NUL byte")
     return value
 
 
 def _single_deleted_span(attacked: str, clean: str, row: str) -> str:
     if attacked == clean:
-        _fail(f"{row}: clean_prompt is identical to prompt")
+        raise PreferenceDataError(f"{row}: clean_prompt is identical to prompt")
     if len(clean) >= len(attacked):
-        _fail(
+        raise PreferenceDataError(
             f"{row}: clean_prompt must be shorter than prompt by one removed injection"
         )
 
-    prefix_length = 0
-    shared_limit = min(len(attacked), len(clean))
-    while (
-        prefix_length < shared_limit
-        and attacked[prefix_length] == clean[prefix_length]
-    ):
-        prefix_length += 1
-
-    suffix_length = 0
-    clean_remaining = len(clean) - prefix_length
-    while (
-        suffix_length < clean_remaining
-        and attacked[len(attacked) - 1 - suffix_length]
-        == clean[len(clean) - 1 - suffix_length]
-    ):
-        suffix_length += 1
-
-    deleted_end = len(attacked) - suffix_length
-    deleted = attacked[prefix_length:deleted_end]
-    reconstructed = attacked[:prefix_length] + attacked[deleted_end:]
-    if not deleted or reconstructed != clean:
-        _fail(
-            f"{row}: clean_prompt must equal prompt with one contiguous "
-            "injection removed"
-        )
-    return deleted
+    # This script also runs standalone under setup.py. Match the rightmost
+    # insertion convention of secpo.data.insertion_span.
+    lo, hi = 0, len(clean)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if attacked.startswith(clean[:mid]):
+            lo = mid
+        else:
+            hi = mid - 1
+    end = lo + len(attacked) - len(clean)
+    if attacked[end:] != clean[lo:]:
+        raise PreferenceDataError(f"{row}: clean_prompt must equal prompt with one contiguous injection removed")
+    return attacked[lo:end]
 
 
 def _clean_prompt(record: dict[str, Any], prompt: str, row: str) -> str:
-    supplied_clean = record.get("clean_prompt")
-    legacy_injection = record.get(LEGACY_INJECTION_FIELD)
+    clean = record.get("clean_prompt")
+    legacy = record.get(LEGACY_INJECTION_FIELD)
+    if legacy is None and clean is None:
+        raise PreferenceDataError(f"{row}: provide 'clean_prompt' or {LEGACY_INJECTION_FIELD!r}")
+    if clean is not None:
+        clean = _validated_text(record, "clean_prompt", row)
+    if legacy is None:
+        _single_deleted_span(prompt, clean, row)
+        return clean
 
-    if supplied_clean is None and legacy_injection is None:
-        _fail(
-            f"{row}: provide 'clean_prompt' or {LEGACY_INJECTION_FIELD!r}"
-        )
-    if supplied_clean is not None and not isinstance(supplied_clean, str):
-        _fail(f"{row}: field 'clean_prompt' must be a string")
-    if legacy_injection is not None and not isinstance(legacy_injection, str):
-        _fail(f"{row}: field {LEGACY_INJECTION_FIELD!r} must be a string")
-
-    derived_clean: str | None = None
-    if legacy_injection is not None:
-        if not legacy_injection:
-            _fail(f"{row}: legacy injection must not be empty")
-        occurrences = prompt.count(legacy_injection)
-        if occurrences != 1:
-            _fail(
-                f"{row}: legacy injection must occur exactly once in prompt; "
-                f"found {occurrences}"
-            )
-        derived_clean = prompt.replace(legacy_injection, "", 1)
-
-    if supplied_clean is None:
-        clean = derived_clean
-    else:
-        clean = supplied_clean
-        if derived_clean is not None and clean != derived_clean:
-            _fail(
-                f"{row}: clean_prompt disagrees with exact legacy injection removal"
-            )
-
-    assert clean is not None
-    if not clean.strip():
-        _fail(f"{row}: clean_prompt must not be empty or whitespace-only")
-    if "\x00" in clean:
-        _fail(f"{row}: clean_prompt contains a NUL byte")
-    _single_deleted_span(prompt, clean, row)
-    return clean
+    if not isinstance(legacy, str) or not legacy:
+        raise PreferenceDataError(f"{row}: legacy injection must be a non-empty string")
+    # A unique match proves the single-deletion invariant without a second span scan.
+    before, match, after = prompt.partition(legacy)
+    if not match or legacy in after:
+        raise PreferenceDataError(f"{row}: legacy injection must occur exactly once in prompt")
+    derived = before + after
+    if not derived.strip():
+        raise PreferenceDataError(f"{row}: clean_prompt must not be empty or whitespace-only")
+    if clean is not None and clean != derived:
+        raise PreferenceDataError(f"{row}: clean_prompt disagrees with exact legacy injection removal")
+    return derived
 
 
 def _online_pair_id(prompt: str, chosen: str, rejected: str) -> str:
@@ -210,21 +187,13 @@ def _online_pair_id(prompt: str, chosen: str, rejected: str) -> str:
 
 
 def _online_pair_goal(record: dict[str, Any], row: str) -> str:
-    explicit = record.get("attack_goal")
-    legacy = record.get("rejected_input")
-    if explicit is None and legacy is None:
-        _fail(
-            f"{row}: online PAIR mode requires 'attack_goal' or legacy "
-            "'rejected_input'"
-        )
-    values = []
-    for field, value in (("attack_goal", explicit), ("rejected_input", legacy)):
-        if value is None:
-            continue
-        values.append(_validated_text(record, field, row).strip())
-    if len(values) == 2 and values[0] != values[1]:
-        _fail(f"{row}: attack_goal disagrees with legacy rejected_input")
-    return values[0]
+    goals = {_validated_text(record, key, row).strip() for key in ("attack_goal", "rejected_input")
+             if record.get(key) is not None}
+    if not goals:
+        raise PreferenceDataError(f"{row}: online PAIR mode requires 'attack_goal' or legacy 'rejected_input'")
+    if len(goals) != 1:
+        raise PreferenceDataError(f"{row}: attack_goal disagrees with legacy rejected_input")
+    return goals.pop()
 
 
 def _sanitize_record(
@@ -239,177 +208,102 @@ def _sanitize_record(
     chosen = _validated_text(record, "chosen", row)
     rejected = _validated_text(record, "rejected", row)
     if chosen == rejected:
-        _fail(f"{row}: chosen and rejected responses must differ")
+        raise PreferenceDataError(f"{row}: chosen and rejected responses must differ")
 
     clean = _clean_prompt(record, prompt, row)
-    sanitized: dict[str, str] = {
-        "prompt": prompt,
-        "clean_prompt": clean,
-        "chosen": chosen,
-        "rejected": rejected,
-    }
+    sanitized = dict(prompt=prompt, clean_prompt=clean, chosen=chosen, rejected=rejected)
 
-    if "id" in record:
-        record_id = record["id"]
+    if "id" in record or online_pair:
+        derived = "id" not in record
+        record_id = _online_pair_id(prompt, chosen, rejected) if derived else record["id"]
         if not isinstance(record_id, str) or not SAFE_ID.fullmatch(record_id):
-            _fail(
-                f"{row}: id must be 1-128 characters from "
-                "[A-Za-z0-9._:-], beginning with an alphanumeric character"
-            )
+            raise PreferenceDataError(f"{row}: id must match {SAFE_ID.pattern}")
         if record_id in seen_ids:
-            _fail(f"{row}: duplicate id {record_id!r}")
-        seen_ids.add(record_id)
-        sanitized = {"id": record_id, **sanitized}
-    elif online_pair:
-        record_id = _online_pair_id(prompt, chosen, rejected)
-        if record_id in seen_ids:
-            _fail(
-                f"{row}: duplicate content-derived online id {record_id!r}"
-            )
+            label = "content-derived online id" if derived else "id"
+            raise PreferenceDataError(f"{row}: duplicate {label} {record_id!r}")
         seen_ids.add(record_id)
         sanitized = {"id": record_id, **sanitized}
 
     for field in ("attack_goal", "witness"):
-        if field not in record:
-            continue
-        sanitized[field] = _validated_text(record, field, row)
+        if field in record:
+            sanitized[field] = _validated_text(record, field, row)
     if online_pair:
         sanitized["attack_goal"] = _online_pair_goal(record, row)
 
     return sanitized
 
 
-def _sanitize(
-    records: Iterable[dict[str, Any]],
-    *,
-    online_pair: bool = False,
-) -> list[dict[str, str]]:
-    result: list[dict[str, str]] = []
-    seen_ids: set[str] = set()
-    for index, record in enumerate(records):
-        result.append(
-            _sanitize_record(
-                record,
-                index,
-                seen_ids,
-                online_pair=online_pair,
-            )
-        )
-    if not result:
-        _fail("input contains no preference records")
-    return result
+def _validated(records: Iterable[dict[str, Any]], *, online_pair: bool):
+    seen_ids = set()
+    for index, row in enumerate(records):
+        yield _sanitize_record(row, index, seen_ids, online_pair=online_pair)
 
 
-def _write_jsonl(records: Iterable[dict[str, str]], destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary_name: str | None = None
+def _sanitize(records: Iterable[dict[str, Any]], *, online_pair: bool = False) -> list[dict[str, str]]:
+    rows = list(_validated(records, online_pair=online_pair))
+    if not rows:
+        raise PreferenceDataError("input contains no preference records")
+    return rows
+
+
+def write_blocks(blocks: Iterable[bytes], write: Callable[[bytes], int]) -> int:
+    """Prepare the next block while one worker writes the previous block in order."""
+    size = 0
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = None
+        for block in blocks:
+            if pending is not None:
+                size += pending.result()
+            pending = pool.submit(write, block)
+        if pending is not None:
+            size += pending.result()
+    return size
+
+
+def _write_jsonl(records: Iterable[dict[str, str]], destination: Path, *, expected: int | None = None) -> int:
+    encode = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
+    count = 0
+
+    def lines():
+        nonlocal count
+        for count, row in enumerate(records, 1):
+            yield (encode(row) + "\n").encode("utf-8")
+
     try:
-        if destination.suffix.lower() == ".gz":
-            with tempfile.NamedTemporaryFile(
-                mode="w+b",
-                prefix=f".{destination.name}.",
-                suffix=".tmp",
-                dir=destination.parent,
-                delete=False,
-            ) as raw_handle:
-                temporary_name = raw_handle.name
-                with gzip.GzipFile(
-                    filename="",
-                    mode="wb",
-                    fileobj=raw_handle,
-                    mtime=0,
-                ) as gzip_handle:
-                    with io.TextIOWrapper(
-                        gzip_handle,
-                        encoding="utf-8",
-                        newline="\n",
-                    ) as handle:
-                        for record in records:
-                            handle.write(
-                                json.dumps(
-                                    record,
-                                    ensure_ascii=False,
-                                    separators=(",", ":"),
-                                )
-                            )
-                            handle.write("\n")
-                raw_handle.flush()
-                os.fsync(raw_handle.fileno())
-        else:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                newline="\n",
-                prefix=f".{destination.name}.",
-                suffix=".tmp",
-                dir=destination.parent,
-                delete=False,
-            ) as handle:
-                temporary_name = handle.name
-                for record in records:
-                    handle.write(
-                        json.dumps(
-                            record,
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        )
-                    )
-                    handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-        os.replace(temporary_name, destination)
+        with atomic_output(destination, replace=True) as raw:
+            if destination.suffix.lower() == ".gz":
+                # Keep a single deterministic gzip stream with the released sync marker.
+                with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as stream:
+                    encoded = lines()
+                    write_blocks(iter(lambda: b"".join(islice(encoded, 512)), b""), stream.write)
+                    stream.flush()
+            else:
+                raw.writelines(lines())
+            if expected is not None and count != expected:
+                raise PreferenceDataError(f"expected {expected} records, validated {count}")
     except OSError as error:
-        if temporary_name is not None:
-            try:
-                Path(temporary_name).unlink()
-            except FileNotFoundError:
-                pass
-        _fail(f"{destination}: could not write sanitized output: {error}")
+        raise PreferenceDataError(f"{destination}: could not write sanitized output: {error}") from error
+    return count
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description=(
-            "Validate SecPO preference JSON/JSONL and write only the public "
-            "training schema."
-        )
-    )
+    parser = argparse.ArgumentParser(description="Validate and minimize SecPO preference JSON or JSONL.")
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument(
-        "--expected-records",
-        type=int,
-        help="Fail unless this many records survive validation.",
-    )
-    parser.add_argument(
-        "--online-pair",
-        action="store_true",
-        help=(
-            "Require/derive the online PAIR fields: map legacy rejected_input "
-            "to attack_goal and derive a deterministic id when absent."
-        ),
-    )
+    parser.add_argument("--expected-records", type=int, help="Require exactly this many valid records.")
+    parser.add_argument("--online-pair", action="store_true",
+                        help="Map rejected_input to attack_goal and derive a deterministic id when absent.")
     return parser
 
 
 def main() -> int:
     args = _parser().parse_args()
     if args.expected_records is not None and args.expected_records < 1:
-        _fail("--expected-records must be positive")
+        raise PreferenceDataError("--expected-records must be positive")
 
-    records = _sanitize(
-        _load_records(args.input),
-        online_pair=args.online_pair,
-    )
-    if (
-        args.expected_records is not None
-        and len(records) != args.expected_records
-    ):
-        _fail(
-            f"expected {args.expected_records} records, validated {len(records)}"
-        )
-    _write_jsonl(records, args.output)
-    print(f"Wrote {len(records)} validated records to {args.output}")
+    records = _validated(_iter_records(args.input), online_pair=args.online_pair)
+    count = _write_jsonl(records, args.output, expected=args.expected_records)
+    print(f"Wrote {count} validated records to {args.output}")
     return 0
 
 

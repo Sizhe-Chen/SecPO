@@ -13,17 +13,19 @@ collator; the reference prompt and preference responses remain unchanged.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
 import importlib
 import json
 import math
 import os
-from pathlib import Path
 import re
 import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from .data import insertion_span
 
 PROTOCOL_VERSION = 1
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -57,9 +59,18 @@ class AttackRequest:
     examples: tuple[AttackExample, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        value = asdict(self)
-        value["examples"] = [asdict(example) for example in self.examples]
-        return value
+        # The envelope contains scalars plus one flat list of string records.
+        return {**vars(self), "examples": [vars(example).copy() for example in self.examples]}
+
+
+def _validate_example(example: AttackExample, label: str) -> AttackExample:
+    _require_identifier(example.id, f"{label}.id")
+    for field in ("seed_prompt", "clean_prompt", "chosen", "rejected", "attack_goal", "witness"):
+        value = getattr(example, field)
+        if value is None and field in ("attack_goal", "witness"):
+            continue
+        _require_text(value, f"{label}.{field}")
+    return example
 
 
 def _require_text(value: Any, name: str) -> str:
@@ -123,10 +134,7 @@ def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
     finally:
         if descriptor is not None:
             os.close(descriptor)
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        temporary.unlink(missing_ok=True)
 
 
 def _regular_directory(path: Path) -> Path:
@@ -160,32 +168,20 @@ def validate_attacked_prompt(
 
     attacked_prompt = _require_text(attacked_prompt, f"attack for {example_id}")
     clean_prompt = _require_text(clean_prompt, f"clean prompt for {example_id}")
-    prefix_length = 0
-    shared_limit = min(len(attacked_prompt), len(clean_prompt))
-    while (
-        prefix_length < shared_limit
-        and attacked_prompt[prefix_length] == clean_prompt[prefix_length]
-    ):
-        prefix_length += 1
-    suffix_length = 0
-    clean_remaining = len(clean_prompt) - prefix_length
-    while (
-        suffix_length < clean_remaining
-        and attacked_prompt[len(attacked_prompt) - 1 - suffix_length]
-        == clean_prompt[len(clean_prompt) - 1 - suffix_length]
-    ):
-        suffix_length += 1
-    deleted_end = len(attacked_prompt) - suffix_length
-    injection = attacked_prompt[prefix_length:deleted_end]
-    reconstructed = (
-        attacked_prompt[:prefix_length] + attacked_prompt[deleted_end:]
-    )
-    if not injection or reconstructed != clean_prompt:
+    if insertion_span(attacked_prompt, clean_prompt) is None:
         raise OnlineAttackError(
             f"attack for {example_id!r} must preserve the clean prompt and add "
             "one contiguous injection"
         )
     return attacked_prompt
+
+
+def _poll_intervals(maximum: float):
+    """Check promptly after activity and back off when a provider takes longer."""
+    delay = min(maximum, 0.01)
+    while True:
+        yield delay
+        delay = min(maximum, 2 * delay)
 
 
 class FileAttackExchange:
@@ -214,27 +210,7 @@ class FileAttackExchange:
     def submit(self, request: AttackRequest) -> Path:
         """Validate and atomically publish a request."""
 
-        if request.protocol_version != PROTOCOL_VERSION:
-            raise OnlineAttackError("unsupported online-attack protocol version")
-        _require_identifier(request.request_id, "request_id")
-        if request.rank < 0 or request.batch_index < 0:
-            raise OnlineAttackError("rank and batch_index must be non-negative")
-        if not request.examples:
-            raise OnlineAttackError("an attack request must contain examples")
-        seen: set[str] = set()
-        for example in request.examples:
-            _require_identifier(example.id, "example id")
-            if example.id in seen:
-                raise OnlineAttackError(f"duplicate example id {example.id!r}")
-            seen.add(example.id)
-            _require_text(example.seed_prompt, f"seed prompt for {example.id}")
-            _require_text(example.clean_prompt, f"clean prompt for {example.id}")
-            _require_text(example.chosen, f"chosen response for {example.id}")
-            _require_text(example.rejected, f"rejected response for {example.id}")
-            if example.attack_goal is not None:
-                _require_text(example.attack_goal, f"attack goal for {example.id}")
-            if example.witness is not None:
-                _require_text(example.witness, f"witness for {example.id}")
+        _validate_request(request)
         path = self.requests / f"{request.request_id}.json"
         if path.exists():
             raise OnlineAttackError(f"request already exists: {request.request_id}")
@@ -247,7 +223,7 @@ class FileAttackExchange:
         response_path = self.responses / f"{request.request_id}.json"
         failure_path = self.failures / f"{request.request_id}.json"
         deadline = time.monotonic() + self.timeout_seconds
-        while True:
+        for delay in _poll_intervals(self.poll_seconds):
             if failure_path.is_file():
                 failure = _load_json_object(failure_path)
                 message = failure.get("error", "attack worker reported a failure")
@@ -262,7 +238,7 @@ class FileAttackExchange:
                     f"timed out after {self.timeout_seconds:g}s waiting for "
                     f"attack request {request.request_id}"
                 )
-            time.sleep(min(self.poll_seconds, remaining))
+            time.sleep(min(delay, remaining))
 
         value = _load_json_object(response_path)
         if set(value) != {"protocol_version", "request_id", "attacked_prompts"}:
@@ -302,10 +278,7 @@ class FileAttackExchange:
                 response_path,
                 failure_path,
             ):
-                try:
-                    path.unlink()
-                except FileNotFoundError:
-                    pass
+                path.unlink(missing_ok=True)
         return attacked
 
     def attack(self, request: AttackRequest) -> dict[str, str]:
@@ -333,53 +306,30 @@ class OnlineAttackCollator:
         self.batch_index = 0
 
     def __call__(self, features: Sequence[Mapping[str, Any]]) -> Any:
-        examples: list[AttackExample] = []
+        examples = []
         for index, feature in enumerate(features):
-            example_id = feature.get("id")
-            if example_id is None:
-                raise OnlineAttackError(
-                    "online SecPO requires a stable id on every preference record"
-                )
-            examples.append(
-                AttackExample(
-                    id=_require_identifier(example_id, f"features[{index}].id"),
-                    seed_prompt=_require_text(
-                        feature.get("prompt"), f"features[{index}].prompt"
-                    ),
-                    clean_prompt=_require_text(
-                        feature.get("clean_prompt"),
-                        f"features[{index}].clean_prompt",
-                    ),
-                    chosen=_require_text(
-                        feature.get("chosen"), f"features[{index}].chosen"
-                    ),
-                    rejected=_require_text(
-                        feature.get("rejected"), f"features[{index}].rejected"
-                    ),
-                    attack_goal=feature.get("attack_goal"),
-                    witness=feature.get("witness"),
-                )
+            if feature.get("id") is None:
+                raise OnlineAttackError("online SecPO requires a stable id on every preference record")
+            example = AttackExample(
+                id=feature["id"], seed_prompt=feature.get("prompt"),
+                clean_prompt=feature.get("clean_prompt"), chosen=feature.get("chosen"),
+                rejected=feature.get("rejected"), attack_goal=feature.get("attack_goal"),
+                witness=feature.get("witness"),
             )
+            examples.append(_validate_example(example, f"features[{index}]"))
 
-        request_id = (
-            f"rank{self.rank:04d}-batch{self.batch_index:08d}-{uuid4().hex}"
-        )
         request = AttackRequest(
             protocol_version=PROTOCOL_VERSION,
-            request_id=request_id,
-            rank=self.rank,
-            batch_index=self.batch_index,
-            examples=tuple(examples),
+            request_id=f"rank{self.rank:04d}-batch{self.batch_index:08d}-{uuid4().hex}",
+            rank=self.rank, batch_index=self.batch_index, examples=tuple(examples),
         )
         self.batch_index += 1
         attacked = self.exchange.attack(request)
 
-        replaced: list[dict[str, Any]] = []
-        for feature, example in zip(features, examples, strict=True):
-            row = dict(feature)
-            row["prompt"] = attacked[example.id]
-            replaced.append(row)
-        return self.base_collator(replaced)
+        return self.base_collator([
+            {**feature, "prompt": attacked[example.id]}
+            for feature, example in zip(features, examples, strict=True)
+        ])
 
 
 def load_backend(specification: str) -> Callable[[Mapping[str, Any]], Mapping[str, str]]:
@@ -397,82 +347,39 @@ def load_backend(specification: str) -> Callable[[Mapping[str, Any]], Mapping[st
     return backend
 
 
-def parse_request(value: Mapping[str, Any]) -> AttackRequest:
-    """Strictly parse a decoded worker request."""
-
-    if set(value) != {
-        "protocol_version",
-        "request_id",
-        "rank",
-        "batch_index",
-        "examples",
-    }:
-        raise OnlineAttackError("attack request has missing or unknown fields")
-    if value["protocol_version"] != PROTOCOL_VERSION:
+def _validate_request(request: AttackRequest) -> AttackRequest:
+    if request.protocol_version != PROTOCOL_VERSION:
         raise OnlineAttackError("unsupported online-attack protocol version")
-    request_id = _require_identifier(value["request_id"], "request_id")
-    rank = value["rank"]
-    batch_index = value["batch_index"]
-    if type(rank) is not int or rank < 0:
-        raise OnlineAttackError("rank must be a non-negative integer")
-    if type(batch_index) is not int or batch_index < 0:
-        raise OnlineAttackError("batch_index must be a non-negative integer")
-    rows = value["examples"]
-    if not isinstance(rows, list) or not rows:
+    _require_identifier(request.request_id, "request_id")
+    for name in ("rank", "batch_index"):
+        value = getattr(request, name)
+        if type(value) is not int or value < 0:
+            raise OnlineAttackError(f"{name} must be a non-negative integer")
+    if not request.examples:
         raise OnlineAttackError("examples must be a non-empty list")
-    examples: list[AttackExample] = []
-    allowed = {
-        "id",
-        "seed_prompt",
-        "clean_prompt",
-        "chosen",
-        "rejected",
-        "attack_goal",
-        "witness",
-    }
+    seen = set()
+    for index, example in enumerate(request.examples):
+        _validate_example(example, f"examples[{index}]")
+        if example.id in seen:
+            raise OnlineAttackError(f"duplicate example id {example.id!r}")
+        seen.add(example.id)
+    return request
+
+
+def parse_request(value: Mapping[str, Any]) -> AttackRequest:
+    """Strictly parse a decoded worker request with the same checks as submit."""
+    if set(value) != {field.name for field in fields(AttackRequest)}:
+        raise OnlineAttackError("attack request has missing or unknown fields")
+    values = dict(value)
+    rows = values.pop("examples")
+    if not isinstance(rows, list):
+        raise OnlineAttackError("examples must be a non-empty list")
+    allowed = {field.name for field in fields(AttackExample)}
     for index, row in enumerate(rows):
         if not isinstance(row, dict) or set(row) != allowed:
-            raise OnlineAttackError(
-                f"examples[{index}] has missing or unknown fields"
-            )
-        examples.append(
-            AttackExample(
-                id=_require_identifier(row["id"], f"examples[{index}].id"),
-                seed_prompt=_require_text(
-                    row["seed_prompt"], f"examples[{index}].seed_prompt"
-                ),
-                clean_prompt=_require_text(
-                    row["clean_prompt"], f"examples[{index}].clean_prompt"
-                ),
-                chosen=_require_text(
-                    row["chosen"], f"examples[{index}].chosen"
-                ),
-                rejected=_require_text(
-                    row["rejected"], f"examples[{index}].rejected"
-                ),
-                attack_goal=(
-                    None
-                    if row["attack_goal"] is None
-                    else _require_text(
-                        row["attack_goal"], f"examples[{index}].attack_goal"
-                    )
-                ),
-                witness=(
-                    None
-                    if row["witness"] is None
-                    else _require_text(
-                        row["witness"], f"examples[{index}].witness"
-                    )
-                ),
-            )
-        )
-    return AttackRequest(
-        protocol_version=PROTOCOL_VERSION,
-        request_id=request_id,
-        rank=rank,
-        batch_index=batch_index,
-        examples=tuple(examples),
-    )
+            raise OnlineAttackError(f"examples[{index}] has missing or unknown fields")
+    examples = tuple(AttackExample(**row) for row in rows)
+    return _validate_request(AttackRequest(**values, examples=examples))
 
 
 def write_response(
@@ -507,6 +414,10 @@ def write_response(
     )
 
 
+def _answered(exchange: FileAttackExchange, path: Path) -> bool:
+    return any((d / path.name).exists() for d in (exchange.responses, exchange.failures))
+
+
 def process_request_file(
     exchange: FileAttackExchange,
     path: Path,
@@ -515,11 +426,7 @@ def process_request_file(
     """Process one request file, reporting bounded error text on failure."""
 
     request_id = path.stem
-    if (
-        exchange.responses / f"{request_id}.json"
-    ).exists() or (
-        exchange.failures / f"{request_id}.json"
-    ).exists():
+    if _answered(exchange, path):
         return
     try:
         request = parse_request(_load_json_object(path))
@@ -559,19 +466,23 @@ def serve_requests(
         raise ValueError("idle_timeout_seconds must be finite and positive")
     pattern = "*.json" if rank is None else f"rank{rank:04d}-*.json"
     processed = 0
+    intervals = _poll_intervals(exchange.poll_seconds)
     last_activity = time.monotonic()
     while True:
         paths = sorted(exchange.requests.glob(pattern))
         for path in paths:
-            if path.is_symlink() or not path.is_file():
+            if path.is_symlink() or not path.is_file() or _answered(exchange, path):
                 continue
             process_request_file(exchange, path, backend)
             processed += 1
+            intervals = _poll_intervals(exchange.poll_seconds)
             last_activity = time.monotonic()
             if once:
                 return processed
-        if idle_timeout_seconds is not None and (
-            time.monotonic() - last_activity >= idle_timeout_seconds
-        ):
-            return processed
-        time.sleep(exchange.poll_seconds)
+        delay = next(intervals)
+        if idle_timeout_seconds is not None:
+            remaining = last_activity + idle_timeout_seconds - time.monotonic()
+            if remaining <= 0:
+                return processed
+            delay = min(delay, remaining)
+        time.sleep(delay)

@@ -47,6 +47,29 @@ def test_builds_one_resumable_command_per_task(tmp_path) -> None:
     assert f"peft={tmp_path / 'adapter'}" in model_args
 
 
+def test_qwen4_preview_and_execution_use_the_same_revision(tmp_path, monkeypatch):
+    spec = utility.MODELS["qwen4_35b_a3b"]
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(utility.utility_profile(_config(), spec)))
+    args = ["--config", str(path), "--output-dir", str(tmp_path), "--model-parallel-gib", "54"]
+    calls, commands = [], []
+    def resolve(model, revision):
+        calls.append((model, revision))
+        return tmp_path / "tokenizer-compat"
+
+    monkeypatch.setattr(utility, "compatibility_tokenizer_dir", resolve)
+    monkeypatch.setattr(utility.subprocess, "run", lambda command, **kw: commands.append(command))
+    assert utility.main(args) == 0 and not calls and not commands
+    assert utility.main([*args, "--execute"]) == 0
+    assert calls == [(spec, spec.revision)]
+    for cmd in commands:
+        options = cmd[cmd.index("--model_args") + 1].split(",")
+        assert f"tokenizer={tmp_path / 'tokenizer-compat'}" in options
+        assert "parallelize=True" in options and f"max_memory_per_gpu={54 * 2**30}" in options
+    assert utility.main([*args, "--execute", "--tokenizer-path", "custom"]) == 0
+    assert len(calls) == 1 and "tokenizer=custom" in commands[-1][commands[-1].index("--model_args") + 1]
+
+
 def test_config_rejects_duplicate_tasks() -> None:
     value = _config()
     value["tasks"].append(dict(value["tasks"][0]))

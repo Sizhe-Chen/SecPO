@@ -15,6 +15,7 @@ import torch.nn.functional as F
 
 from .constants import IGNORE_INDEX
 
+_SOFTMAX_ELEMENTS = 1 << 26  # 256 MiB at float32
 
 
 @dataclass(frozen=True)
@@ -62,27 +63,42 @@ def sequence_logps(
     if not logits.is_floating_point():
         raise TypeError("logits must be a floating-point tensor")
 
-    shifted_logits = logits[:, :-1, :]
-    shifted_labels = labels[:, 1:].to(device=logits.device)
-    response_mask = shifted_labels.ne(ignore_index)
-    response_lengths = response_mask.sum(dim=-1)
-    if torch.any(response_lengths == 0):
-        bad_rows = torch.nonzero(response_lengths == 0, as_tuple=False)
-        bad_rows = bad_rows.flatten().tolist()
-        raise ValueError(f"each sequence must contain a scored token; empty rows: {bad_rows}")
+    batch, positions, ids = _response_indices(labels, ignore_index, logits.size(-1))
+    selected = logits[batch, positions]
+    return _sum_response(selected, ids, batch, positions, labels.shape)
 
-    safe_labels = shifted_labels.masked_fill(~response_mask, 0)
-    if torch.any(safe_labels[response_mask] < 0) or torch.any(
-        safe_labels[response_mask] >= shifted_logits.shape[-1]
-    ):
+
+def _response_indices(labels, ignore_index, vocabulary):
+    # One small host transfer replaces several synchronizations for CUDA
+    # nonzero, boolean indexing and bounds checks on every forward.
+    targets = labels[:, 1:].cpu()
+    mask = targets.ne(ignore_index)
+    empty = ~mask.any(dim=1)
+    if empty.any():
+        rows = empty.nonzero().flatten().tolist()
+        raise ValueError(f"each sequence must contain a scored token; empty rows: {rows}")
+    batch, positions = mask.nonzero(as_tuple=True)
+    ids = targets[batch, positions]
+    if ((ids < 0) | (ids >= vocabulary)).any():
         raise ValueError("labels contain a token id outside the logits vocabulary")
+    return batch, positions, ids
 
-    token_logps = F.log_softmax(shifted_logits, dim=-1).gather(
-        dim=-1,
-        index=safe_labels.unsqueeze(-1),
-    )
-    token_logps = token_logps.squeeze(-1)
-    return token_logps.masked_fill(~response_mask, 0.0).sum(dim=-1)
+
+def _sum_response(logits, ids, batch, positions, shape):
+    """Preserve the original sequence reduction order without a dense softmax."""
+    targets = ids[:, None].to(logits.device, non_blocking=True)
+    # Bound temporary vocabulary-sized tensors. Each token still uses the
+    # same log_softmax, and sequence summation occurs only after concatenation.
+    if logits.numel() > _SOFTMAX_ELEMENTS:
+        scores = torch.cat([
+            F.log_softmax(chunk, dim=-1).gather(1, target)
+            for chunk, target in zip(logits.split(256), targets.split(256), strict=True)
+        ])
+    else:
+        scores = F.log_softmax(logits, dim=-1).gather(1, targets)
+    per_token = scores.new_zeros((shape[0], shape[1] - 1))
+    per_token[batch, positions] = scores.flatten()
+    return per_token.sum(dim=1)
 
 
 def secpo_loss(
@@ -100,12 +116,7 @@ def secpo_loss(
     and dtypes otherwise remain under the caller's control.
     """
 
-    tensors = (
-        policy_chosen_logps,
-        policy_rejected_logps,
-        reference_chosen_logps,
-        reference_rejected_logps,
-    )
+    tensors = (policy_chosen_logps, policy_rejected_logps, reference_chosen_logps, reference_rejected_logps)
     if any(not isinstance(value, torch.Tensor) for value in tensors):
         raise TypeError("all log-probability arguments must be torch tensors")
     shape = policy_chosen_logps.shape
@@ -114,33 +125,18 @@ def secpo_loss(
             "all log-probability tensors must have the same shape; got "
             + ", ".join(str(tuple(value.shape)) for value in tensors)
         )
-    if policy_chosen_logps.ndim != 1:
-        raise ValueError(
-            "log-probability tensors must have shape [batch], got "
-            f"{tuple(policy_chosen_logps.shape)}"
-        )
+    if len(shape) != 1:
+        raise ValueError(f"log-probability tensors must have shape [batch], got {tuple(shape)}")
     if not math.isfinite(beta) or beta <= 0:
         raise ValueError(f"beta must be finite and positive, got {beta!r}")
 
-    device = policy_chosen_logps.device
-    policy_rejected_logps = policy_rejected_logps.to(device)
-    reference_chosen_logps = reference_chosen_logps.to(device)
-    reference_rejected_logps = reference_rejected_logps.to(device)
-
-    policy_logratios = policy_chosen_logps - policy_rejected_logps
-    reference_logratios = reference_chosen_logps - reference_rejected_logps
-    preference_logits = policy_logratios - reference_logratios
-    losses = -F.logsigmoid(beta * preference_logits)
-
-    chosen_rewards = beta * (
-        policy_chosen_logps - reference_chosen_logps
-    ).detach()
-    rejected_rewards = beta * (
-        policy_rejected_logps - reference_rejected_logps
-    ).detach()
+    chosen, rejected, ref_chosen, ref_rejected = (
+        tensor.to(policy_chosen_logps.device) for tensor in tensors
+    )
+    logits = (chosen - rejected) - (ref_chosen - ref_rejected)
     return SecPOLossOutput(
-        losses=losses,
-        chosen_rewards=chosen_rewards,
-        rejected_rewards=rejected_rewards,
-        logits=preference_logits,
+        losses=-F.logsigmoid(beta * logits),
+        chosen_rewards=beta * (chosen - ref_chosen).detach(),
+        rejected_rewards=beta * (rejected - ref_rejected).detach(),
+        logits=logits,
     )

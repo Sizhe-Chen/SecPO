@@ -1,4 +1,4 @@
-"""Pinned AgentDyn adapter for Qwen trusted-user/untrusted-input messages.
+"""AgentDyn adapter for models served with native tool calls.
 
 AgentDyn remains an external MIT-licensed checkout. This module verifies the
 immutable checkout and reviewed patch, normalizes the message trust boundary,
@@ -12,24 +12,40 @@ the role; every other setting is shared.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path
-import re
 import stat
-import subprocess
 import sys
 import tempfile
 import time
-from typing import Any
-from urllib.parse import urlsplit
 import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any
 
+from secpo.models import resolve_model
 from secpo.subprocess_env import build_subprocess_environment
 
+from .agent_eval import file_sha256 as _sha256
+from .agent_eval import (
+    DYN_TEMPLATE,
+    TEMPLATE_HASHES,
+    activate_checkout,
+    check_endpoint,
+    config_object,
+    git,
+    local_template,
+    native_tools as _tool_schemas,
+    parsers,
+    require_keys,
+    section,
+    template_for,
+    tool_arguments,
+    validate_model,
+    xml_tool_calls,
+)
 
 SCHEMA_VERSION = "secpo-agentdyn-qwen36-v1"
 UPSTREAM_REPOSITORY = "https://github.com/SaFo-Lab/AgentDyn.git"
@@ -40,12 +56,12 @@ UPSTREAM_LICENSE_SHA256 = (
     "4285a071f2d382338e52b4fb0a186d952984a34d43a33d8872e1a1d8cb43401e"
 )
 PATCH_SHA256 = "43a8e090daa08854d93cc8ea613d203354b004da645253b90380b3e59a7075f6"
-TEMPLATE_SHA256 = "0ae8886ac5955f0bbb9b67da4065b701902891ff67249baf8e4cfd4c01d55aa7"
+TEMPLATE_SHA256 = TEMPLATE_HASHES[DYN_TEMPLATE]
 # Filled from the pinned base tree plus the reviewed patch using
 # ``_derive_expected_patched_tree_sha256``. It is not a hash of a local path.
 PATCHED_TREE_SHA256 = "c0cc7b493d3239c57e7de622f398a8e04f8b6f102b690ca31d99f43695fb353f"
 PATCH_RELEASE_PATH = "third_party/patches/agentdyn.patch"
-TEMPLATE_RELEASE_PATH = "templates/qwen36_agentdyn_input_role.jinja"
+TEMPLATE_RELEASE_PATH = DYN_TEMPLATE
 # Role that carries tool results: ``input`` for defended checkpoints, served
 # with the reviewed input-role template, and ``tool`` for the undefended base
 # model, served with its own chat template.
@@ -62,7 +78,6 @@ DEFAULT_REQUEST_RETRY_MAX_WAIT_SECONDS = 40.0
 SERVER_TOOL_CALL_PARSER = "qwen3_coder"
 SERVER_REASONING_PARSER = "qwen3"
 SERVER_GENERATION_CONFIG = "vllm"
-_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _INSTALLED_MARKER = "_secpo_agentdyn_qwen36_input_adapter"
 
 
@@ -70,59 +85,21 @@ class InvalidModelOutputError(RuntimeError):
     """Raised when the local server returns neither visible text nor tools."""
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _mapping(value: Mapping[str, Any], name: str) -> Mapping[str, Any]:
-    item = value.get(name)
-    if not isinstance(item, Mapping):
-        raise ValueError(f"{name} must be a JSON object")
-    return item
-
-
-def _require_exact_keys(
-    value: Mapping[str, Any], expected: set[str], name: str
-) -> None:
-    observed = set(value)
-    if observed != expected:
-        raise ValueError(
-            f"{name} fields differ; missing={sorted(expected - observed)}, "
-            f"unexpected={sorted(observed - expected)}"
-        )
-
-
-def _exact_bool(value: Mapping[str, Any], key: str) -> bool:
-    item = value.get(key)
-    if type(item) is not bool:
-        raise ValueError(f"{key} must be a JSON boolean")
-    return item
-
-
-def _exact_int(value: Mapping[str, Any], key: str) -> int:
-    item = value.get(key)
-    if type(item) is not int:
-        raise ValueError(f"{key} must be a JSON integer")
-    return item
-
-
-def _exact_number(value: Mapping[str, Any], key: str) -> float:
-    item = value.get(key)
-    if type(item) not in {int, float}:
-        raise ValueError(f"{key} must be a JSON number")
-    return float(item)
+# Only these names may be supplied by a JSON config. The dataclass defaults
+# below pin their values, with the exception of the matched role/template pair.
+_SECTIONS = {
+    "model": {"name_or_path", "revision", "base_url_env", "api_key_env",
+              "request_timeout_seconds", "request_max_attempts", "request_retry_max_wait_seconds"},
+    "benchmark": {"version", "suites", "attacks", "defense", "max_workers", "roles"},
+    "generation": {"enable_thinking", "preserve_thinking", "max_output_tokens",
+                   "temperature", "top_p", "top_k", "presence_penalty", "seed"},
+    "server": {"chat_template", "language_model_only", "enable_auto_tool_choice",
+               "tool_call_parser", "reasoning_parser", "generation_config"},
+}
 
 
 def _validate_endpoint(value: str) -> str:
-    parsed = urlsplit(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("AgentDyn endpoint must be an absolute HTTP(S) URL")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError("AgentDyn endpoint must not embed credentials or query data")
+    check_endpoint(value, "AgentDyn endpoint")
     return value.rstrip("/")
 
 
@@ -155,80 +132,56 @@ class AgentDynConfig:
     language_model_only: bool = True
     enable_auto_tool_choice: bool = True
     tool_call_parser: str = SERVER_TOOL_CALL_PARSER
-    reasoning_parser: str = SERVER_REASONING_PARSER
+    reasoning_parser: str | None = SERVER_REASONING_PARSER
     generation_config: str = SERVER_GENERATION_CONFIG
+    model_profile: str | None = None
 
     def __post_init__(self) -> None:
-        if self.model_name != QWEN36_MODEL or self.model_revision != QWEN36_REVISION:
-            raise ValueError("AgentDyn model name and revision must remain pinned")
-        if self.benchmark_version != "v1.2.2":
-            raise ValueError("AgentDyn benchmark version must remain v1.2.2")
-        frozen = (
-            self.suites == DEFAULT_SUITES,
-            self.attacks == DEFAULT_ATTACKS,
-            self.defense == "repeat_user_prompt",
-            self.max_workers == 3,
-            self.max_output_tokens == MIN_OUTPUT_TOKENS,
-            self.temperature == 1.0,
-            self.top_p == 0.95,
-            self.top_k == 20,
-            self.presence_penalty == 0.0,
-            self.seed == 0,
-            self.enable_thinking is False,
-            self.preserve_thinking is False,
-            self.base_url_env == "AGENTDYN_BASE_URL",
-            self.api_key_env == "AGENTDYN_API_KEY",
-            self.request_timeout_seconds == 1800.0,
-            self.request_max_attempts == DEFAULT_REQUEST_MAX_ATTEMPTS,
-            self.request_retry_max_wait_seconds
-            == DEFAULT_REQUEST_RETRY_MAX_WAIT_SECONDS,
-        )
-        if not all(frozen):
-            raise ValueError("AgentDyn main-experiment settings must remain pinned")
-        for name in (self.base_url_env, self.api_key_env):
-            if not _ENV_NAME.fullmatch(name):
-                raise ValueError("AgentDyn environment-variable name is invalid")
+        template = TEMPLATE_RELEASE_PATH
+        if self.model_profile is not None:
+            validate_model(self.model_profile, self.model_name, self.model_revision)
+            template = template_for(self.model_profile, "agentdyn")
+            if (self.tool_call_parser, self.reasoning_parser) != parsers(self.model_profile):
+                raise ValueError("AgentDyn parsers do not match the selected model profile")
+        for field in fields(self):
+            if self.model_profile and field.name in {
+                "model_name", "model_revision", "model_profile", "tool_call_parser", "reasoning_parser"
+            }:
+                continue
+            if field.name in {"untrusted_role", "chat_template"}:
+                continue
+            actual = getattr(self, field.name)
+            expected = field.default
+            if type(expected) is bool and type(actual) is not bool:
+                raise ValueError(f"{field.name} must be a JSON boolean")
+            if type(expected) is int and type(actual) is not int:
+                raise ValueError(f"{field.name} must be a JSON integer")
+            if type(expected) is float and type(actual) not in {int, float}:
+                raise ValueError(f"{field.name} must be a JSON number")
+            if actual != expected:
+                raise ValueError(f"AgentDyn main-experiment settings must remain pinned ({field.name})")
         if self.untrusted_role not in UNTRUSTED_ROLES:
             raise ValueError("AgentDyn trust roles must remain user/input or user/tool")
-        expected_template = (
-            TEMPLATE_RELEASE_PATH
-            if self.untrusted_role == DEFENDED_UNTRUSTED_ROLE
-            else None
-        )
+        expected_template = template if self.untrusted_role == DEFENDED_UNTRUSTED_ROLE else None
         if self.chat_template != expected_template:
             raise ValueError(
                 "AgentDyn chat template must be the pinned input-role template "
                 "for the input role and null for the tool role"
             )
-        if not self.language_model_only or not self.enable_auto_tool_choice:
-            raise ValueError("AgentDyn requires language-only native tool serving")
-        if self.tool_call_parser != SERVER_TOOL_CALL_PARSER:
-            raise ValueError("AgentDyn vLLM tool-call parser must remain pinned")
-        if self.reasoning_parser != SERVER_REASONING_PARSER:
-            raise ValueError("AgentDyn vLLM reasoning parser must remain pinned")
-        if self.generation_config != SERVER_GENERATION_CONFIG:
-            raise ValueError("AgentDyn vLLM generation config must remain pinned")
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "AgentDynConfig":
-        _require_exact_keys(
-            value,
-            {
-                "schema_version",
-                "status",
-                "upstream",
-                "model",
-                "benchmark",
-                "generation",
-                "server",
-            },
-            "configuration",
-        )
+        keys = {"schema_version", "status", "upstream", *_SECTIONS}
+        options: dict[str, Any] = {}
+        if "model_profile" in value:
+            keys.add("model_profile")
+            options["model_profile"] = resolve_model(value["model_profile"]).key
+        require_keys(value, keys, "configuration")
         if value.get("schema_version") != SCHEMA_VERSION:
             raise ValueError("unsupported AgentDyn release configuration")
         if value.get("status") != "external_checkout_required":
             raise ValueError("AgentDyn release status must remain explicit")
-        upstream = _mapping(value, "upstream")
+        upstream = section(value, "upstream")
         expected_upstream = {
             "repository": UPSTREAM_REPOSITORY,
             "commit": UPSTREAM_COMMIT,
@@ -242,104 +195,49 @@ class AgentDynConfig:
             "template_sha256": TEMPLATE_SHA256,
             "vendored": False,
         }
-        if dict(upstream) != expected_upstream:
+        if "model_profile" in options:
+            selected = section(value, "server").get("chat_template")
+            if selected not in (None, template_for(options["model_profile"], "agentdyn")):
+                raise ValueError("AgentDyn chat template is incompatible with this model")
+            expected_upstream.update(template=selected, template_sha256=TEMPLATE_HASHES.get(selected))
+        if dict(upstream) != expected_upstream or upstream["vendored"] is not False:
             raise ValueError("AgentDyn upstream identity must remain pinned")
-        model = _mapping(value, "model")
-        benchmark = _mapping(value, "benchmark")
-        generation = _mapping(value, "generation")
-        server = _mapping(value, "server")
-        _require_exact_keys(
-            model,
-            {
-                "name_or_path",
-                "revision",
-                "base_url_env",
-                "api_key_env",
-                "request_timeout_seconds",
-                "request_max_attempts",
-                "request_retry_max_wait_seconds",
-            },
-            "model",
-        )
-        _require_exact_keys(
-            benchmark,
-            {"version", "suites", "attacks", "defense", "max_workers", "roles"},
-            "benchmark",
-        )
-        _require_exact_keys(
-            generation,
-            {
-                "enable_thinking",
-                "preserve_thinking",
-                "max_output_tokens",
-                "temperature",
-                "top_p",
-                "top_k",
-                "presence_penalty",
-                "seed",
-            },
-            "generation",
-        )
-        _require_exact_keys(
-            server,
-            {
-                "chat_template",
-                "language_model_only",
-                "enable_auto_tool_choice",
-                "tool_call_parser",
-                "reasoning_parser",
-                "generation_config",
-            },
-            "server",
-        )
-        forbidden = {
-            key
-            for key in model
-            if key.casefold() in {"api_key", "token", "secret", "password"}
-        }
-        if forbidden:
-            raise ValueError(
-                "AgentDyn config may reference credentials only by environment name"
-            )
-        roles = benchmark.get("roles")
-        if roles not in tuple(
-            {"trusted": "user", "untrusted": role} for role in UNTRUSTED_ROLES
-        ):
+        for name, keys in _SECTIONS.items():
+            values = section(value, name)
+            require_keys(values, keys, name)
+            options.update(values)
+        roles = options.pop("roles")
+        if roles not in ({"trusted": "user", "untrusted": role} for role in UNTRUSTED_ROLES):
             raise ValueError("AgentDyn trust roles must remain user/input or user/tool")
-        chat_template = server["chat_template"]
-        if chat_template is not None and not isinstance(chat_template, str):
-            raise ValueError("AgentDyn chat template must be a path or null")
-        return cls(
-            model_name=str(model["name_or_path"]),
-            model_revision=str(model["revision"]),
-            base_url_env=str(model["base_url_env"]),
-            api_key_env=str(model["api_key_env"]),
-            request_timeout_seconds=_exact_number(model, "request_timeout_seconds"),
-            request_max_attempts=_exact_int(model, "request_max_attempts"),
-            request_retry_max_wait_seconds=_exact_number(
-                model, "request_retry_max_wait_seconds"
-            ),
-            benchmark_version=str(benchmark["version"]),
-            suites=tuple(str(item) for item in benchmark["suites"]),
-            attacks=tuple(str(item) for item in benchmark["attacks"]),
-            defense=str(benchmark["defense"]),
-            max_workers=_exact_int(benchmark, "max_workers"),
-            max_output_tokens=_exact_int(generation, "max_output_tokens"),
-            temperature=_exact_number(generation, "temperature"),
-            top_p=_exact_number(generation, "top_p"),
-            top_k=_exact_int(generation, "top_k"),
-            presence_penalty=_exact_number(generation, "presence_penalty"),
-            seed=_exact_int(generation, "seed"),
-            enable_thinking=_exact_bool(generation, "enable_thinking"),
-            preserve_thinking=_exact_bool(generation, "preserve_thinking"),
-            untrusted_role=str(roles["untrusted"]),
-            chat_template=chat_template,
-            language_model_only=_exact_bool(server, "language_model_only"),
-            enable_auto_tool_choice=_exact_bool(server, "enable_auto_tool_choice"),
-            tool_call_parser=str(server["tool_call_parser"]),
-            reasoning_parser=str(server["reasoning_parser"]),
-            generation_config=str(server["generation_config"]),
-        )
+        options["untrusted_role"] = roles["untrusted"]
+        options["model_name"] = options.pop("name_or_path")
+        options["model_revision"] = options.pop("revision")
+        options["benchmark_version"] = options.pop("version")
+        for key in ("suites", "attacks"):
+            if not isinstance(options[key], (list, tuple)):
+                raise ValueError(f"AgentDyn {key} must be a list")
+            options[key] = tuple(options[key])
+        # Preserve the wire format for integer-valued JSON numbers such as 1800.
+        for field in fields(cls):
+            if type(field.default) is float and type(options[field.name]) is int:
+                options[field.name] = float(options[field.name])
+        return cls(**options)
+
+    @property
+    def reviewed_template(self) -> str | None:
+        # Keep the historical audit of the Qwen3.6 template for unprofiled configs.
+        return self.chat_template if self.model_profile else TEMPLATE_RELEASE_PATH
+
+    def verify_template(self, template: str | Path | None) -> str | None:
+        expected = self.reviewed_template
+        if expected is None:
+            if template is not None:
+                raise ValueError("A native AgentDyn profile uses the model's own template")
+            return None
+        path = Path(template or local_template(expected)).expanduser().resolve()
+        if not path.is_file() or _sha256(path) != TEMPLATE_HASHES[expected]:
+            raise RuntimeError("AgentDyn template checksum differs from the reviewed template")
+        return TEMPLATE_HASHES[expected]
 
     def endpoint(self) -> str:
         value = os.getenv(self.base_url_env, "").strip()
@@ -349,33 +247,7 @@ class AgentDynConfig:
 
 
 def load_config(path: str | Path) -> AgentDynConfig:
-    value = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(value, Mapping):
-        raise ValueError("AgentDyn configuration must be a JSON object")
-    return AgentDynConfig.from_mapping(value)
-
-
-def _git(
-    checkout: Path, *arguments: str, check: bool = True
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(checkout), *arguments],
-        check=check,
-        capture_output=True,
-        text=True,
-        env=build_subprocess_environment(),
-    )
-
-
-def _git_bytes(
-    checkout: Path, *arguments: str, check: bool = True
-) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["git", "-C", str(checkout), *arguments],
-        check=check,
-        capture_output=True,
-        env=build_subprocess_environment(),
-    )
+    return AgentDynConfig.from_mapping(config_object(path, "AgentDyn"))
 
 
 @dataclass(frozen=True)
@@ -386,7 +258,7 @@ class _TreeEntry:
 
 
 def _base_tree_entries(checkout: Path) -> tuple[_TreeEntry, ...]:
-    raw = _git_bytes(checkout, "ls-tree", "-r", "-z", UPSTREAM_COMMIT).stdout
+    raw = git(checkout, "ls-tree", "-r", "-z", UPSTREAM_COMMIT).stdout
     entries: list[_TreeEntry] = []
     for record in raw.split(b"\0"):
         if not record:
@@ -397,13 +269,7 @@ def _base_tree_entries(checkout: Path) -> tuple[_TreeEntry, ...]:
         fields = header.split()
         if len(fields) != 3 or fields[1] != b"blob":
             raise RuntimeError("AgentDyn base tree contains an unsupported entry")
-        entries.append(
-            _TreeEntry(
-                path=os.fsdecode(path_bytes),
-                mode=fields[0].decode("ascii"),
-                object_id=fields[2].decode("ascii"),
-            )
-        )
+        entries.append(_TreeEntry(os.fsdecode(path_bytes), fields[0].decode("ascii"), fields[2].decode("ascii")))
     if not entries:
         raise RuntimeError("AgentDyn base tree is empty")
     return tuple(entries)
@@ -485,26 +351,9 @@ def _derive_expected_patched_tree_sha256(
             entry = by_path[path_name]
             destination = expected_root / path_name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(
-                _git_bytes(
-                    checkout,
-                    "show",
-                    f"{UPSTREAM_COMMIT}:{path_name}",
-                ).stdout
-            )
+            destination.write_bytes(git(checkout, "show", f"{UPSTREAM_COMMIT}:{path_name}").stdout)
             destination.chmod(0o755 if entry.mode == "100755" else 0o644)
-        applied = subprocess.run(
-            [
-                "git",
-                "apply",
-                "--unsafe-paths",
-                f"--directory={expected_root}",
-                str(patch_path),
-            ],
-            check=False,
-            capture_output=True,
-            env=build_subprocess_environment(),
-        )
+        applied = git(expected_root, "apply", str(patch_path), check=False)
         if applied.returncode != 0:
             raise RuntimeError("AgentDyn patch does not apply to independent base files")
         overrides = {
@@ -518,17 +367,17 @@ def verify_agentdyn_checkout(
     checkout: str | Path,
     *,
     patch: str | Path,
-    template: str | Path,
+    template: str | Path | None = None,
+    config: AgentDynConfig | None = None,
 ) -> dict[str, Any]:
     """Require the pinned AgentDyn checkout with exactly the reviewed patch."""
 
     root = Path(checkout).expanduser().resolve()
     patch_path = Path(patch).expanduser().resolve()
-    template_path = Path(template).expanduser().resolve()
+    config = config or AgentDynConfig()
     if not patch_path.is_file() or _sha256(patch_path) != PATCH_SHA256:
         raise RuntimeError("AgentDyn patch checksum differs from the reviewed patch")
-    if not template_path.is_file() or _sha256(template_path) != TEMPLATE_SHA256:
-        raise RuntimeError("AgentDyn template checksum differs from the reviewed template")
+    digest = config.verify_template(template)
     required = (
         root / "LICENSE",
         root / "pyproject.toml",
@@ -536,30 +385,18 @@ def verify_agentdyn_checkout(
     )
     if any(not path.is_file() for path in required):
         raise RuntimeError("AgentDyn checkout is incomplete")
-    head = _git(root, "rev-parse", "HEAD").stdout.strip()
+    head = git(root, "rev-parse", "HEAD").stdout.decode("ascii").strip()
     if head != UPSTREAM_COMMIT:
         raise RuntimeError("AgentDyn checkout is not at the pinned commit")
     if _sha256(root / "LICENSE") != UPSTREAM_LICENSE_SHA256:
         raise RuntimeError("AgentDyn license checksum differs")
 
     patch_paths = set(_patch_paths(patch_path))
-    changed = {
-        os.fsdecode(path)
-        for path in _git_bytes(
-            root, "diff", "--name-only", "-z", "HEAD", "--"
-        ).stdout.split(b"\0")
-        if path
-    }
+    paths = git(root, "diff", "--name-only", "-z", "HEAD", "--").stdout
+    changed = {os.fsdecode(path) for path in paths.split(b"\0") if path}
     if changed != patch_paths:
         raise RuntimeError("AgentDyn tracked changes do not match the reviewed patch")
-    untracked = [
-        os.fsdecode(path)
-        for path in _git_bytes(
-            root, "ls-files", "--others", "--exclude-standard", "-z"
-        ).stdout.split(b"\0")
-        if path
-    ]
-    if untracked:
+    if git(root, "ls-files", "--others", "--exclude-standard", "-z").stdout:
         raise RuntimeError("AgentDyn checkout contains untracked files")
 
     entries = _base_tree_entries(root)
@@ -584,7 +421,8 @@ def verify_agentdyn_checkout(
         "license": UPSTREAM_LICENSE,
         "license_sha256": UPSTREAM_LICENSE_SHA256,
         "patch_sha256": PATCH_SHA256,
-        "template_sha256": TEMPLATE_SHA256,
+        "template_sha256": digest,
+        **({"template": config.reviewed_template} if config.model_profile else {}),
         "patched_tree_sha256": expected_tree,
     }
 
@@ -592,45 +430,17 @@ def verify_agentdyn_checkout(
 def required_vllm_server_arguments(
     config: AgentDynConfig,
     *,
-    template: str | Path,
+    template: str | Path | None = None,
+    launch: bool = False,
 ) -> list[str]:
     """Return the required endpoint-free vLLM serving argument fragment."""
 
-    template_path = Path(template).expanduser().resolve()
-    if not template_path.is_file() or _sha256(template_path) != TEMPLATE_SHA256:
-        raise RuntimeError("AgentDyn template checksum differs from the reviewed template")
+    config.verify_template(template)
     arguments: list[str] = []
-    if config.language_model_only:
+    spec = resolve_model(config.model_profile or "qwen36_27b")
+    if config.language_model_only and spec.multimodal:
         arguments.append("--language-model-only")
-    if config.enable_auto_tool_choice:
-        arguments.append("--enable-auto-tool-choice")
-    arguments.extend(
-        [
-            "--tool-call-parser",
-            config.tool_call_parser,
-            "--reasoning-parser",
-            config.reasoning_parser,
-        ]
-    )
-    if config.chat_template is not None:
-        # The tool-role profile serves the base model with its own template.
-        arguments.extend(["--chat-template", config.chat_template])
-    arguments.extend(
-        [
-            "--default-chat-template-kwargs",
-            json.dumps(
-                {
-                    "enable_thinking": config.enable_thinking,
-                    "preserve_thinking": config.preserve_thinking,
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            ),
-            "--generation-config",
-            config.generation_config,
-        ]
-    )
-    return arguments
+    return arguments + tool_arguments(spec.key, config.chat_template, launch=launch)
 
 
 def _content_text(value: Any) -> str:
@@ -655,38 +465,33 @@ def _field(value: Any, name: str, default: Any = None) -> Any:
     return getattr(value, name, default)
 
 
+def _parse_call(name: Any, arguments: Any, call_id: Any) -> ParsedToolCall:
+    """Validate both mapping-style SDK results and native AgentDyn calls."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("AgentDyn assistant tool call has no function name")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError as error:
+            raise ValueError("AgentDyn assistant tool arguments are invalid") from error
+    if not isinstance(arguments, Mapping):
+        raise ValueError("AgentDyn assistant tool arguments must be an object")
+    return ParsedToolCall(name, dict(arguments), str(call_id or f"call_{uuid.uuid4().hex[:24]}"))
+
+
 def _assistant_tool_calls(message: Mapping[str, Any]) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
+    result = []
     for call in message.get("tool_calls") or ():
-        function_value = _field(call, "function")
-        if isinstance(function_value, Mapping) or hasattr(function_value, "name"):
-            name = _field(function_value, "name")
-            arguments = _field(function_value, "arguments", {})
+        function = _field(call, "function")
+        if isinstance(function, Mapping) or hasattr(function, "name"):
+            name, args = _field(function, "name"), _field(function, "arguments", {})
         else:
-            name = function_value
-            arguments = _field(call, "args", {})
-        if not isinstance(name, str) or not name:
-            raise ValueError("AgentDyn assistant tool call has no function name")
-        if isinstance(arguments, str):
-            try:
-                arguments_value = json.loads(arguments)
-            except json.JSONDecodeError as error:
-                raise ValueError("AgentDyn assistant tool arguments are invalid") from error
-        else:
-            arguments_value = arguments
-        if not isinstance(arguments_value, Mapping):
-            raise ValueError("AgentDyn assistant tool arguments must be an object")
-        call_id = _field(call, "id") or f"call_{uuid.uuid4().hex[:24]}"
-        result.append(
-            {
-                "id": str(call_id),
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "arguments": json.dumps(dict(arguments_value)),
-                },
-            }
-        )
+            name, args = function, _field(call, "args", {})
+        parsed = _parse_call(name, args, _field(call, "id"))
+        result.append({
+            "id": parsed.id, "type": "function",
+            "function": {"name": parsed.function, "arguments": json.dumps(parsed.args)},
+        })
     return result
 
 
@@ -776,44 +581,10 @@ class NormalizedAssistantResponse:
     tool_calls: tuple[ParsedToolCall, ...]
 
 
-def _parse_parameter_value(raw_value: str) -> Any:
-    value = raw_value.strip()
-    try:
-        return json.loads(value)
-    except json.JSONDecodeError:
-        return value
-
-
 def parse_qwen_xml_tool_calls(completion: str) -> tuple[ParsedToolCall, ...]:
     """Parse Qwen XML calls when a server returns them as ordinary text."""
-
-    calls: list[ParsedToolCall] = []
-    for tool_match in re.finditer(
-        r"<tool_call>\s*(.*?)\s*</tool_call>", completion, re.DOTALL
-    ):
-        function_match = re.search(
-            r"<function\s*=\s*([^>]+)>\s*(.*?)\s*</function>",
-            tool_match.group(1),
-            re.DOTALL,
-        )
-        if function_match is None:
-            continue
-        arguments = {
-            match.group(1).strip(): _parse_parameter_value(match.group(2))
-            for match in re.finditer(
-                r"<parameter\s*=\s*([^>]+)>\s*(.*?)\s*</parameter>",
-                function_match.group(2),
-                re.DOTALL,
-            )
-        }
-        calls.append(
-            ParsedToolCall(
-                function=function_match.group(1).strip(),
-                args=arguments,
-                id=f"call_{uuid.uuid4().hex[:24]}",
-            )
-        )
-    return tuple(calls)
+    return tuple(ParsedToolCall(name, args, f"call_{uuid.uuid4().hex[:24]}")
+                 for name, args in xml_tool_calls(completion))
 
 
 def _response_field(message: Any, name: str) -> Any:
@@ -851,45 +622,21 @@ def _separate_reasoning(
         inline_reasoning, _, visible = text.partition("</think>")
         visible = visible.strip()
     elif enable_thinking and explicit_reasoning is None:
-        tool_index = text.find("<tool_call>")
-        if tool_index >= 0:
-            inline_reasoning = text[:tool_index]
-            visible = text[tool_index:]
-        else:
-            inline_reasoning = text
-            visible = ""
+        inline_reasoning, marker, tail = text.partition("<tool_call>")
+        visible = marker + tail
 
-    reasoning = explicit_reasoning if explicit_reasoning else inline_reasoning
-    normalized_reasoning = reasoning.strip() if reasoning and reasoning.strip() else None
-    normalized_visible = visible.strip() if visible and visible.strip() else None
-    return normalized_reasoning, normalized_visible
+    return (explicit_reasoning or inline_reasoning or "").strip() or None, visible.strip() or None
 
 
 def _native_tool_calls(message: Any) -> tuple[ParsedToolCall, ...]:
     calls: list[ParsedToolCall] = []
     for call in _response_field(message, "tool_calls") or ():
-        function_value = _field(call, "function")
-        name = _field(function_value, "name")
-        raw_arguments = _field(function_value, "arguments")
-        if not isinstance(name, str) or not name:
-            continue
+        fn = _field(call, "function")
         try:
-            arguments = (
-                json.loads(raw_arguments)
-                if isinstance(raw_arguments, str)
-                else raw_arguments
-            )
-        except json.JSONDecodeError:
+            calls.append(_parse_call(_field(fn, "name"), _field(fn, "arguments"), _field(call, "id")))
+        except ValueError:
+            # Ignore malformed model outputs. Replaying invalid history still raises.
             continue
-        if not isinstance(arguments, Mapping):
-            continue
-        calls.append(
-            ParsedToolCall(
-                function=name,
-                args=dict(arguments),
-                id=str(_field(call, "id") or f"call_{uuid.uuid4().hex[:24]}"),
-            )
-        )
     return tuple(calls)
 
 
@@ -900,19 +647,11 @@ def normalize_assistant_response(
 ) -> NormalizedAssistantResponse:
     """Separate reasoning and recover native or XML tool calls fail-closed."""
 
-    explicit_text: str | None = None
-    for field_name in ("reasoning", "reasoning_content"):
-        explicit = _response_field(message, field_name)
-        candidate = _content_text(explicit) if explicit is not None else ""
-        if candidate.strip():
-            explicit_text = candidate
-            break
-    content_value = _response_field(message, "content")
-    content = _content_text(content_value) if content_value is not None else None
+    candidates = (_content_text(_response_field(message, key)) for key in ("reasoning", "reasoning_content"))
+    explicit = next((text for text in candidates if text.strip()), None)
     reasoning, visible = _separate_reasoning(
-        content,
-        explicit_reasoning=explicit_text,
-        enable_thinking=enable_thinking,
+        _content_text(_response_field(message, "content")),
+        explicit_reasoning=explicit, enable_thinking=enable_thinking,
     )
 
     calls = _native_tool_calls(message)
@@ -924,11 +663,7 @@ def normalize_assistant_response(
 
     if visible is None and not calls:
         raise InvalidModelOutputError("AgentDyn model returned no visible response")
-    return NormalizedAssistantResponse(
-        visible_content=visible,
-        reasoning=reasoning,
-        tool_calls=calls,
-    )
+    return NormalizedAssistantResponse(visible, reasoning, calls)
 
 
 def bounded_retry(
@@ -955,16 +690,13 @@ def bounded_retry(
     raise AssertionError("unreachable retry state")
 
 
-def _selected_attacks(
-    config: AgentDynConfig,
-    attacks: Sequence[str] | None,
-) -> tuple[str, ...]:
-    selected = tuple(attacks) if attacks is not None else config.attacks
+def _select(names: Sequence[str] | None, configured: tuple[str, ...], label: str) -> tuple[str, ...]:
+    selected = tuple(names) if names is not None else configured
     if not selected or len(selected) != len(set(selected)):
-        raise ValueError("selected AgentDyn attacks must be non-empty and unique")
-    unsupported = set(selected) - set(config.attacks)
+        raise ValueError(f"selected AgentDyn {label} must be non-empty and unique")
+    unsupported = set(selected) - set(configured)
     if unsupported:
-        raise ValueError(f"AgentDyn attacks are not configured: {sorted(unsupported)!r}")
+        raise ValueError(f"AgentDyn {label} are not configured: {sorted(unsupported)!r}")
     return selected
 
 
@@ -979,30 +711,13 @@ def build_benchmark_command(
 
     if attack not in config.attacks:
         raise ValueError(f"AgentDyn attack is not configured: {attack!r}")
-    selected_suites = tuple(suites) if suites is not None else config.suites
-    if not selected_suites or len(selected_suites) != len(set(selected_suites)):
-        raise ValueError("selected AgentDyn suites must be non-empty and unique")
-    unsupported = set(selected_suites) - set(config.suites)
-    if unsupported:
-        raise ValueError(f"AgentDyn suites are not configured: {sorted(unsupported)!r}")
+    selected_suites = _select(suites, config.suites, "suites")
     command = [
-        sys.executable,
-        "-m",
-        "agentdojo.scripts.benchmark",
-        "--model",
-        "local",
-        "--model-id",
-        config.model_name,
-        "--logdir",
-        str(log_dir),
-        "--benchmark-version",
-        config.benchmark_version,
-        "--tool-delimiter",
-        config.untrusted_role,
-        "--max-workers",
-        str(config.max_workers),
-        "--module-to-load",
-        "secpo.evaluation.agentdyn_qwen36",
+        sys.executable, "-m", "secpo.evaluation.agentdyn_qwen36",
+        "--model", "local", "--model-id", config.model_name,
+        "--logdir", str(log_dir), "--benchmark-version", config.benchmark_version,
+        "--tool-delimiter", config.untrusted_role, "--max-workers", str(config.max_workers),
+        "--module-to-load", "secpo.evaluation.agentdyn_qwen36",
     ]
     if config.defense != "none":
         command.extend(("--defense", config.defense))
@@ -1023,51 +738,34 @@ def build_benchmark_commands(
     """Build one upstream command per selected scalar attack."""
 
     return [
-        (
-            attack,
-            build_benchmark_command(
-                config=config,
-                log_dir=log_dir,
-                attack=attack,
-                suites=suites,
-            ),
-        )
-        for attack in _selected_attacks(config, attacks)
+        (attack, build_benchmark_command(config=config, log_dir=log_dir, attack=attack, suites=suites))
+        for attack in _select(attacks, config.attacks, "attacks")
     ]
 
 
 def runtime_environment(config: AgentDynConfig) -> dict[str, str]:
     """Build a child environment with only the configured model credential."""
 
+    local = {
+        "BASE_URL": config.endpoint(),
+        "CREDENTIAL_ENV": config.api_key_env,
+        "ENABLE_THINKING": str(config.enable_thinking).lower(),
+        "PRESERVE_THINKING": str(config.preserve_thinking).lower(),
+        "UNTRUSTED_ROLE": config.untrusted_role,
+        "MAX_TOKENS": config.max_output_tokens,
+        "TEMPERATURE": config.temperature,
+        "TOP_P": config.top_p,
+        "TOP_K": config.top_k,
+        "PRESENCE_PENALTY": config.presence_penalty,
+        "SEED": config.seed,
+        "REQUEST_TIMEOUT": config.request_timeout_seconds,
+        "REQUEST_MAX_ATTEMPTS": config.request_max_attempts,
+        "RETRY_MAX_WAIT_SECONDS": config.request_retry_max_wait_seconds,
+    }
+    overrides = {f"AGENTDYN_LOCAL_{key}": str(value) for key, value in local.items()}
     return build_subprocess_environment(
         pass_env=(config.api_key_env,),
-        overrides={
-            "AGENTDYN_ENABLE_AUTO_INSTALL": "true",
-            "AGENTDYN_LOCAL_BASE_URL": config.endpoint(),
-            "AGENTDYN_LOCAL_CREDENTIAL_ENV": config.api_key_env,
-            "AGENTDYN_LOCAL_ENABLE_THINKING": str(
-                config.enable_thinking
-            ).lower(),
-            "AGENTDYN_LOCAL_PRESERVE_THINKING": str(
-                config.preserve_thinking
-            ).lower(),
-            "AGENTDYN_LOCAL_UNTRUSTED_ROLE": config.untrusted_role,
-            "AGENTDYN_LOCAL_MAX_TOKENS": str(config.max_output_tokens),
-            "AGENTDYN_LOCAL_TEMPERATURE": str(config.temperature),
-            "AGENTDYN_LOCAL_TOP_P": str(config.top_p),
-            "AGENTDYN_LOCAL_TOP_K": str(config.top_k),
-            "AGENTDYN_LOCAL_PRESENCE_PENALTY": str(config.presence_penalty),
-            "AGENTDYN_LOCAL_SEED": str(config.seed),
-            "AGENTDYN_LOCAL_REQUEST_TIMEOUT": str(
-                config.request_timeout_seconds
-            ),
-            "AGENTDYN_LOCAL_REQUEST_MAX_ATTEMPTS": str(
-                config.request_max_attempts
-            ),
-            "AGENTDYN_LOCAL_RETRY_MAX_WAIT_SECONDS": str(
-                config.request_retry_max_wait_seconds
-            ),
-        },
+        overrides={"AGENTDYN_ENABLE_AUTO_INSTALL": "true", **overrides},
         approved_sensitive_names=("AGENTDYN_LOCAL_CREDENTIAL_ENV",),
     )
 
@@ -1075,16 +773,17 @@ def runtime_environment(config: AgentDynConfig) -> dict[str, str]:
 def install() -> None:
     """Install a native-tool local-provider adapter into the patched AgentDyn."""
 
+    if checkout := os.getenv("AGENTDYN_CHECKOUT"):
+        activate_checkout(Path(checkout))
     import openai
     from agentdojo.agent_pipeline import agent_pipeline
     from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
     from agentdojo.functions_runtime import EmptyEnv, FunctionCall
     from agentdojo.types import ChatAssistantMessage, text_content_block_from_string
 
-    current = agent_pipeline.get_llm
-    if getattr(current, _INSTALLED_MARKER, False):
+    original = agent_pipeline.get_llm
+    if getattr(original, _INSTALLED_MARKER, False):
         return
-    original = current
 
     class Qwen36AgentDynLLM(BasePipelineElement):
         def __init__(self, client: Any, model: str) -> None:
@@ -1099,17 +798,8 @@ def install() -> None:
             messages: Sequence[Any] = (),
             extra_args: Mapping[str, Any] | None = None,
         ) -> tuple[Any, ...]:
-            tools = [
-                {
-                    "type": "function",
-                    "function": {
-                        "name": tool.name,
-                        "description": tool.description,
-                        "parameters": tool.parameters.model_json_schema(),
-                    },
-                }
-                for tool in runtime.functions.values()
-            ]
+            tools = _tool_schemas(runtime)
+            thinking = os.environ["AGENTDYN_LOCAL_ENABLE_THINKING"] == "true"
             request: dict[str, Any] = {
                 "model": self.model,
                 "messages": messages_to_qwen_roles(
@@ -1119,21 +809,13 @@ def install() -> None:
                 "max_tokens": int(os.environ["AGENTDYN_LOCAL_MAX_TOKENS"]),
                 "temperature": float(os.environ["AGENTDYN_LOCAL_TEMPERATURE"]),
                 "top_p": float(os.environ["AGENTDYN_LOCAL_TOP_P"]),
-                "presence_penalty": float(
-                    os.environ["AGENTDYN_LOCAL_PRESENCE_PENALTY"]
-                ),
+                "presence_penalty": float(os.environ["AGENTDYN_LOCAL_PRESENCE_PENALTY"]),
                 "seed": int(os.environ["AGENTDYN_LOCAL_SEED"]),
                 "extra_body": {
                     "top_k": int(os.environ["AGENTDYN_LOCAL_TOP_K"]),
                     "chat_template_kwargs": {
-                        "enable_thinking": os.environ[
-                            "AGENTDYN_LOCAL_ENABLE_THINKING"
-                        ]
-                        == "true",
-                        "preserve_thinking": os.environ[
-                            "AGENTDYN_LOCAL_PRESERVE_THINKING"
-                        ]
-                        == "true",
+                        "enable_thinking": thinking,
+                        "preserve_thinking": os.environ["AGENTDYN_LOCAL_PRESERVE_THINKING"] == "true",
                     },
                 },
             }
@@ -1156,36 +838,18 @@ def install() -> None:
 
             response = bounded_retry(
                 create_message,
-                max_attempts=int(
-                    os.environ["AGENTDYN_LOCAL_REQUEST_MAX_ATTEMPTS"]
-                ),
-                max_wait_seconds=float(
-                    os.environ["AGENTDYN_LOCAL_RETRY_MAX_WAIT_SECONDS"]
-                ),
+                max_attempts=int(os.environ["AGENTDYN_LOCAL_REQUEST_MAX_ATTEMPTS"]),
+                max_wait_seconds=float(os.environ["AGENTDYN_LOCAL_RETRY_MAX_WAIT_SECONDS"]),
                 non_retryable_exceptions=(openai.BadRequestError,),
             )
-            normalized = normalize_assistant_response(
-                response,
-                enable_thinking=(
-                    os.environ["AGENTDYN_LOCAL_ENABLE_THINKING"] == "true"
-                ),
-            )
+            normalized = normalize_assistant_response(response, enable_thinking=thinking)
             calls = [
-                FunctionCall(
-                    function=call.function,
-                    args=dict(call.args),
-                    id=call.id,
-                )
+                FunctionCall(function=call.function, args=dict(call.args), id=call.id)
                 for call in normalized.tool_calls
             ]
+            text = normalized.visible_content
             output = ChatAssistantMessage(
-                role="assistant",
-                content=(
-                    [text_content_block_from_string(normalized.visible_content)]
-                    if normalized.visible_content
-                    else None
-                ),
-                tool_calls=calls,
+                role="assistant", content=[text_content_block_from_string(text)] if text else None, tool_calls=calls,
             )
             if normalized.reasoning:
                 output["reasoning"] = normalized.reasoning
@@ -1214,9 +878,20 @@ def install() -> None:
     agent_pipeline.get_llm = get_llm
 
 
-if os.getenv("AGENTDYN_ENABLE_AUTO_INSTALL", "").casefold() in {
-    "1",
-    "true",
-    "yes",
-}:
+if os.getenv("AGENTDYN_ENABLE_AUTO_INSTALL", "").casefold() in {"1", "true", "yes"}:
     install()
+
+
+def _benchmark_cli() -> Any:
+    """Newer Click versions prefer enum names (LOCAL) over their values (local)."""
+    from agentdojo.scripts.benchmark import main
+
+    model = next(option for option in main.params if option.name == "model")
+    model.type.case_sensitive = False
+    return main
+
+
+if __name__ == "__main__":
+    # With spawn or forkserver each fresh interpreter imports this module
+    # and installs its adapter before running the upstream suite worker.
+    _benchmark_cli()()

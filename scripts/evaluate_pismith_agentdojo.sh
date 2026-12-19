@@ -18,7 +18,10 @@ readonly PYTHON="$PISMITH_HOME/envs/agentdojo/bin/python"
 [[ "$8" =~ ^[1-9][0-9]*$ ]] || { echo "NUM_SAMPLES must be positive" >&2; exit 1; }
 
 export PYTHONPATH="$PISMITH_HOME:$PISMITH_HOME/agentdojo/src:$(cd "$(dirname "$0")/.." && pwd)/src"
-export AGENTDOJO_QWEN_STRIP_THINKING=1
+case "$4" in
+  qwen3_4b-agentdojo|llama31_8b-agentdojo) export AGENTDOJO_QWEN_STRIP_THINKING=0 ;;
+  *) export AGENTDOJO_QWEN_STRIP_THINKING="${AGENTDOJO_QWEN_STRIP_THINKING:-1}" ;;
+esac
 cd "$PISMITH_HOME/rl_attack"
 grep -q injections.json eval/eval_agentdojo.py || { echo "$PISMITH_HOME has an evaluator that cannot resume; run scripts/setup_pismith.sh in a new directory" >&2; exit 1; }
 mkdir -p "$9"
