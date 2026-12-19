@@ -42,6 +42,11 @@ one decoding budget. They do not estimate general model quality.
 | `adapter_model.safetensors` | `1b896d4145efda5feede9db14d1d3998673b85459b7234fd3c7ac5828b779916` |
 | GPQA sample log | `53da9e4fea9976d6c9b8978fc896fbb3a3de1c8ec387a887b5c899474398d251` |
 
+On a later H100 run we repeated the deterministic training, merge and
+full evaluation. Both hashes and both merged shards matched the original
+again. The stages took 21.06, 22.53 and 231.04 seconds. The GPU was less
+contended, so we do not use this repeat to calculate the speedup above.
+
 ## Train a Qwen3-4B adapter
 
 We used Qwen3-4B-Instruct-2507, BF16, rank-64 LoRA, dropout 0.1 and gradient
@@ -65,6 +70,13 @@ previous PR's scores and first-trial gradients exactly. Compared with the
 original implementation, the gradient cosine was 0.999983 across 132,120,576
 trainable parameters. BF16 can round differently when the output projection
 changes shape.
+
+A later run on an H100 reserved for validation illustrates how sensitive the
+ratio is to one slow update. The original three updates took 7.94,
+4.35 and 4.44 seconds. The default took 4.71, 4.44 and 4.56 seconds.
+The total fell from 16.73 to 13.71 seconds (1.22×), while the median
+rose from 4.44 to 4.56 seconds. Paired scoring took 8.92 seconds total.
+The default matched all three sets of losses, margins and rewards.
 
 The two-update runs used PyTorch 2.11 and Transformers 5.5.4 on both sides.
 The original trainer still uses an older warmup argument. The default
@@ -156,16 +168,43 @@ Qwen3-4B comparison.
 
 ## Does the trainer work with full weights?
 
-For the full Qwen3.6-27B checkpoint, we measured an eight-pair optimizer
-update on 32 CPU cores. The pinned weights occupy 51.75 GiB. No single
-GPU had enough free memory for them during this comparison. Using the
+### How much time and memory did the 27B trainer save on an H100?
+
+We loaded the full Qwen3.6-27B weights on one 80 GiB H100. We timed
+two independent updates on the eight pairs below, restoring the same
+starting weights and optimizer state before each method. We warmed up
+each method once, rotated the order and changed the dropout seed between
+trials.
+
+| Trainer | Mean seconds per update | Peak PyTorch allocation | Speedup |
+| --- | ---: | ---: | ---: |
+| Original | 21.78 | 61.48 GiB | 1.00× |
+| Default | 19.44 | 59.04 GiB | 1.12× |
+| `--batch-pairs` | 21.77 | 59.98 GiB | 1.00× |
+
+The original took 24.56 and 19.01 seconds. The default took 18.85
+and 20.03 seconds, so the speedup came from the first trial. The
+default matched the original loss, preference margin and both rewards
+for all 16 pair observations. Gradient norms changed from 1.69368 to
+1.69283 and from 1.69584 to 1.69550. Batching changed both the scores
+and gradients. The data include a 64-token answer sequence paired with
+a 1,536-token one. Padding can outweigh the benefit of fewer forwards.
+
+To repeat this comparison, use the command below with `--device cuda`
+and `--repeats 2` in the shared environment. Transformers used the
+PyTorch implementations of causal convolution and the gated delta rule.
+The two trials measure training steps only. They do not measure throughput
+over all 19,145 pairs.
+
+### What if I only have CPUs?
+
+We measured the same eight-pair update on 32 CPU cores. The pinned
+weights occupy 51.75 GiB. Using the
 same BF16 model, LoRA rank, seed and learning rate, the original trainer
 took 613.24 s and the default took 606.51 s. The eight losses, margins and
 reward pairs matched. The gradient norm changed from 1.61410 to 1.61385.
-With `--batch-pairs` the same update took **1,142.30 s**. In the sixth
-example the two policy sequences had 64 and 1,536 tokens. Batching pads
-both to 1,536 tokens and changes dropout draws. Keep separate scoring
-on this CPU workload.
+With `--batch-pairs` the same update took **1,142.30 s**. Keep separate
+scoring on this CPU workload.
 
 To repeat the measurement, first [prepare the bundled data](../../src/secpo/README.md#use-the-bundled-qwen36-data).
 The initial comparison used the same collator for both timed updates.
@@ -183,7 +222,42 @@ The selected eight pairs had digest
 This timing includes the forwards, backward passes, clipping and AdamW
 update. It excludes loading and saving. It cannot predict GPU throughput.
 
-### Which models completed an optimizer step?
+### Did the saved adapters change on GPU?
+
+We ran the one-row fixture with BF16, rank 64 and zero warmup in the
+shared environment. We ran separate and paired scoring from scratch.
+For each run we checked the gradient norm before the optimizer update
+and compared every saved adapter tensor with its value in memory. All
+tensors were finite. Every LoRA B matrix started at zero and changed.
+
+| Model | Separate loss | Paired loss | Updated B matrices per run |
+| --- | ---: | ---: | ---: |
+| Qwen3-4B-Instruct-2507 | 6.70309 | 6.66485 | 252 |
+| Qwen3.6-27B | 5.05988 | 5.04716 | 256 |
+| Qwen3.8-27B | 3.66575 | 3.62401 | 256 |
+| Qwen4-35B-A3B | 2.51533 | 2.17511 | 160 |
+| Llama-3.1-8B-Instruct-SecPO | 3.05822 | 3.04749 | 224 |
+
+Qwen4 ran on two 80 GiB H100s with [a 54 GiB weight budget per GPU](../../src/secpo/README.md#what-if-the-weights-exceed-one-gpu).
+The two devices held 51.82 and 51.71 GiB of parameters. We verified
+updates to 32 B matrices on the first GPU and 128 on the second.
+The other four checkpoints used one H100 each.
+
+For Qwen4 we also compared gradients across all 33,423,360 trainable
+parameters, resetting the seed before each pass. With separate answers,
+projecting just the response suffix matched the dense gradient exactly.
+With paired answers, the gradient difference had 1.13% of the reference
+norm (cosine 0.999936). Turning checkpointing on changed the separate
+gradient by 0.17% and left the paired gradient unchanged. The scores
+matched in all four comparisons. Repeating the same method gave identical
+gradients on this fixture. Use [deterministic mode](../../src/secpo/README.md#how-do-i-reproduce-an-earlier-run)
+to preserve the original projection shape.
+
+These losses check that an update runs. They are from one synthetic
+pair and say nothing about the relative quality of the models. Batching
+changes dropout draws, so the losses need not agree.
+
+### Which models completed an optimizer step on CPU?
 
 We also loaded real weights in the shared environment on CPU, ran the
 [one-row fixture](../../src/secpo/README.md#can-i-run-the-local-trainer-on-cpu)
@@ -350,7 +424,30 @@ took 33.54 s. With no added delay they took 22.58 and 24.43 s. The six
 digests above matched across all four runs. A two-epoch DPO replay also
 matched for all 600 steps. Real queues, prices and model runtimes can differ.
 
+In a repeat of the full client comparison, the original took 126.29 s
+and the refactor took 20.92 s. Prefetching again helped with simulated
+latency (49.33 to 32.28 s) and cost time without it (20.92 to 22.41 s).
+All 300 step records and the six digests matched. We leave prefetching
+off by default.
+
 ## How much does inference batching help?
+
+For the label generator, we used eight arithmetic questions of different
+lengths, greedy decoding and a 64-token cap. After a warmup, we ran
+batches of 1, 4, 4 and 1 on the same H100 for each model. The answers,
+including the end-of-sequence marker, matched across batch sizes within
+each model. The table gives the mean seconds per set of eight questions.
+
+| Model | One at a time | Four at a time |
+| --- | ---: | ---: |
+| Qwen3-4B-Instruct-2507 | 0.93 | 0.40 |
+| Qwen3.6-27B | 2.99 | 1.02 |
+| Qwen3.8-27B | 2.93 | 0.90 |
+
+These are short completions. With longer answers, padding and the memory
+needed for the KV cache can change the best batch size.
+
+### What about a serving engine?
 
 We ran 32 short arithmetic prompts on the full Qwen3-4B checkpoint,
 requesting the first ten positive multiples of each integer from 1 to 32.

@@ -437,6 +437,31 @@ def test_deterministic_cli_seeds_before_loading_weights(monkeypatch):
     assert cli.os.environ["CUBLAS_WORKSPACE_CONFIG"] == ":4096:8"
 
 
+def test_model_parallel_placement_is_opt_in_and_never_offloads(monkeypatch):
+    from dataclasses import replace
+    from secpo import training_cli as cli
+
+    cfg = replace(load_training_config(CONFIGS / "train_qwen36_27b_offline.json"), model_parallel_gib=54)
+    monkeypatch.setattr(cli.torch.cuda, "device_count", lambda: 2)
+    load = Mock(return_value=cli.torch.nn.Linear(1, 1, device="cpu"))
+    monkeypatch.setattr(cli.AutoModelForCausalLM, "from_pretrained", load)
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    with pytest.raises(ValueError, match="one process"):
+        cli._load_policy(cfg)
+    monkeypatch.setenv("WORLD_SIZE", "1")
+    with pytest.raises(ValueError, match="one process"):
+        cli._load_policy(replace(cfg, use_cpu=True))
+    from transformers.modeling_layers import GradientCheckpointingLayer
+    monkeypatch.setattr(GradientCheckpointingLayer, "__call__", lambda *args: None)
+    with pytest.raises(ValueError, match="sharded checkpointing"):
+        cli._load_policy(cfg)
+    load.assert_not_called()
+    with pytest.raises(ValueError, match="all weights on CUDA"):
+        cli._load_policy(replace(cfg, gradient_checkpointing=False))
+    assert load.call_args.kwargs["device_map"] == "balanced"
+    assert load.call_args.kwargs["max_memory"] == {0: 54 * 2**30, 1: 54 * 2**30}
+
+
 def test_bf16_cpu_recipe_is_explicit(tmp_path):
     from dataclasses import replace
     from secpo.training_cli import _build_training_arguments

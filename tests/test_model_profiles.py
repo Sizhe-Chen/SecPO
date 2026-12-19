@@ -61,11 +61,14 @@ def test_masked_positions_and_gradients():
 
 @pytest.mark.parametrize("config_cls,model_cls", [(LlamaConfig, LlamaForCausalLM), (Qwen3Config, Qwen3ForCausalLM)])
 @pytest.mark.parametrize("batch", [1, 2])
-def test_projected_head_and_lora_gradients(config_cls, model_cls, batch, monkeypatch):
+@pytest.mark.parametrize("sharded", [False, True])
+def test_projected_head_and_lora_gradients(config_cls, model_cls, batch, sharded, monkeypatch):
     from peft import LoraConfig, get_peft_model
     config = config_cls(vocab_size=64, hidden_size=32, intermediate_size=64, head_dim=8,
                         num_hidden_layers=1, num_attention_heads=4, num_key_value_heads=2)
     model = get_peft_model(model_cls(config), LoraConfig(r=2, target_modules=["q_proj", "v_proj"]))
+    if sharded:
+        model.hf_device_map = {"model.embed_tokens": 0, "lm_head": 1}
     ids = torch.tensor([[2, 5, 9, 2, 8, 3]])
     labels = torch.tensor([[-100, -100, 9, -100, 8, 3]])
     if batch == 2:
@@ -80,7 +83,10 @@ def test_projected_head_and_lora_gradients(config_cls, model_cls, batch, monkeyp
     # Newer backends project exactly the six scored tokens, older releases
     # project the union of four response columns for both rows.
     packed = (6, 64) if hasattr(modeling_utils, "slice_logits_to_keep") else (2, 4, 64)
-    assert projections == [(1, 3, 64) if batch == 1 else packed, (batch, 6, 64)]
+    projected = (1, 3, 64) if batch == 1 else packed
+    if sharded:
+        projected = (batch, 5 if batch == 1 else 6, 64)
+    assert projections == [projected, (batch, 6, 64)]
     params = [p for p in model.parameters() if p.requires_grad]
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(*[torch.autograd.grad(out.sum(), params) for out in (actual, expected)])

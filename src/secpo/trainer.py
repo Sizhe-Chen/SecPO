@@ -55,7 +55,13 @@ def model_sequence_logps(
             and labels.size(1) >= 2 and _supports_positions(model)):
         head = getattr(model, "module", model).get_output_embeddings()
         batch, positions, ids = _response_indices(labels, IGNORE_INDEX, head.out_features)
-        if labels.size(0) == 1:
+        if len(set((getattr(model, "hf_device_map", None) or {}).values())) > 1:
+            # A tensor index would follow the input to the first device, while
+            # the final hidden states can live on another. Slice there by count.
+            start = int(positions.min())
+            logits = model(**args, logits_to_keep=labels.size(1) - start).logits
+            selected = logits[batch, positions - start]
+        elif labels.size(0) == 1:
             selected = model(**args, logits_to_keep=positions.to(input_ids.device, non_blocking=True)).logits[0]
         elif hasattr(modeling_utils, "slice_logits_to_keep"):
             # A boolean mask flattens the selected tokens in row-major order.

@@ -126,6 +126,39 @@ For the bundled data, pass `--data-file outputs/data/qwen36_offline_preferences.
 Use `--resume-from-checkpoint /path/to/checkpoint-N` to restore optimizer and
 trainer state from a local checkpoint.
 
+### What if the weights exceed one GPU?
+
+The Qwen4-35B-A3B text model takes about 103 GiB in BF16, including its
+large n-gram embedding. You can split one copy across two 80 GiB GPUs.
+Run one Python process with both devices visible. The example below uses
+the one-row fixture and a nonzero learning rate on the first step.
+
+```bash
+python scripts/model_configs.py --model qwen4_35b_a3b
+python - <<'PY'
+import json
+from pathlib import Path
+
+folder = Path("outputs/configs/qwen4_35b_a3b")
+recipe = json.loads((folder / "offline.json").read_text())
+recipe.update(max_steps=1, gradient_accumulation_steps=1, warmup_ratio=0.0,
+              logging_steps=1, save_strategy="no")
+(folder / "smoke.json").write_text(json.dumps(recipe, indent=2))
+PY
+CUDA_VISIBLE_DEVICES=0,1 secpo-train --model-parallel-gib 54 \
+  --config outputs/configs/qwen4_35b_a3b/smoke.json \
+  --data-file data/example_preferences.jsonl --output-dir outputs/qwen4-smoke
+```
+
+The number 54 is the weight budget in GiB **per visible GPU**. Leave
+room for gradients, optimizer state and activations. Longer sequences can
+still run out of memory. The trainer checks that the weights span at
+least two GPUs and rejects CPU or disk offload. Run this command directly
+without a distributed launcher. Use the [shared environment](../../requirements/README.md)
+for sharded gradient checkpointing. Older Transformers versions can replay
+dropout on the wrong device, so the trainer rejects that combination.
+The original distributed recipe uses the Accelerate command above.
+
 ### What happens to long examples?
 
 Check the prompt filter count printed at startup. The offline recipe drops a

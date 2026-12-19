@@ -73,6 +73,7 @@ class SecPOTrainingConfig:
     batch_pairs: bool = False
     deterministic: bool = False
     use_cpu: bool = False
+    model_parallel_gib: int | None = None
 
 
 def _public_model_id(value: Any) -> str:
@@ -129,6 +130,8 @@ def parse_training_config(raw: dict[str, Any]) -> SecPOTrainingConfig:
     number("lora_dropout", values["lora_dropout"], allow_zero=True, upper=1)
     if values["data_seed"] is not None:
         integer("data_seed", values["data_seed"], minimum=0)
+    if values["model_parallel_gib"] is not None:
+        integer("model_parallel_gib", values["model_parallel_gib"])
     steps = values["max_steps"]
     if type(steps) is not int or steps < -1 or steps == 0:
         raise ValueError("max_steps must be -1 or a positive integer")
@@ -217,11 +220,30 @@ def _load_policy(config: SecPOTrainingConfig) -> torch.nn.Module:
     if config.attn_implementation is not None:
         model_kwargs["attn_implementation"] = config.attn_implementation
 
+    if config.model_parallel_gib is not None:
+        # One process owns a single sharded policy and its adapter-free reference.
+        if config.use_cpu or int(os.environ.get("WORLD_SIZE", "1")) != 1 or torch.cuda.device_count() < 2:
+            raise ValueError("model_parallel_gib requires one process and at least two visible GPUs")
+        if config.gradient_checkpointing:
+            from transformers.modeling_layers import GradientCheckpointingLayer
+            # Legacy layers checkpoint before Accelerate moves the inputs, so
+            # dropout replay can restore the wrong device's random state.
+            if GradientCheckpointingLayer.__call__ is not torch.nn.Module.__call__:
+                raise ValueError("For sharded checkpointing use the shared environment or disable gradient_checkpointing")
+        budget = config.model_parallel_gib * 2**30
+        model_kwargs.update(device_map="balanced", max_memory=dict.fromkeys(range(torch.cuda.device_count()), budget))
+
     base_model = AutoModelForCausalLM.from_pretrained(
         config.model_name_or_path,
         revision=config.model_revision,
         **model_kwargs,
     )
+    if config.model_parallel_gib is not None:
+        devices = {p.device for p in base_model.parameters()}
+        if any(device.type != "cuda" for device in devices):
+            raise ValueError("Model did not fit on the visible GPUs. Training requires all weights on CUDA.")
+        if len(devices) < 2:
+            raise ValueError("Model fits on one GPU. Use one visible GPU or reduce model_parallel_gib.")
     base_model.config.use_cache = False
     lora_config = LoraConfig(
         r=config.lora_r,
@@ -353,6 +375,8 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
 def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Train the benign-reference SecPO objective.")
     parser.add_argument("--config", required=True, help="SecPO training JSON file")
+    parser.add_argument("--model-parallel-gib", type=int,
+                        help="Split one model across visible GPUs with this weight budget per GPU in GiB")
     parser.add_argument("--use-cpu", action=argparse.BooleanOptionalAction, default=None,
                         help="Run the local trainer on CPU, including BF16 on supported CPUs")
     parser.add_argument("--deterministic", action=argparse.BooleanOptionalAction, default=None,
@@ -383,6 +407,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         overrides["model_name_or_path"] = _public_model_id(args.model_name_or_path)
     if args.model_revision is not None:
         overrides["model_revision"] = _immutable_model_revision(args.model_revision)
+    if args.model_parallel_gib is not None:
+        integer("model_parallel_gib", args.model_parallel_gib)
     config = replace(config, **overrides)
 
     trainer, tokenizer = build_trainer(config)

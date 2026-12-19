@@ -19,9 +19,9 @@ import subprocess
 import sys
 from typing import Any, Sequence
 
-from secpo.models import ModelSpec
+from secpo.models import MODELS, ModelSpec, compatibility_tokenizer_dir
 from .reference_utility import _section, execution_options
-from secpo.subprocess_env import build_subprocess_environment
+from secpo.subprocess_env import build_subprocess_environment, isolated_environment
 
 
 @dataclass(frozen=True)
@@ -127,6 +127,7 @@ def build_lm_eval_commands(
     merged_path: str | Path | None = None,
     python_executable: str = sys.executable,
     tokenizer_path: str | Path | None = None,
+    model_parallel_gib: int | None = None,
 ) -> list[list[str]]:
     """Return one explicit, independently resumable command per task."""
 
@@ -148,6 +149,10 @@ def build_lm_eval_commands(
             raise ValueError("Merged checkpoint does not match the configured base model and revision")
         model_arguments = [argument("pretrained", root)]
     model_arguments.extend([f"dtype={config.dtype}", f"trust_remote_code={str(config.trust_remote_code).lower()}"])
+    if model_parallel_gib is not None:
+        if type(model_parallel_gib) is not int or model_parallel_gib < 1:
+            raise ValueError("model_parallel_gib must be a positive integer")
+        model_arguments.extend(["parallelize=True", f"max_memory_per_gpu={model_parallel_gib * 2**30}"])
     for name, path in (("peft", adapter_path), ("tokenizer", tokenizer_path)):
         if path is not None:
             model_arguments.append(argument(name, path))
@@ -210,7 +215,10 @@ def _parser() -> argparse.ArgumentParser:
     weights = result.add_mutually_exclusive_group()
     weights.add_argument("--adapter-path", type=Path)
     weights.add_argument("--merged-path", type=Path, help="SecPO merge directory with a matching base revision")
-    result.add_argument("--device", help="Optional lm-eval device, e.g. cpu")
+    placement = result.add_mutually_exclusive_group()
+    placement.add_argument("--model-parallel-gib", type=int,
+                           help="Split the model across visible GPUs with this weight budget per GPU in GiB")
+    placement.add_argument("--device", help="Optional lm-eval device, e.g. cpu")
     result.add_argument("--reuse-model", action="store_true",
                         help="Run the tasks in one isolated process, loading model weights once")
     result.add_argument("--tokenizer-path", type=Path, help="Optional tokenizer directory, e.g. tokenizer-compat")
@@ -220,10 +228,24 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     config, fingerprint = load_utility_config(args.config)
+    if args.execute:
+        environment = build_subprocess_environment(
+            pass_env=tuple(args.pass_env), require_pass_env=True,
+            overrides={"HF_HUB_DISABLE_TELEMETRY": "1", "DISABLE_TELEMETRY": "1"},
+        )
+    qwen4 = MODELS["qwen4_35b_a3b"]
+    if config.model_name_or_path == qwen4.model_id and args.tokenizer_path is None and args.merged_path is None:
+        if args.execute:
+            with isolated_environment(environment):
+                args.tokenizer_path = compatibility_tokenizer_dir(qwen4, config.model_revision)
+        else:
+            print("Qwen4 execution resolves tokenizer-compat at the configured revision. "
+                  "Pass --tokenizer-path to include a local directory in the preview.")
     commands = build_lm_eval_commands(
         config,
         output_dir=args.output_dir,
         adapter_path=args.adapter_path, merged_path=args.merged_path, tokenizer_path=args.tokenizer_path,
+        model_parallel_gib=args.model_parallel_gib,
     )
     print(f"utility_config_sha256={fingerprint}")
     for command in commands:
@@ -235,10 +257,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.execute:
         return 0
 
-    environment = build_subprocess_environment(
-        pass_env=tuple(args.pass_env), require_pass_env=True,
-        overrides={"HF_HUB_DISABLE_TELEMETRY": "1", "DISABLE_TELEMETRY": "1"},
-    )
     if args.reuse_model:
         environment.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
         subprocess.run([sys.executable, "-m", "secpo.evaluation.lm_eval_utility", "--shared-worker"],

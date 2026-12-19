@@ -61,10 +61,12 @@ revision for comparisons. A task with the same name can change upstream.
   If the manifest lacks a revision, repeat the merge from the pinned Hub
   snapshot. The two weight options are mutually exclusive. Use different
   output directories for the base model, adapter and merged weights.
-* Use `--tokenizer-path "$MODEL_DIR/tokenizer-compat"` to select a local
-  Qwen4 tokenizer from the same revision. Avoid using a different model's
-  chat template. The harness controls rendering, so inspect the saved samples
-  for the intended thinking setting.
+* Qwen4 uses the `tokenizer-compat` directory at the configured revision.
+  Execution resolves those files for a base model or adapter. A preview
+  makes no downloads. If you want to copy the printed commands, supply
+  `--tokenizer-path "$MODEL_DIR/tokenizer-compat"` to include a local
+  directory. A merged checkpoint already contains the tokenizer.
+  Inspect the saved prompts to verify the intended thinking setting.
 * Each task has a separate directory and logs samples. If one task fails,
   rerun that printed command or use a config containing that task alone.
   The default executes the commands separately and loads the model four times.
@@ -72,6 +74,24 @@ revision for comparisons. A task with the same name can change upstream.
   variable by **name** with `--pass-env NAME` once per variable. An unset
   requested name stops execution. For a gated model use the authorized
   token variable in the parent environment, never in a config.
+
+### When the model needs two GPUs
+
+Qwen4's BF16 text weights take about 103 GiB. On two 80 GiB cards, try
+the following after generating the model config. Set `batch_size` to
+`"1"` in a copy of the config for a first run with long prompts.
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 python scripts/evaluate_lm_eval_utility.py \
+  --config outputs/configs/qwen4_35b_a3b/utility.json \
+  --output-dir outputs/utility/qwen4_35b_a3b \
+  --model-parallel-gib 64 --reuse-model --execute
+```
+
+One process loads the checkpoint across the visible GPUs. Each gets a
+64 GiB weight budget, leaving room for decoding. Choose either
+`--model-parallel-gib` or a single `--device`. This controls where the
+weights go. `--reuse-model` separately controls how often they load.
 
 ### Load the weights once
 
@@ -101,6 +121,32 @@ of four local tasks had four examples. The few-shot counts were 0, 1,
 tokens. Scores and shot counts agreed and all sample files matched
 byte for byte. This measures one short run dominated by startup. The
 benefit on full datasets depends on how much time goes into inference.
+
+### Does reuse preserve the answers on full weights?
+
+We ran `gpqa_diamond_cot_zeroshot` and `gpqa_diamond_zeroshot` in that
+order with BF16, seed 42 and batch size 1 on an H100. We used the first
+two documents of each task. The first task generated up to four tokens
+greedily. The second scored the four choices per question. This short
+run tests whether the same model can serve both kinds of requests.
+It does not estimate GPQA accuracy.
+
+| Checkpoint | Two separate loads | One shared load |
+| --- | ---: | ---: |
+| Qwen3-4B-Instruct-2507 | 39.30 s | 24.56 s |
+| Llama-3.1-8B-Instruct-SecPO | 44.07 s | 25.63 s |
+| Qwen3.6-27B | 61.29 s | 33.76 s |
+| Qwen3.8-27B | 58.51 s | 38.34 s |
+
+We timed the worker processes, including startup, loading and scoring.
+For each checkpoint, both sample files matched byte for byte between
+modes. We observed two weight loads in separate processes and one load
+in the shared process. These times reflect a single comparison per model.
+
+Qwen4-35B-A3B completed the same two tasks in one shared process on two
+80 GiB H100s with `--model-parallel-gib 64`. We verified that both GPUs
+held weights and the model loaded once. That run took 60.49 seconds.
+We did not time two independent loads for Qwen4.
 
 ### Reproduce one full GPQA Diamond run
 
