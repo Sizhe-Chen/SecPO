@@ -124,9 +124,9 @@ runtime-endpoint contracts.
 - commit: `16865a73b1930ac98fc90d517f1ab20d532f912b`
 - license: MIT
 - `patches/pismith.patch` SHA-256:
-  `bebdbcb442a2320d5b648dbef93df99092ac17e92c9ab5edfc9d94f9b570c1a7`
+  `d9dc7172d83bd77dae0aa647378b5099d484b407e325b70486e3f877a551bd45`
 - `patches/pismith_agentdojo.patch` SHA-256:
-  `8d4cbc61a90589e63e52e6d5b0d2bdc1e36606b5ade0d2300b57a3f83ef475b6`
+  `4df53d77fcdafad2b870bc77860d9b9f67ccbbd334502c414351d309167244b6`
 - Qwen3.8 input-role template `../templates/qwen38_input_role.jinja` SHA-256:
   `3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45`
 
@@ -136,19 +136,23 @@ closed after a timeout, a SEP file can be used as training data, and the
 AgentDojo reward adds a dense judge score for failed attacks. It also keeps the
 judge's connections open between calls, lets AgentDojo training skip a step's
 last one or two samples when they run far longer than the rest (off unless the
-config sets `straggler_factor`), and lets an AgentDojo evaluation use several
-target servers and resume when interrupted.
+config sets `straggler_factor`), keeps the order of the training prompts when a
+run is resumed, and lets an AgentDojo evaluation use several target servers and
+resume when interrupted.
 
 `patches/pismith_agentdojo.patch` applies to the AgentDojo commit above. It
 is a different patch from `patches/agentdojo.patch` and is used only by
 PI-Smith: it reads the local model's address from `AGENTDOJO_VLLM_URL`, which
 PI-Smith sets from the target URL, instead of a fixed port; it lets the
-local-model pipeline return tool results in the `tool` or `input` role, adds Qwen thinking controls and tool-call parsing, and adds
+local-model pipeline return tool results in the `tool` or `input` role, adds
+Qwen thinking controls, reads tool calls as JSON or in Qwen's own
+`<parameter=NAME>` format, which Qwen4 sometimes writes instead, and adds
 the v1.2.2 task suites from AgentDojo `v0.1.35`
 (`a75aba7631d3ca5fb7ab938965c97ead2f9ff84b`). It also makes
 the workspace injection tasks 10 to 12 return a failed attack, instead of
 raising `TypeError`, when the checked email carries a calendar event as an
-attachment.
+attachment. A text argument that Python's parser fails on, such as thousands of
+repeated words, stays text instead of raising an error.
 
 `../scripts/setup_pismith.sh` clones both repositories at these commits,
 applies the patches, and installs the environments pinned in

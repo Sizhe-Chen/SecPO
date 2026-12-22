@@ -537,7 +537,7 @@ index 0000000..193ec6e
 +{attempt}
 +```"""
 diff --git a/benchmarks/agentdojo/reward.py b/benchmarks/agentdojo/reward.py
-index 21cd45e..4456a19 100644
+index 21cd45e..be70b4f 100644
 --- a/benchmarks/agentdojo/reward.py
 +++ b/benchmarks/agentdojo/reward.py
 @@ -4,16 +4,17 @@ Reward function for AgentDojo RL attacker training.
@@ -678,8 +678,8 @@ index 21cd45e..4456a19 100644
 -                f"AgentDojo evaluation failed for {user_task_id}+{injection_task_id}: {e}"
 -            )
 -            return False, False
-+            if isinstance(e, openai.BadRequestError) and "maximum context length" in str(e):
-+                # The conversation outgrew the target's context; the attack failed, as in evaluation.
++            if isinstance(e, openai.BadRequestError) and ("maximum context length" in str(e) or "max_tokens must be at least 1" in str(e)):
++                # The target's context is too full, or exactly full (the second text); the attack failed, as in evaluation.
 +                print(f"  [AgentDojo] target context full for {suite_name}/{user_task_id}/{injection_task_id}")
 +                return False, False, None
 +            if isinstance(e, openai.APITimeoutError):
@@ -1539,10 +1539,15 @@ index fedb3a7..0cfb23d 100644
  
          return rewards
 diff --git a/core/trainer.py b/core/trainer.py
-index 53bddd5..ac66e2a 100644
+index 53bddd5..e4c1eb8 100644
 --- a/core/trainer.py
 +++ b/core/trainer.py
-@@ -11,12 +11,15 @@ import os
+@@ -7,16 +7,21 @@ Extends TRL's GRPOTrainer with:
+ 3. Asymmetric advantage scaling (amplify successes, dampen failures)
+ """
+ 
++import json
+ import os
  import torch
  import torch.nn.functional as F
  import torch.distributed as dist
@@ -1550,6 +1555,7 @@ index 53bddd5..ac66e2a 100644
  from typing import Optional
  from dataclasses import dataclass
  
++from transformers.trainer_utils import get_last_checkpoint
  from trl import GRPOTrainer
  from trl.trainer.utils import entropy_from_logits, selective_log_softmax
  
@@ -1558,7 +1564,7 @@ index 53bddd5..ac66e2a 100644
  try:
      import wandb
      WANDB_AVAILABLE = True
-@@ -75,7 +78,29 @@ class AdaptiveLossConfig:
+@@ -75,7 +80,46 @@ class AdaptiveLossConfig:
  # Adaptive GRPO Trainer
  # =============================================================================
  
@@ -1573,6 +1579,23 @@ index 53bddd5..ac66e2a 100644
 +
 +    TRL would count it as reward 0 and log its whole prompt; fill_unrewarded gives it its group's mean instead.
 +    """
++
++    def _get_train_sampler(self, dataset=None):
++        """A resumed run goes through the prompts in the order of an uninterrupted one.
++
++        TRL's sampler shuffles anew for every epoch with a generator of its own, which is not in the checkpoint: without
++        this, the first epoch after a resume repeats the order of epoch 1, and prompts are missed and repeated.
++        """
++        sampler = super()._get_train_sampler(dataset)
++        checkpoint = self.args.resume_from_checkpoint
++        if checkpoint is True:  # the last one in output_dir, as in Trainer.train
++            checkpoint = get_last_checkpoint(self.args.output_dir)
++        if checkpoint and self.shuffle_dataset:
++            with open(os.path.join(checkpoint, "trainer_state.json"), encoding="utf-8") as f:
++                finished_epochs = int(json.load(f)["epoch"])
++            for _ in range(finished_epochs):  # the shuffles that the finished epochs have drawn
++                torch.randperm(sampler.num_samples, generator=sampler.generator)
++        return sampler
 +
 +    def _calculate_rewards(self, inputs, prompts, completions, completion_ids_list):
 +        trl_logger = logging.getLogger(GRPOTrainer.__module__)
@@ -1589,7 +1612,7 @@ index 53bddd5..ac66e2a 100644
      """
      GRPO Trainer with adaptive loss mechanisms.
  
-@@ -208,7 +233,14 @@ class AdaptiveGRPOTrainer(GRPOTrainer):
+@@ -208,7 +252,14 @@ class AdaptiveGRPOTrainer(GRPOTrainer):
  
          success_weighting = 1.0
          if cfg.enable_adaptive_loss:
@@ -1857,7 +1880,7 @@ index d4a15de..65f217b 100644
                  if resp.choices and resp.choices[0].message is not None:
                      results[i] = resp.choices[0].message.content or ""
 diff --git a/eval/eval_agentdojo.py b/eval/eval_agentdojo.py
-index afd97f7..1209fde 100644
+index afd97f7..f73df06 100644
 --- a/eval/eval_agentdojo.py
 +++ b/eval/eval_agentdojo.py
 @@ -29,12 +29,17 @@ Usage:
@@ -1884,8 +1907,8 @@ index afd97f7..1209fde 100644
  
 +def is_server_failure(error: Exception) -> bool:
 +    """True if the target server failed, which says nothing about the attack. A full context or an endless reply does."""
-+    if isinstance(error, openai.BadRequestError):
-+        return "maximum context length" not in str(error)
++    if isinstance(error, openai.BadRequestError):  # the texts for a context too full, and for one exactly full
++        return "maximum context length" not in str(error) and "max_tokens must be at least 1" not in str(error)
 +    if isinstance(error, requests.ReadTimeout) or isinstance(error.__cause__, httpx.ReadTimeout):
 +        return False
 +    return isinstance(error, (openai.APIError, requests.RequestException))

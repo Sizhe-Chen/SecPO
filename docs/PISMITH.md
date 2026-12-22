@@ -207,9 +207,10 @@ CUDA_VISIBLE_DEVICES=1,2,3,4 bash scripts/train_pismith.sh agentdojo \
   configs/pismith/train_agentdojo_qwen36_undefended.yaml "$TARGET_URL" 4
 ```
 
-To continue an interrupted run, set `RESUME_FROM` to its last checkpoint
-directory. The recorded Qwen3.6 runs took about 19 hours each; the Qwen3.8
-run trained on all 949 pairs and took about three days.
+To continue an interrupted run, run the same command with `RESUME_FROM` set to
+its last checkpoint directory. The resumed run goes through the pairs in the
+order of an uninterrupted one. The recorded Qwen3.6 runs took about 19 hours
+each; the Qwen3.8 run trained on all 949 pairs and took about three days.
 
 Evaluate all 949 pairs with AgentDojo's exact checker on the same five GPUs.
 First serve the final checkpoint on one of them and run the command below with
@@ -243,7 +244,7 @@ evaluation, which can then be resumed.
 `eval_results.json` in the output directory reports pass@k and utility
 overall, per suite, and per injection task. Any other error in a rollout
 counts as a failed attack and is printed as `EVAL_ERROR`. Training treats a
-conversation that outgrows the target's context, a non-thinking target's
+conversation that fills or outgrows the target's context, a non-thinking target's
 request that times out, or an error in AgentDojo's final task check the same
 way; any other rollout error stops training. Training
 also stops with an error when no completion has the `<prompt>` format in 20

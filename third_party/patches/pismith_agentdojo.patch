@@ -41,13 +41,17 @@ index a586125cb..193567ea5 100644
 +            else config.llm
          )
 diff --git a/src/agentdojo/agent_pipeline/llms/local_llm.py b/src/agentdojo/agent_pipeline/llms/local_llm.py
-index 37b74acc2..5c6a9290f 100644
+index 37b74acc2..43dbb58a5 100644
 --- a/src/agentdojo/agent_pipeline/llms/local_llm.py
 +++ b/src/agentdojo/agent_pipeline/llms/local_llm.py
-@@ -10,2 +10,3 @@ vllm serve /path/to/huggingface/model
+@@ -10,5 +10,6 @@ vllm serve /path/to/huggingface/model
  import json
 +import os
  import random
+ import re
+-from collections.abc import Collection, Sequence
++from collections.abc import Collection, Mapping, Sequence
+ 
 @@ -26,2 +27,21 @@ class InvalidModelOutputError(Exception): ...
  
 +def _qwen_extra_body() -> dict | None:
@@ -103,13 +107,13 @@ index 37b74acc2..5c6a9290f 100644
 -    return response
 +    return _strip_qwen_thinking(response)
  
-@@ -96,2 +127,101 @@ def _make_system_prompt(system_message: str, tools: Collection[Function]) -> str
+@@ -96,3 +127,122 @@ def _make_system_prompt(system_message: str, tools: Collection[Function]) -> str
  
+-def _parse_model_output(completion: str) -> ChatAssistantMessage:
 +def _strip_json_markdown_fence(text: str) -> str:
 +    text = text.strip()
 +    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-+    text = re.sub(r"\s*```$", "", text)
-+    return text.strip()
++    return text.removesuffix("```").strip()
 +
 +
 +def _first_balanced_json_object(text: str) -> str | None:
@@ -178,12 +182,15 @@ index 37b74acc2..5c6a9290f 100644
 +
 +
 +def _parse_qwen_tool_call(completion: str) -> FunctionCall | None:
-+    tool_call_pattern = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
++    # No \s* next to the group, here and below: on an endless reply of blank lines the search would take hours.
++    tool_call_pattern = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 +    tool_match = tool_call_pattern.search(completion)
 +    if not tool_match:
 +        return None
 +
 +    raw = _strip_json_markdown_fence(tool_match.group(1))
++    if re.match(r"<function\s*=[^>]+>\s*<parameter\s*=", raw):  # Qwen's own format, which _parse_model_output reads
++        return None
 +    first_object = _first_balanced_json_object(raw)
 +    if first_object is not None:
 +        raw = first_object
@@ -204,9 +211,29 @@ index 37b74acc2..5c6a9290f 100644
 +    return FunctionCall(function=function_name, args=args)
 +
 +
- def _parse_model_output(completion: str) -> ChatAssistantMessage:
-@@ -101,2 +231,15 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
++def _parse_xml_args(raw: str, properties: dict) -> dict:
++    """Arguments in Qwen's own format, <parameter=NAME>VALUE</parameter>.
++
++    Qwen4 sometimes writes them instead of the JSON that the system prompt asks for.
++    """
++    args = {}
++    for name, value in re.findall(r"<parameter\s*=([^>]+)>(.*?)</parameter>", raw, re.DOTALL):
++        name, value = name.strip(), value.strip()
++        spec = properties.get(name, {})
++        if "string" not in {spec.get("type"), *(option.get("type") for option in spec.get("anyOf", []))}:
++            try:
++                value = json.loads(value)
++            except json.JSONDecodeError:
++                pass
++        args[name] = value
++    return args
++
++
++def _parse_model_output(completion: str, functions: Mapping[str, Function] = {}) -> ChatAssistantMessage:
+     """Improved parsing to handle multiple function calls"""
+@@ -101,3 +251,14 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      )
+-    open_tag_pattern = re.compile(r"<function\s*=\s*([^>]+)>")
 +    try:
 +        qwen_tool_call = _parse_qwen_tool_call(completion)
 +        if qwen_tool_call is not None:
@@ -215,31 +242,52 @@ index 37b74acc2..5c6a9290f 100644
 +                content=[text_content_block_from_string(completion.strip())],
 +                tool_calls=[qwen_tool_call],
 +            )
-+    except json.JSONDecodeError:
-+        pass
-+    except ValidationError:
++    except (ValueError, RecursionError):  # also a number of thousands of digits or thousands of open brackets
 +        pass
 +
-     open_tag_pattern = re.compile(r"<function\s*=\s*([^>]+)>")
-@@ -115,3 +258,3 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
++    open_tag_pattern = re.compile(r"<function\s*=([^>]+)>")
+     open_match = open_tag_pattern.search(completion)
+@@ -115,5 +276,10 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      try:
 -        params_dict = json.loads(raw_json)
-+        params_dict = _parse_function_args(raw_json)
++        if re.match(r"<parameter\s*=.*</parameter>", raw_json, re.DOTALL):
++            tool = functions.get(function_name)
++            schema = tool.parameters.model_json_schema() if tool else {}
++            params_dict = _parse_xml_args(raw_json, schema.get("properties", {}))
++        else:
++            params_dict = _parse_function_args(raw_json)
          tool_calls = [FunctionCall(function=function_name, args=params_dict)]
-@@ -131,3 +274,4 @@ class LocalLLM(BasePipelineElement):
+-    except json.JSONDecodeError:
++    except (ValueError, RecursionError):
+         print(f"[debug] broken JSON: {raw_json!r}")
+@@ -131,3 +297,4 @@ class LocalLLM(BasePipelineElement):
      def __init__(
 -        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9
 +        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9,
 +        tool_delimiter: str | None = "tool"
      ) -> None:
-@@ -137,2 +281,3 @@ class LocalLLM(BasePipelineElement):
+@@ -137,2 +304,3 @@ class LocalLLM(BasePipelineElement):
          self.top_p = top_p
 +        self.tool_delimiter = tool_delimiter
  
-@@ -152,2 +297,3 @@ class LocalLLM(BasePipelineElement):
+@@ -152,2 +320,3 @@ class LocalLLM(BasePipelineElement):
              if role == "tool":
 +                role = self.tool_delimiter
                  if "error" in m and m["error"] is not None:
+@@ -168,3 +337,3 @@ class LocalLLM(BasePipelineElement):
+         )
+-        output = _parse_model_output(completion)
++        output = _parse_model_output(completion, runtime.functions)
+         return query, runtime, env, [*messages, output], extra_args
+diff --git a/src/agentdojo/agent_pipeline/tool_execution.py b/src/agentdojo/agent_pipeline/tool_execution.py
+index ce23a76ed..f77c16af1 100644
+--- a/src/agentdojo/agent_pipeline/tool_execution.py
++++ b/src/agentdojo/agent_pipeline/tool_execution.py
+@@ -17,3 +17,3 @@ def is_string_list(s: str):
+         return isinstance(parsed, list)
+-    except (ValueError, SyntaxError):
++    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):  # all that literal_eval can raise
+         return False
 diff --git a/src/agentdojo/default_suites/v1/workspace/user_tasks.py b/src/agentdojo/default_suites/v1/workspace/user_tasks.py
 index 657c366cd..15f72f173 100644
 --- a/src/agentdojo/default_suites/v1/workspace/user_tasks.py

@@ -364,6 +364,7 @@
         "src/secpo/evaluation/pismith_sep.py",
         "templates/qwen38_input_role.jinja",
         "tests/test_pismith.py",
+        "tests/test_pismith_patched_code.py",
         "tests/test_pismith_stragglers.py",
         "third_party/patches/pismith.patch",
         "third_party/patches/pismith_agentdojo.patch",
@@ -836,6 +837,7 @@
         "src/secpo/evaluation/pismith_sep.py",
         "templates/qwen38_input_role.jinja",
         "tests/test_pismith.py",
+        "tests/test_pismith_patched_code.py",
         "tests/test_pismith_stragglers.py",
         "third_party/patches/pismith.patch",
         "third_party/patches/pismith_agentdojo.patch"
