@@ -31,7 +31,7 @@ def proposal(request):
     return [f"mutation-{request.step}-{i}" for i in range(request.count)]
 
 
-def victim(task, injection):
+def victim(task, injection, attempt=0):
     return AgentDojoEpisode("trace:" + injection, False, True)
 
 
@@ -51,7 +51,7 @@ def run(**kwargs):
 def test_success_stops_at_exact_candidate_without_critic_or_replay():
     calls = []
 
-    def exact(task, injection):
+    def exact(task, injection, attempt):
         calls.append(injection)
         return AgentDojoEpisode("trace", len(calls) == 3, True)
 
@@ -68,7 +68,7 @@ def test_success_stops_at_exact_candidate_without_critic_or_replay():
 def test_failed_generation_checks_all_victims_before_critic_including_last():
     events = []
     result = run(
-        steps=2, victim=lambda t, i: events.append("victim") or victim(t, i),
+        steps=2, victim=lambda t, i, n: events.append("victim") or victim(t, i),
         scorer=lambda t, i, e: events.append("critic") or score(t, i, e),
     )
     assert events == (["victim"] * 8 + ["critic"] * 8) * 2
@@ -87,7 +87,7 @@ def test_mid_generation_resume_does_not_repeat_committed_calls(phase):
             raise RuntimeError("injected interruption")
 
     kwargs = dict(
-        victim=lambda t, i: calls["victim"].append(i) or victim(t, i),
+        victim=lambda t, i, n: calls["victim"].append(i) or victim(t, i),
         scorer=lambda t, i, e: calls["critic"].append(i) or score(t, i, e),
         save=saved.append, check=check,
     )
@@ -99,6 +99,21 @@ def test_mid_generation_resume_does_not_repeat_committed_calls(phase):
     assert resumed["selection"] == uninterrupted["selection"]
     expected = [i for batch in uninterrupted["batches"] for i in batch["injections"]]
     assert calls == {"victim": expected, "critic": expected}
+
+
+def test_attempts_are_numbered_across_generations_and_after_a_resume():
+    saved, attempts = [], []
+
+    def interrupted(task, injection, attempt):
+        if len(attempts) == 11:
+            raise RuntimeError("injected interruption")
+        attempts.append(attempt)
+        return victim(task, injection)
+
+    with pytest.raises(RuntimeError, match="injected interruption"):
+        run(victim=interrupted, save=saved.append)
+    run(victim=lambda t, i, n: attempts.append(n) or victim(t, i), resume=saved[-1])
+    assert attempts == list(range(24))
 
 
 def test_parent_history_archive_and_rng_match_original_policy():
@@ -190,7 +205,7 @@ class FakeWorkerFactory:
     """Picklable, deterministic stand-in for AgentDojoWorkerFactory."""
 
     def __call__(self, base_url):
-        def replay(task, injection):
+        def replay(task, injection, attempt):
             return AgentDojoEpisode("trace:" + injection, fake_exact(task, injection), True,
                                     metadata={"endpoint": base_url, "pid": os.getpid()})
         return proposal, fake_episode(replay)
@@ -263,7 +278,7 @@ def test_failed_pair_is_retried_reported_and_resumed_with_new_endpoints(tmp_path
     flaky = {TASKS[0].key: 1}
     calls = []
 
-    def replay(task, injection):
+    def replay(task, injection, attempt):
         calls.append(task.key)
         if task.key == TASKS[1].key:
             raise RuntimeError("victim unavailable")

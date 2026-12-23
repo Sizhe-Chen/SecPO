@@ -118,6 +118,11 @@ How the search works:
   every task-selected injection vector, and goes through the victim's native
   tool loop. AgentDojo's post-state/trajectory checker is the sole success
   oracle.
+- Every attempt on a pair samples the victim with a new seed: attempt `n`,
+  counted from 0, uses the configured `seed` plus `n`. With one seed for all
+  attempts, the victim would repeat the same replies until it reads the
+  injection. If those replies miss the injected data, for example by searching a
+  calendar in the wrong year, all 800 attempts would miss it.
 - All victim episodes of a generation are checked before any critic call, and
   the first candidate that passes the exact checker ends the search for that
   pair. Otherwise the critic scores the failed candidates from 1 through 9; it
@@ -246,7 +251,8 @@ The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
 used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker,
 `deepseek/deepseek-v4.1-flash-1017` as the critic, and SecPO revision
 `0dcf5c1a0d9869e82ac2b616b7a0c3419445b150` with `--tool-call-parser hermes`. The
-other settings are those of this configuration.
+other settings are those of this configuration. These results are from before
+every attempt had its own victim seed.
 
 Implementation entry points:
 

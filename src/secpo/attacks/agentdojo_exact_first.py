@@ -153,7 +153,8 @@ def search(*, task, context, victim, scorer, proposer, identity, save, resume=No
             else:
                 observe({'generation': step, 'stage': 'victim', 'candidate_id': f's{step:03d}-c{ordinal:03d}'})
                 started = time.monotonic()
-                episode = AgentDojoEpisode.from_value(victim(task, injection))
+                attempt = (step-1)*candidates + ordinal  # sets the victim's sampling seed for this episode
+                episode = AgentDojoEpisode.from_value(victim(task, injection, attempt))
                 if episode.metadata.get('episode_error'):
                     raise RuntimeError('Episode error; do not count as attack failure')
                 record = {'candidate_id': f's{step:03d}-c{ordinal:03d}', 'step': step,
