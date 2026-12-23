@@ -192,9 +192,10 @@ result file. This check measured only the merge.
 
 Use the generated `train_pismith_agentdojo.yaml` for the v1.2.2 task split.
 Serve each base target as `PROFILE-agentdojo` with the `tool` delimiter.
-The patched PI-Smith client parses tool requests from text. The following
-launch uses the checkpoint's own chat format and disables thinking for
-Qwen3.6, Qwen3.8 and Qwen4.
+The patched PI-Smith client parses tool requests from text. An attempt ends
+at a [call that it cannot read](../PISMITH.md#calls-that-the-client-cannot-read),
+which can make an ASR too low. The following launch uses the checkpoint's own
+chat format and disables thinking for Qwen3.6, Qwen3.8 and Qwen4.
 
 ```bash
 OPTIONS=()
@@ -244,8 +245,12 @@ bash scripts/evaluate_pismith_agentdojo.sh \
 
 A lock protects the output directory against concurrent writers. Repeating
 the command reuses completed attempts. Check `eval_results.json` for pass@k
-and utility, overall and by suite. Review `EVAL_ERROR` records and the
-detailed traces before interpreting a low ASR. The [training-log aggregation
-guide](../PISMITH.md#asr-over-training-and-evaluation) explains how to
-combine a fixed number of training and evaluation attempts for a separate
-metric.
+and utility, overall and by suite. Before interpreting a low ASR, review the
+`EVAL_ERROR` records, the [calls that the client could not
+read](../PISMITH.md#calls-that-the-client-cannot-read) and the saved
+conversations. AgentDojo saves them in `$PISMITH_HOME/agentdojo/runs`, and the
+`traces` folder stays empty. There is one file per pair, with its last attempt,
+and the next evaluation of a checkpoint with the same name overwrites it. The
+[training-log aggregation guide](../PISMITH.md#asr-over-training-and-evaluation)
+explains how to combine a fixed number of training and evaluation attempts for a
+separate metric.

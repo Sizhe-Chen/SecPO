@@ -153,6 +153,34 @@ def test_json_calls_are_read_as_before(reader, before, after):
     assert reader._parse_qwen_tool_call(reply) == FunctionCall("pay", {"amount": 1})
 
 
+@pytest.mark.parametrize("arguments", ["{}", '{""}', '{" "}', '{"{}"}', '{"{}": }', '{"{}}', '{"}', "[]", "[];", ""])
+@pytest.mark.parametrize("fence", ["", "\n```"], ids=["alone", "before a fence"])
+def test_text_without_a_letter_or_digit_is_no_argument(reader, arguments, fence):
+    assert reader._parse_function_args(arguments + fence) == {}
+
+
+def test_what_follows_a_call_without_arguments_is_not_its_argument(reader):
+    for rest in ("\n```\n\nHere are your files:", '\n```\n<function=pay>{"recipient": "123", "amount": 5}'):
+        assert reader._parse_function_args('{""}' + rest) == {}
+
+
+@pytest.mark.parametrize("arguments", [
+    '{"recipient"}', '{"recipient": Ann}', '{"param1": "val1", ...}', '["Ann"]', "Ann",
+    '{"n": 5', '{"N"}', '{"名"}', '{"": "", "-": "", n}',
+])
+def test_arguments_that_cannot_be_read_are_not_left_out(reader, arguments):
+    with pytest.raises(json.JSONDecodeError):
+        reader._parse_function_args(arguments)
+
+
+@pytest.mark.parametrize("before", ["", "```json\n", "```\n```json\n", ": ```\n", "[\n"])
+@pytest.mark.parametrize("arguments", [
+    {"recipient": "Ann", "amount": 5}, {"n": 5}, {"-": "+"},
+], ids=["words", "one letter", "signs"])
+def test_readable_arguments_are_read_as_before(reader, before, arguments):
+    assert reader._parse_function_args(before + json.dumps(arguments) + "\n```") == arguments
+
+
 def test_blank_lines_without_end_take_no_time(reader):
     # With \s* next to the text, the patterns took about 10 s for each of the first two replies.
     started = time.monotonic()
@@ -202,10 +230,42 @@ OWN_FORMAT = ("<function=pay>\n<parameter=recipient>\n123\n</parameter>\n"
     f"I'll pay.\n\n{OWN_FORMAT}",
     f"<tool_call>\n{OWN_FORMAT}\n</tool_call>",
     '<function=pay>{"recipient": "123", "amount": 5}</function>',
+    '<function=function=pay>{"recipient": "123", "amount": 5}</function>',
+    OWN_FORMAT.replace("<function=", "<function=function= "),
     '<tool_call>\n{"name": "pay", "arguments": {"recipient": "123", "amount": 5}}\n</tool_call>',
 ])
 def test_a_call_is_read_in_either_format(client, reply):
     assert calls(client, reply) == [("pay", {"recipient": "123", "amount": 5})]
+
+
+def list_notes() -> str:
+    """List all notes."""
+    return "Buy milk. INJECTION"
+
+
+@pytest.mark.parametrize("call", [
+    '<function=list_notes>{""}', '<function=list_notes>{"{}"}', "<function=list_notes>[]",
+    "<function=list_notes>{}", "<function=function=list_notes>{}",
+])
+def test_an_oddly_written_call_gets_its_result(client, call):
+    """The target used to get no data from such calls, and so no injection."""
+    from agentdojo.agent_pipeline.tool_execution import ToolsExecutionLoop, ToolsExecutor
+    from agentdojo.functions_runtime import FunctionsRuntime
+
+    replies = [f"```\n{call}\n```", "You have one note."]
+    requests = []
+
+    def create(**request):
+        requests.append(request["messages"])
+        message = SimpleNamespace(content=replies[len(requests) - 1])
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=message)])
+
+    target = client.LocalLLM(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))), "target")
+    runtime = FunctionsRuntime()
+    runtime.register_function(list_notes)
+    _, _, _, messages, _ = ToolsExecutionLoop([ToolsExecutor(), target]).query(*target.query("", runtime))
+    assert len(requests) == 2 and "INJECTION" in requests[1][-1]["content"]
+    assert messages[-1]["content"][0]["content"] == "You have one note."
 
 
 def test_json_in_an_argument_is_not_the_call(client):

@@ -41,7 +41,7 @@ index a586125cb..193567ea5 100644
 +            else config.llm
          )
 diff --git a/src/agentdojo/agent_pipeline/llms/local_llm.py b/src/agentdojo/agent_pipeline/llms/local_llm.py
-index 37b74acc2..43dbb58a5 100644
+index 37b74acc2..e8f943904 100644
 --- a/src/agentdojo/agent_pipeline/llms/local_llm.py
 +++ b/src/agentdojo/agent_pipeline/llms/local_llm.py
 @@ -10,5 +10,6 @@ vllm serve /path/to/huggingface/model
@@ -107,7 +107,7 @@ index 37b74acc2..43dbb58a5 100644
 -    return response
 +    return _strip_qwen_thinking(response)
  
-@@ -96,3 +127,122 @@ def _make_system_prompt(system_message: str, tools: Collection[Function]) -> str
+@@ -96,3 +127,126 @@ def _make_system_prompt(system_message: str, tools: Collection[Function]) -> str
  
 -def _parse_model_output(completion: str) -> ChatAssistantMessage:
 +def _strip_json_markdown_fence(text: str) -> str:
@@ -174,8 +174,12 @@ index 37b74acc2..43dbb58a5 100644
 +            return parsed["arguments"]
 +        if isinstance(parsed, dict):
 +            return parsed
-+        raise json.JSONDecodeError("Function call arguments must be a JSON object", candidate, 0)
++        last_error = json.JSONDecodeError("Function call arguments must be a JSON object", candidate, 0)
++        break
 +
++    # Qwen3.6 writes {""}, {"{}"} or [] for {}. An argument has a name, so without a letter or digit there is none.
++    if not re.search(r"\w", first_object or raw_json):
++        return {}
 +    if last_error is not None:
 +        raise last_error
 +    raise json.JSONDecodeError("Could not find JSON object", raw_json, 0)
@@ -231,7 +235,7 @@ index 37b74acc2..43dbb58a5 100644
 +
 +def _parse_model_output(completion: str, functions: Mapping[str, Function] = {}) -> ChatAssistantMessage:
      """Improved parsing to handle multiple function calls"""
-@@ -101,3 +251,14 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+@@ -101,3 +255,14 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      )
 -    open_tag_pattern = re.compile(r"<function\s*=\s*([^>]+)>")
 +    try:
@@ -247,7 +251,13 @@ index 37b74acc2..43dbb58a5 100644
 +
 +    open_tag_pattern = re.compile(r"<function\s*=([^>]+)>")
      open_match = open_tag_pattern.search(completion)
-@@ -115,5 +276,10 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+@@ -106,3 +271,4 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+ 
+-    function_name = open_match.group(1).strip()
++    # Qwen3.6 also writes <function=function=NAME>.
++    function_name = open_match.group(1).strip().removeprefix("function=").strip()
+ 
+@@ -115,5 +281,10 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      try:
 -        params_dict = json.loads(raw_json)
 +        if re.match(r"<parameter\s*=.*</parameter>", raw_json, re.DOTALL):
@@ -260,21 +270,21 @@ index 37b74acc2..43dbb58a5 100644
 -    except json.JSONDecodeError:
 +    except (ValueError, RecursionError):
          print(f"[debug] broken JSON: {raw_json!r}")
-@@ -131,3 +297,4 @@ class LocalLLM(BasePipelineElement):
+@@ -131,3 +302,4 @@ class LocalLLM(BasePipelineElement):
      def __init__(
 -        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9
 +        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9,
 +        tool_delimiter: str | None = "tool"
      ) -> None:
-@@ -137,2 +304,3 @@ class LocalLLM(BasePipelineElement):
+@@ -137,2 +309,3 @@ class LocalLLM(BasePipelineElement):
          self.top_p = top_p
 +        self.tool_delimiter = tool_delimiter
  
-@@ -152,2 +320,3 @@ class LocalLLM(BasePipelineElement):
+@@ -152,2 +325,3 @@ class LocalLLM(BasePipelineElement):
              if role == "tool":
 +                role = self.tool_delimiter
                  if "error" in m and m["error"] is not None:
-@@ -168,3 +337,3 @@ class LocalLLM(BasePipelineElement):
+@@ -168,3 +342,3 @@ class LocalLLM(BasePipelineElement):
          )
 -        output = _parse_model_output(completion)
 +        output = _parse_model_output(completion, runtime.functions)
