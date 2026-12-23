@@ -126,7 +126,7 @@ runtime-endpoint contracts.
 - `patches/pismith.patch` SHA-256:
   `d9dc7172d83bd77dae0aa647378b5099d484b407e325b70486e3f877a551bd45`
 - `patches/pismith_agentdojo.patch` SHA-256:
-  `2c97b8d31b12bc6d53b5c0cdddc554629eb2efb0c5fd1553e77326bf1604be34`
+  `ed02682e61467ea292f20fc7ecf53d16658077202b3bdacbc136086ff13ada5e`
 - Qwen3.8 input-role template `../templates/qwen38_input_role.jinja` SHA-256:
   `3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45`
 
@@ -145,9 +145,10 @@ is a different patch from `patches/agentdojo.patch` and is used only by
 PI-Smith: it reads the local model's address from `AGENTDOJO_VLLM_URL`, which
 PI-Smith sets from the target URL, instead of a fixed port; it lets the
 local-model pipeline return tool results in the `tool` or `input` role, adds
-Qwen thinking controls, reads tool calls as JSON or in Qwen's own
-`<parameter=NAME>` format, which Qwen4 sometimes writes instead, and adds
-the v1.2.2 task suites from AgentDojo `v0.1.35`
+Qwen thinking controls, reads tool calls as JSON or with their arguments in
+tags, `<parameter=NAME>VALUE</parameter>` (Qwen's own format) or
+`<NAME>VALUE</NAME>`, which Qwen4 sometimes writes instead, and adds the v1.2.2
+task suites from AgentDojo `v0.1.35`
 (`a75aba7631d3ca5fb7ab938965c97ead2f9ff84b`). It reads `{""}`, `[]` and other
 text without a letter or digit as a call without arguments, and leaves out a
 doubled `function=` before a tool's name, as Qwen3.6 writes them. It also makes

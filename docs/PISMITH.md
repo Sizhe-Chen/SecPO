@@ -317,6 +317,10 @@ The attackers were trained with the same client, where unreadable calls ended
 about 3%, 7% and 14% of the attempts. In the recorded Qwen3.8-27B runs, such
 calls ended fewer than 1% of the attempts, and no user task was lost to them.
 
+Qwen4-35B-A3B sometimes writes the arguments in tags instead of JSON, as
+`<parameter=query>Hawaii</parameter>` or `<query>Hawaii</query>`. The client now
+reads both. This page has no Qwen4 results.
+
 Other calls can still be unreadable. Before you trust a low ASR, look for user
 tasks that the target never completes (`utility` in `eval_detailed.jsonl`), and
 count the unreadable calls in the saved output of the training or evaluation

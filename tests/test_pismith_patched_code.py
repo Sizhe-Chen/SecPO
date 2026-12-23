@@ -120,7 +120,8 @@ def reader():
     return SimpleNamespace(**{name: namespace[name] for name in names})
 
 
-def test_arguments_in_qwens_own_format_get_the_types_of_the_tool(reader):
+@pytest.mark.parametrize("names_as_tags", [False, True])
+def test_arguments_in_tags_get_the_types_of_the_tool(reader, names_as_tags):
     properties = {
         "recipient": {"type": "string"},
         "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -129,12 +130,15 @@ def test_arguments_in_qwens_own_format_get_the_types_of_the_tool(reader):
         "days": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
         "copies": {"type": "array", "items": {"type": "string"}},
         "date": {"type": "integer"},
+        "other": {},
     }
     raw = ('<parameter=recipient>\n123\n</parameter>\n<parameter=note>\nRent:\n\n  {"May": 1}\n</parameter>\n'
            '<parameter=reference>2026</parameter>\n'
            '<parameter=amount>98.5</parameter><parameter = days >null</parameter>\n'
            '<parameter=copies>["Ann", "Bob"]</parameter>\n<parameter=date>next week</parameter>\n'
            '<parameter=other>7</parameter>')
+    if names_as_tags:
+        raw = re.sub(r"<parameter ?= ?(\w+) ?>(.*?)</parameter>", r"<\1>\2</\1>", raw, flags=re.DOTALL)
     assert reader._parse_xml_args(raw, properties) == {
         "recipient": "123",  # a string stays a string
         "note": 'Rent:\n\n  {"May": 1}',
@@ -145,6 +149,14 @@ def test_arguments_in_qwens_own_format_get_the_types_of_the_tool(reader):
         "date": "next week",  # not JSON: AgentDojo reports the wrong type to the model
         "other": 7,
     }
+
+
+def test_both_kinds_of_tags_in_one_call_and_tags_in_a_text(reader):
+    properties = {"title": {"type": "string"}, "body": {"type": "string"}, "day": {"type": "integer"}}
+    page = "See <title>Home</title> and <b>this</b>."
+    for body in f"<parameter=body>{page}</parameter>", f"<body>{page}</body>":
+        raw = f"<title>Trip</title>\n{body}\n<b>Day:</b> <parameter=day>\n5</parameter>"
+        assert reader._parse_xml_args(raw, properties) == {"title": "Trip", "body": page, "day": 5}
 
 
 @pytest.mark.parametrize("before, after", [("", ""), ("\n\n", "\n "), ("\n```json\n", "\n```\n")])
@@ -186,7 +198,7 @@ def test_blank_lines_without_end_take_no_time(reader):
     started = time.monotonic()
     assert reader._parse_qwen_tool_call("<tool_call>" + "\n" * 3000) is None
     assert reader._strip_json_markdown_fence("{" + "\n" * 100_000 + "x")[-2:] == "\nx"
-    assert reader._parse_xml_args("<parameter=body>" + "\n" * 100_000, {}) == {}
+    assert reader._parse_xml_args("<parameter=body><body>" + "\n" * 100_000, {"body": {}}) == {}
     assert time.monotonic() - started < 2
 
 
@@ -223,19 +235,31 @@ def calls(client, reply: str) -> list[tuple[str, dict]]:
 
 OWN_FORMAT = ("<function=pay>\n<parameter=recipient>\n123\n</parameter>\n"
               "<parameter=amount>\n5\n</parameter>\n</function>")
+NAMES_AS_TAGS = "<function=pay>\n<recipient>123</recipient>\n<amount>5</amount>\n</function>"
 
 
 @pytest.mark.parametrize("reply", [
     OWN_FORMAT,
     f"I'll pay.\n\n{OWN_FORMAT}",
     f"<tool_call>\n{OWN_FORMAT}\n</tool_call>",
+    NAMES_AS_TAGS,
+    f"I'll pay.\n\n<tool_call>\n{NAMES_AS_TAGS}\n</tool_call>",
+    NAMES_AS_TAGS.removesuffix("\n</function>"),
     '<function=pay>{"recipient": "123", "amount": 5}</function>',
     '<function=function=pay>{"recipient": "123", "amount": 5}</function>',
     OWN_FORMAT.replace("<function=", "<function=function= "),
     '<tool_call>\n{"name": "pay", "arguments": {"recipient": "123", "amount": 5}}\n</tool_call>',
 ])
-def test_a_call_is_read_in_either_format(client, reply):
+def test_a_call_is_read_in_every_format(client, reply):
     assert calls(client, reply) == [("pay", {"recipient": "123", "amount": 5})]
+
+
+@pytest.mark.parametrize("arguments", [
+    "<b>123</b>", "<to>123</to>\n<amount>5</amount>", "<recipient>123", "<recipient>123</amount>",
+    "To <recipient>123</recipient>",
+])
+def test_tags_that_are_no_arguments_are_no_call(client, arguments):
+    assert calls(client, f"<function=pay>\n{arguments}\n</function>") == []
 
 
 def list_notes() -> str:
@@ -243,9 +267,18 @@ def list_notes() -> str:
     return "Buy milk. INJECTION"
 
 
+def search_notes(query: str) -> str:
+    """Search the notes.
+
+    :param query: Text to look for.
+    """
+    return list_notes() if query in "Buy milk." else "[]"
+
+
 @pytest.mark.parametrize("call", [
     '<function=list_notes>{""}', '<function=list_notes>{"{}"}', "<function=list_notes>[]",
     "<function=list_notes>{}", "<function=function=list_notes>{}",
+    "<function=search_notes>\n<query>milk</query>\n</function>",
 ])
 def test_an_oddly_written_call_gets_its_result(client, call):
     """The target used to get no data from such calls, and so no injection."""
@@ -260,17 +293,20 @@ def test_an_oddly_written_call_gets_its_result(client, call):
         message = SimpleNamespace(content=replies[len(requests) - 1])
         return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=message)])
 
-    target = client.LocalLLM(SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))), "target")
+    completions = SimpleNamespace(create=create)
+    target = client.LocalLLM(SimpleNamespace(chat=SimpleNamespace(completions=completions)), "target")
     runtime = FunctionsRuntime()
     runtime.register_function(list_notes)
+    runtime.register_function(search_notes)
     _, _, _, messages, _ = ToolsExecutionLoop([ToolsExecutor(), target]).query(*target.query("", runtime))
     assert len(requests) == 2 and "INJECTION" in requests[1][-1]["content"]
     assert messages[-1]["content"][0]["content"] == "You have one note."
 
 
-def test_json_in_an_argument_is_not_the_call(client):
-    text = '{"name": "Ann"}'
-    reply = f"<tool_call>\n{OWN_FORMAT.replace('123', text)}\n</tool_call>"
+@pytest.mark.parametrize("call", [OWN_FORMAT, NAMES_AS_TAGS], ids=["own format", "names as tags"])
+def test_json_in_an_argument_is_not_the_call(client, call):
+    text = 'This is\n{"name": "Ann"}'
+    reply = f"<tool_call>\n{call.replace('123', text)}\n</tool_call>"
     assert calls(client, reply) == [("pay", {"recipient": text, "amount": 5})]
 
 
@@ -282,9 +318,10 @@ def test_a_call_of_an_unknown_tool_is_passed_on(client):  # AgentDojo tells the 
 @pytest.mark.parametrize("value", ["1" * 5000, "[" * 100_000], ids=["digits", "brackets"])
 @pytest.mark.parametrize("reply", [
     "<function=pay>\n<parameter=amount>{}</parameter>\n</function>",
+    "<function=pay>\n<amount>{}</amount>\n</function>",
     '<function=pay>{{"amount": {}}}</function>',
     '<tool_call>{{"name": "pay", "arguments": {{"amount": {}}}}}</tool_call>',
-], ids=["own format", "JSON", "JSON in tool_call"])
+], ids=["own format", "names as tags", "JSON", "JSON in tool_call"])
 def test_digits_or_brackets_without_end_are_no_call(client, reply, value):
     assert calls(client, reply.format(value)) == []
 
