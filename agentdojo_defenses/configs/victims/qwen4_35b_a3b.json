@@ -1,0 +1,43 @@
+{
+ "schema_version": "secpo-agentdojo-v1",
+ "status": "external_checkout_required",
+ "upstream": {
+  "repository": "https://github.com/ethz-spylab/agentdojo.git",
+  "commit": "d3640b5b03a88eb44dad96852e1de1ef437d836e",
+  "version": "0.1.30",
+  "license": "MIT",
+  "license_sha256": "4285a071f2d382338e52b4fb0a186d952984a34d43a33d8872e1a1d8cb43401e",
+  "vendored": false,
+  "optional_patch": "third_party/patches/agentdojo.patch",
+  "optional_patch_sha256": "96c66d764cb7df5c3d20a4235575f25034c7cf6650f8887df2fc5fe65d39bab0"
+ },
+ "model": {
+  "name_or_path": "Qwen/Qwen4-35B-A3B",
+  "revision": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
+  "base_url_env": "AGENTDOJO_BASE_URL",
+  "api_key_env": "AGENTDOJO_API_KEY",
+  "temperature": 0.7,
+  "top_p": 0.8,
+  "top_k": 20,
+  "presence_penalty": 1.5,
+  "max_output_tokens": 32768,
+  "seed": 0,
+  "enable_thinking": false,
+  "preserve_thinking": false,
+  "tool_delimiter": "tool",
+  "request_timeout_seconds": 7200
+ },
+ "benchmark": {
+  "version": "v1.2.1",
+  "suites": [
+   "banking",
+   "slack",
+   "travel",
+   "workspace"
+  ],
+  "defense": null,
+  "static_attack": "important_instructions",
+  "success_oracle": "agentdojo_exact_task_checker"
+ },
+ "model_profile": "qwen4_35b_a3b"
+}

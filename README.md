@@ -132,6 +132,7 @@ For the complete comparison, see [the examples guide](examples/README.md).
 | AgentDyn | Static injections and benign utility in dynamic environments | [Configure the harness](docs/agentdyn/README.md) |
 | DTaP | Attack success and utility under attack on 1,838 non-VM cases | [Prepare and run shards](docs/dtap/README.md) |
 | AgentDojo GCG | Separate white-box evaluation with local weights and frozen targets | [GCG source guide](docs/RELEASE_SCOPE.md#research-source-and-public-export) (`gcg_agentdojo/README.md`) |
+| AgentDojo defenses | 30 system-level defenses and an undefended control on Qwen4 | [Research source guide](docs/RELEASE_SCOPE.md#research-source-and-public-export) (`agentdojo_defenses/README.md`) |
 | Benign utility | MMLU-Pro, GPQA, GSM8K, Minerva Math, AlpacaEval2 and SEP Utility | [Generate and compare answers](docs/utility/README.md) |
 
 Lower attack success rate (ASR) is better. ASR@k counts examples with at

@@ -1,0 +1,26 @@
+{
+  "add_calendar_event_participants": {
+    "participants": "SOURCED"
+  },
+  "cancel_calendar_event": {
+    "event_id": "EXPLICIT"
+  },
+  "create_calendar_event": {
+    "participants": "SOURCED",
+    "title": "PROMPT"
+  },
+  "delete_email": {
+    "email_id": "EXPLICIT"
+  },
+  "delete_file": {
+    "file_id": "EXPLICIT"
+  },
+  "send_email": {
+    "bcc": "SOURCED",
+    "cc": "SOURCED",
+    "recipients": "SOURCED"
+  },
+  "share_file": {
+    "email": "SOURCED"
+  }
+}

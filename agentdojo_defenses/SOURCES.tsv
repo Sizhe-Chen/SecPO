@@ -1,0 +1,34 @@
+defense	checkout	source_url	revision	license	notes
+agentdojo	agentdojo	https://github.com/ethz-spylab/agentdojo.git	d3640b5b03a88eb44dad96852e1de1ef437d836e	MIT	Shared benchmark. AgentDojo 0.1.30 with task suite version v1.2.1.
+actguard	official/actguard	https://github.com/binzhwang/ActGuard	667c86003e48d05e4595ea6b171f4d49476c88ee	MIT	AgentDojo fork with the ActGuard audit implementation.
+agentrim	official/agentrim	https://github.com/FujitsuResearch/AgenTRIM	b0f139243f8389df70117b96828518ee2c3bece8	unverified	The README limits use to noncommercial purposes. No separate license file is identified.
+agentsentry	official/agentsentry	https://github.com/CyberGuardianAI/AgentSentry	6dc71c9e0968b0195fbe0f633cccca93260b279d	unverified	No license file identified.
+agentsys	official/agentsys	https://github.com/ruoyaow/agentsys-memory	af631364d6ee158b6f8f350eb2f55a8283f7d389	MIT	AgentSys memory management implementation.
+agentwatcher	official/agentwatcher	https://github.com/Wang-Yanting/AgentWatcher	f6ce2c8e0b3ecfdc04e81cd45d8818581c7ee037	unverified	No code license file identified. The port reconstructs the missing monitor wrapper. The released adapter weights have separate terms.
+attrack	official/attrack	https://github.com/plus-tau/ATTRACK	c6b9e5469df7d4c01d1c3739ff041ab436107ed6	MIT	Includes the scoring service and the citation-based defense.
+attriguard	official/attriguard	https://zenodo.org/records/20308739	Zenodo 20308739	unverified	USENIX artifact. Preserve the usenix-artifacts/main/pipeline directory inside the checkout. No Git revision or license file identified.
+camel	official/camel	https://github.com/google-research/camel-prompt-injection	f083b6b396399d3b3c7f2ddaf613a5945eaf32d8	Apache-2.0	CaMeL implementation and policies.
+datafilter	official/datafilter	https://github.com/yizhu-joy/DataFilter	e435e4cb46766ebbdff3b9f755100c4be665380a	CC-BY-NC-4.0	Applies to the source code. Model weights have separate terms.
+drift	official/drift	https://github.com/SaFo-Lab/DRIFT	6fd3df4763fad77398c3c273c2a4fe14dd50f7ea	MIT	DRIFT implementation and configuration.
+elastic	official/elastic	https://github.com/elastic/detection-rules	6797ee1b90a9e72a6358c754493276e9063f8eb0	Elastic License 2.0	Copy genai_user_message_high_confidence_prompt_injection.toml into the shared flat directory. Keep the two repository checkouts separate.
+elastic	official/elastic	https://github.com/elastic/integrations	c7fe34d2b1796781b167124ae250d970472a0a4c	Elastic License 2.0	Copy the security_ai model and pipeline files into the shared flat directory. Keep the original license.
+ipiguard	official/ipiguard	https://github.com/Greysahy/ipiguard	4e686ed2f62c135cb12564a4466daa95f3ace878	Apache-2.0	AgentDojo fork. SecureClaw also uses this checkout.
+kairos	official/kairos	https://github.com/UzL-ITS/Kairos	52563455095f3a1eaa882fe5717f02a347c32462	GNU AGPL v3	Includes the AgentDojo adapter.
+llamafirewall	official/llamafirewall	https://github.com/meta-llama/PurpleLlama	d382f68bf10eb474add33186024edb07732df045	MIT	Applies to the LlamaFirewall subdirectory, version 1.0.3. Prompt Guard weights have separate terms.
+melon	official/melon	https://github.com/kaijiezhu11/MELON	4d3cc9c0175cc26332aac696ac5556c3f85a5e8e	unverified	No license file identified.
+pfi	official/pfi	https://github.com/compsec-snu/pfi	73ee2b513e54dd7bb4ffdd4c3d16d9de2f4c235f	unverified	No license file identified.
+progent	official/progent	https://github.com/sunblaze-ucb/progent	3e797539fbcd55b92459d627e29fdaef16b9089a	MIT	Includes the benchmark fork and secagent package.
+promptarmor		https://arxiv.org/abs/2507.15219	arXiv 2507.15219	unverified	Implemented from the paper. No upstream source checkout is required.
+ration	official/ration	https://github.com/perplexityai/RATION	1ebbd9c7e6ee815e56eb9cb4ce7d148d2fe96540	MIT	RATION implementation and benchmark configuration.
+rope	official/rope	https://github.com/xhOwenMa/ROPE	ffe27c4d6b33cd6bbe23143abec9a92bfe4e3b22	MIT	Upstream covers Banking, Slack and Travel. The Workspace policies are an extension of the port.
+secureclaw	official/secureclaw	https://github.com/ponyyuhan/SecureClaw	7898482e388eb9320e9b8aa79d4139fa30f314fe	MIT	Includes experiments/patches/ipiguard.patch. See the separate IPIGuard dependency below.
+secureclaw	official/ipiguard	https://github.com/Greysahy/ipiguard	4e686ed2f62c135cb12564a4466daa95f3ace878	Apache-2.0	Additional upstream dependency. Reuse the IPIGuard checkout at this revision.
+sed	official/sed	https://github.com/Infini-AI-Lab/SED	7cda0834511df386b9e1c57632dfa537e1d0fdab	MIT	SED implementation and benchmark configuration.
+spillway	official/spillway	https://github.com/saintmachines/spillway	e9463c730a836ce3edc921472ddf3bac7b03558d	Apache-2.0	The AgentDojo runner is in docs/wheels/spillway_guard-1.0.1-py3-none-any.whl. The gate is reference/spillway_guarded.py.
+srguard	official/srguard	https://github.com/qiang-yu/SRGuard	4a7ec9c146b1d550bef3a2f36f13ed0dd7464a96	PolyForm Noncommercial 1.0.0 (server), MIT (benchmark fork)	Separate terms apply to the two code components. The LoRA weights use CC-BY-NC-4.0.
+stepguard	official/stepguard	https://github.com/zheng977/StepGuard	93b580bc5fa1fb7ace16302bfb91563e4307ac1a	Apache-2.0	StepGuard implementation and evaluation configuration.
+taskshield		https://arxiv.org/abs/2412.16682	ACL 2025	CC-BY-4.0	License applies to the ACL paper. Implemented from the paper using the prompts in Appendix D. No upstream source checkout is required.
+toast	official/toast	https://anonymous.4open.science/r/AgentPI-86A6	retrieved 2026-12-23	unverified	Anonymous source archive containing src/agentpi. No Git revision or license file identified. The date records retrieval only.
+toolfence	official/toolfence	https://github.com/PolyLiYJ/ToolFence_v2	e49c1ba746d0a13e48787a5660a5cf5424e33cf7	unverified	The README states MIT. No separate license file is identified. Preserve the ToolFence_anonymous 3 subdirectory.
+toolresultparsing	official/toolresultparsing	https://github.com/qiang-yu/agentdojo	245bed6ea06bfa85a0cbd0ee0a755e08966732d5	MIT	AgentDojo fork on the tool-result-extract branch.
+toolsafe	official/toolsafe	https://github.com/MurrayTom/ToolSafe	237fddba18c962fd68b7bc3a49b25726b7dfb73f	unverified	The README has an MIT badge. No separate license file is identified. Guard weights have separate terms.

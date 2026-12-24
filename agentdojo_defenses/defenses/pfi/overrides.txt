@@ -1,0 +1,13 @@
+langchain==0.3.13
+langchain-core==0.3.28
+langgraph==0.2.60
+langgraph-checkpoint>=2.0.4,<3
+langgraph-sdk>=0.1.42,<0.2
+langgraph-prebuilt ; python_version < "3"
+langchain-protocol ; python_version < "3"
+langsmith>=0.1.125,<0.3
+packaging>=23.2,<25
+pydantic==2.10.4
+pydantic-core==2.27.2
+openai==1.59.7
+anthropic==0.47.0

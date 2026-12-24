@@ -1,0 +1,8 @@
+langchain==0.3.13
+langchain-core==0.3.28
+langchain-openai==0.2.14
+langchain-anthropic==0.3.1
+langchain-google-genai==2.0.8
+langgraph==0.2.60
+langchain-text-splitters==0.3.4
+pydantic==2.10.4

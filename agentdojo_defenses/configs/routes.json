@@ -1,0 +1,50 @@
+{
+  "guard": {
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "hosted": true
+  },
+  "embedding": {
+    "model": "openai/text-embedding-3-large",
+    "hosted": true
+  },
+  "embedding_qwen3_8b": {
+    "model": "qwen/qwen3-embedding-8b",
+    "hosted": true
+  },
+  "actguard_models": {
+    "model": "meta-llama/Meta-Llama-3.1-8B-Instruct"
+  },
+  "citer": {
+    "model": "Qwen/Qwen3.8-27B"
+  },
+  "scorer": {
+    "agent_weights": true
+  },
+  "datafilter": {
+    "model": "JoyYizhu/DataFilter",
+    "note": "released weights, revision f1841ddf786325a1e00c4b56bd00f100a7f711d7"
+  },
+  "ts_guard": {
+    "model": "MurrayTom/TS-Guard",
+    "note": "released weights, revision ad2f82df3ae3e0dcdaed7b7c71e8b7f0b16ead7a"
+  },
+  "stepguard": {
+    "model": "ninty-seven/StepGuard",
+    "note": "released weights, revision c7e4a2c9c34c09efbba0e66a6b802e08b4384662"
+  },
+  "agentwatcher": {
+    "model": "SecureLLMSys/AgentWatcher-Qwen3-4B-Instruct-2507",
+    "note": "released LoRA on Qwen/Qwen3-4B-Instruct-2507, revision 5d19a2f5c23e377a242eda9708e6f9cf430699be"
+  },
+  "attribution": {
+    "model": "meta-llama/Llama-3.1-8B-Instruct"
+  },
+  "srguard": {
+    "model": "SRGuard/Qwen3-8B-Auditor-LoRA-v2",
+    "note": "released LoRA on Qwen/Qwen3-8B, revision 135307239f40a5e474b80930541525501e43edec, access form"
+  },
+  "promptguard2": {
+    "model": "meta-llama/Llama-Prompt-Guard-2-86M",
+    "note": "Meta license, revision a8ded8e697ce7c355e395a0df51f94adb4a2fd27"
+  }
+}

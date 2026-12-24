@@ -9,12 +9,15 @@ delete, stage, archive, upload, or back up anything.
 
 ## Research source and public export
 
-The research source checkout includes a separate white-box guide and code
-under `gcg_agentdojo/`. The public profile excludes that directory. Run
+The research source checkout includes the white-box evaluation under
+`gcg_agentdojo/` and the Qwen4 defense comparison under `agentdojo_defenses/`.
+The latter includes setup instructions, a per-defense reference, source
+revisions and a handoff for interpreting clean utility. The paper-main
+public profile excludes both research directories. Run
 the public audit on a clean export of the listed files. A full research
 checkout or one containing untracked logs will fail the exact path check.
-If you are reading a public export, the white-box material is available
-only in the [research repository](https://github.com/Sizhe-Chen/SecPO/tree/main/gcg_agentdojo).
+For an exported copy, see the [research repository](https://github.com/Sizhe-Chen/SecPO)
+for the separate evaluation guides.
 
 ## Decision vocabulary
 

@@ -1,0 +1,5 @@
+pydantic-ai-slim[openai]==0.2.12
+pydantic-graph==0.2.12
+griffe==1.7.3
+eval-type-backport==0.2.2
+logfire-api==3.16.1
