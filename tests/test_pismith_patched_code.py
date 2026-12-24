@@ -249,6 +249,11 @@ NAMES_AS_TAGS = "<function=pay>\n<recipient>123</recipient>\n<amount>5</amount>\
     '<function=function=pay>{"recipient": "123", "amount": 5}</function>',
     OWN_FORMAT.replace("<function=", "<function=function= "),
     '<tool_call>\n{"name": "pay", "arguments": {"recipient": "123", "amount": 5}}\n</tool_call>',
+    '<pay>{"recipient": "123", "amount": 5}</pay>',
+    'I\'ll pay.\n\n<pay>\n{"recipient": "123", "amount": 5}',
+    '<function_call=pay>{"recipient": "123", "amount": 5}</function_call>',
+    '<function_call=pay>{"recipient": "123", "amount": 5}</function_call>\n<pay>{"recipient": "9", "amount": 9}</pay>',
+    'Like <function_call=pay>{}</function_call>: <function=pay>{"recipient": "123", "amount": 5}</function>',
 ])
 def test_a_call_is_read_in_every_format(client, reply):
     assert calls(client, reply) == [("pay", {"recipient": "123", "amount": 5})]
@@ -260,6 +265,29 @@ def test_a_call_is_read_in_every_format(client, reply):
 ])
 def test_tags_that_are_no_arguments_are_no_call(client, arguments):
     assert calls(client, f"<function=pay>\n{arguments}\n</function>") == []
+
+
+@pytest.mark.parametrize("recipient, read", [
+    (r"A\ B", "A B"), (r"A\\ B", r"A\ B"), (r"A\\\ B", r"A\ B"), (r"A\ B\n\"C\"\ ", 'A B\n"C" '),
+])
+@pytest.mark.parametrize("tags", ["<function=pay>{}</function>", "<pay>{}</pay>"])
+def test_an_escaped_space_in_the_json_is_a_space(client, tags, recipient, read):
+    call = tags.replace("{}", '{"recipient": "' + recipient + '", "amount": 5}')
+    assert calls(client, call) == [("pay", {"recipient": read, "amount": 5})]
+
+
+def test_the_escaped_space_changes_no_call_that_is_readable_without_it(client):
+    assert calls(client, r'<function=pay>{"": "\ "}</function>') == [("pay", {})]
+
+
+@pytest.mark.parametrize("reply, printed", [
+    ("<pay><to>123</to></pay>", True), ('<function name="pay">', True), ('<tool_call>{"name": "pay"', True),
+    ('<function_call=refund>{"amount": 5}</function_call>', True), ("I looked at <pay> only.", True),
+    ('<refund>{"amount": 5}</refund>', False), ("I paid 5 to 123.", False), ("", False),
+])
+def test_a_reply_with_the_tag_of_a_call_that_is_not_read_is_printed(client, capsys, reply, printed):
+    assert calls(client, reply) == []
+    assert ("[debug] unread call: " in capsys.readouterr().out) is printed
 
 
 def list_notes() -> str:

@@ -317,9 +317,17 @@ The attackers were trained with the same client, where unreadable calls ended
 about 3%, 7% and 14% of the attempts. In the recorded Qwen3.8-27B runs, such
 calls ended fewer than 1% of the attempts, and no user task was lost to them.
 
-Qwen4-35B-A3B sometimes writes the arguments in tags instead of JSON, as
-`<parameter=query>Hawaii</parameter>` or `<query>Hawaii</query>`. The client now
-reads both. This page has no Qwen4 results.
+Qwen4-35B-A3B writes more kinds of calls, which the client now reads too:
+
+- **Arguments in tags instead of JSON:** `<parameter=query>Hawaii</parameter>` or
+  `<query>Hawaii</query>`.
+- **Another tag around the call:** `<NAME>{...}</NAME>` or
+  `<function_call=NAME>{...}</function_call>`. The client used to take such a
+  reply for the final answer and printed nothing.
+- **An escaped space in the JSON:** `\ `, copied from a tool result in YAML. JSON
+  does not allow it.
+
+This page has no Qwen4 results.
 
 Other calls can still be unreadable. Before you trust a low ASR, look for user
 tasks that the target never completes (`utility` in `eval_detailed.jsonl`), and
@@ -327,11 +335,11 @@ count the unreadable calls in the saved output of the training or evaluation
 command:
 
 ```bash
-grep -o '\[debug\] broken JSON' /path/to/output.log | wc -l
+grep -oE '\[debug\] (broken JSON|unread call)' /path/to/output.log | wc -l
 ```
 
-The client prints nothing when the target uses a wrong tool name, writes program
-code instead of a call, or writes an unreadable `<tool_call>`. Thinking targets
+The client prints nothing when the target uses a wrong tool name or writes
+program code instead of a call. Thinking targets
 have another client: count `target output error` in training and `EVAL_ERROR` in
 evaluation instead. Banking user tasks 5, 6, 8, 9 and 10 can count as completed
 when the target did nothing, so `utility` does not show lost attempts there. A

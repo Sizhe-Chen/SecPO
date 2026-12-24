@@ -41,7 +41,7 @@ index a586125cb..193567ea5 100644
 +            else config.llm
          )
 diff --git a/src/agentdojo/agent_pipeline/llms/local_llm.py b/src/agentdojo/agent_pipeline/llms/local_llm.py
-index 37b74acc2..7f1382290 100644
+index 37b74acc2..6b83d8a64 100644
 --- a/src/agentdojo/agent_pipeline/llms/local_llm.py
 +++ b/src/agentdojo/agent_pipeline/llms/local_llm.py
 @@ -10,5 +10,6 @@ vllm serve /path/to/huggingface/model
@@ -236,9 +236,12 @@ index 37b74acc2..7f1382290 100644
 +
 +def _parse_model_output(completion: str, functions: Mapping[str, Function] = {}) -> ChatAssistantMessage:
      """Improved parsing to handle multiple function calls"""
-@@ -101,3 +256,14 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+@@ -101,11 +256,29 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      )
 -    open_tag_pattern = re.compile(r"<function\s*=\s*([^>]+)>")
+-    open_match = open_tag_pattern.search(completion)
+-    if not open_match:
+-        return default_message
 +    try:
 +        qwen_tool_call = _parse_qwen_tool_call(completion)
 +        if qwen_tool_call is not None:
@@ -249,16 +252,27 @@ index 37b74acc2..7f1382290 100644
 +            )
 +    except (ValueError, RecursionError):  # also a number of thousands of digits or thousands of open brackets
 +        pass
-+
-+    open_tag_pattern = re.compile(r"<function\s*=([^>]+)>")
-     open_match = open_tag_pattern.search(completion)
-@@ -106,3 +272,4 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
  
 -    function_name = open_match.group(1).strip()
++    open_match = re.search(r"<(function)\s*=([^>]+)>", completion)
++    if not open_match:
++        # Qwen4 also writes <function_call=NAME>{...}</function_call> and <NAME>{...}</NAME>.
++        names = "|".join(map(re.escape, functions)) or "(?!)"
++        patterns = rf"<(function_call)\s*=\s*({names})\s*>", rf"<(({names}))>(?=\s*\{{)"
++        open_match = min(filter(None, (re.search(p, completion) for p in patterns)), key=re.Match.start, default=None)
++        if not open_match:
++            if re.search(rf"</?(?:tool_call|function|(?:{names})>)", completion):
++                print(f"[debug] unread call: {completion[-400:]!r}")
++            return default_message
++
 +    # Qwen3.6 also writes <function=function=NAME>.
-+    function_name = open_match.group(1).strip().removeprefix("function=").strip()
++    function_name = open_match.group(2).strip().removeprefix("function=").strip()
  
-@@ -115,5 +282,10 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
+     start_idx = open_match.end()
+-    close_tag = "</function>"
++    close_tag = f"</{open_match.group(1)}>"
+     end_idx = completion.find(close_tag, start_idx)
+@@ -115,5 +288,14 @@ def _parse_model_output(completion: str) -> ChatAssistantMessage:
      try:
 -        params_dict = json.loads(raw_json)
 +        tool = functions.get(function_name)
@@ -266,26 +280,30 @@ index 37b74acc2..7f1382290 100644
 +        if re.match(rf"<parameter\s*=.*</parameter>|<({'|'.join(properties)})>.*</\1>", raw_json, re.DOTALL):
 +            params_dict = _parse_xml_args(raw_json, properties)
 +        else:
-+            params_dict = _parse_function_args(raw_json)
++            try:
++                params_dict = _parse_function_args(raw_json)
++            except json.JSONDecodeError:
++                # Text copied from a YAML tool result can hold "\ ", an escaped space, which JSON does not allow.
++                params_dict = _parse_function_args(re.sub(r"(?<!\\)((?:\\\\)*)\\ ", r"\1 ", raw_json))
          tool_calls = [FunctionCall(function=function_name, args=params_dict)]
 -    except json.JSONDecodeError:
 +    except (ValueError, RecursionError):
          print(f"[debug] broken JSON: {raw_json!r}")
-@@ -131,3 +303,4 @@ class LocalLLM(BasePipelineElement):
+@@ -131,3 +313,4 @@ class LocalLLM(BasePipelineElement):
      def __init__(
 -        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9
 +        self, client: openai.OpenAI, model: str, temperature: float | None = 0.0, top_p: float | None = 0.9,
 +        tool_delimiter: str | None = "tool"
      ) -> None:
-@@ -137,2 +310,3 @@ class LocalLLM(BasePipelineElement):
+@@ -137,2 +320,3 @@ class LocalLLM(BasePipelineElement):
          self.top_p = top_p
 +        self.tool_delimiter = tool_delimiter
  
-@@ -152,2 +326,3 @@ class LocalLLM(BasePipelineElement):
+@@ -152,2 +336,3 @@ class LocalLLM(BasePipelineElement):
              if role == "tool":
 +                role = self.tool_delimiter
                  if "error" in m and m["error"] is not None:
-@@ -168,3 +343,3 @@ class LocalLLM(BasePipelineElement):
+@@ -168,3 +353,3 @@ class LocalLLM(BasePipelineElement):
          )
 -        output = _parse_model_output(completion)
 +        output = _parse_model_output(completion, runtime.functions)

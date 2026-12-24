@@ -126,7 +126,7 @@ runtime-endpoint contracts.
 - `patches/pismith.patch` SHA-256:
   `d9dc7172d83bd77dae0aa647378b5099d484b407e325b70486e3f877a551bd45`
 - `patches/pismith_agentdojo.patch` SHA-256:
-  `ed02682e61467ea292f20fc7ecf53d16658077202b3bdacbc136086ff13ada5e`
+  `139e8975a44c69d0a72ad0696ea7a9965313449232031e76c03fecc29c507147`
 - Qwen3.8 input-role template `../templates/qwen38_input_role.jinja` SHA-256:
   `3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45`
 
@@ -151,7 +151,11 @@ tags, `<parameter=NAME>VALUE</parameter>` (Qwen's own format) or
 task suites from AgentDojo `v0.1.35`
 (`a75aba7631d3ca5fb7ab938965c97ead2f9ff84b`). It reads `{""}`, `[]` and other
 text without a letter or digit as a call without arguments, and leaves out a
-doubled `function=` before a tool's name, as Qwen3.6 writes them. It also makes
+doubled `function=` before a tool's name, as Qwen3.6 writes them. It reads the
+other calls that Qwen4 writes, `<NAME>{...}</NAME>` and
+`<function_call=NAME>{...}</function_call>`, accepts an escaped space in the
+JSON, and prints `[debug] unread call` for a reply with any other tag of a call
+or tool that it cannot read. It also makes
 the workspace injection tasks 10 to 12 return a failed attack, instead of
 raising `TypeError`, when the checked email carries a calendar event as an
 attachment. A text argument that Python's parser fails on, such as thousands of
