@@ -19,9 +19,8 @@ def main(argv: list[str] | None = None, *, architecture=None) -> dict[str, int]:
     for name in configs.method_names(args.config):
         recipe, method = configs.load(args.config, name)
         architecture = architecture or load_config(recipe.model_name_or_path, recipe.model_revision)
-        model, layers = empty_model(architecture), ()
-        if method.kind in ("routed", "always_on"):
-            layers = method.choose_layers(moe_layers(model), moe_layers(model)[0] if method.layers == "one" else None)
+        model = empty_model(architecture)
+        layers = method.choose_layers(moe_layers(model), moe_layers(model)[0] if method.layers == "one" else None)
         policy = attach(model, method, layers=layers, token_ids=list(range(method.tokens)))
         sizes[name] = count_trainable(policy)
         everywhere = " and shared experts" if any("shared_expert" in key for key, _ in model.named_parameters()) else ""

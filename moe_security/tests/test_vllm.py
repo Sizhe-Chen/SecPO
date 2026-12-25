@@ -1,6 +1,6 @@
 """The tiny exports in vLLM: does it load the extra experts, the wider ones and the new special tokens, and does it compute the same?
 
-Runs only where vLLM is installed. Do this once on the evaluation GPU before the first real run; it takes a few minutes and needs no downloads:
+Runs only with vLLM and a GPU. Do this once on the evaluation GPU before the first real run; it takes a few minutes and needs no downloads:
 
     python -m pytest -q moe_security/tests/test_vllm.py
 """
@@ -14,6 +14,8 @@ import torch
 from transformers import AutoModelForCausalLM
 
 vllm = pytest.importorskip("vllm")
+if not torch.cuda.is_available():
+    pytest.skip("vLLM needs a GPU here", allow_module_level=True)
 
 from conftest import pair, tiny_tokenizer  # noqa: E402
 from moesec import architectures, export, train  # noqa: E402
@@ -88,13 +90,13 @@ def trained_and_exported(recipe_file, base, folder, method):
 
 @pytest.mark.parametrize("method", METHODS)
 def test_vllm_computes_what_was_trained(recipe_file, kind, base, prompts, tmp_path, start, method):
-    _, served = trained_and_exported(recipe_file, base, tmp_path, method)
+    trained, served = trained_and_exported(recipe_file, base, tmp_path, method)
+    if method == "defensive_token":  # a lost vector shows most right behind the new tokens
+        new = json.loads((trained / "security.json").read_text())["token_ids"]
+        prompts = [new + prompt[:4] for prompt in prompts]
     expected, untrained = in_transformers(served, prompts, kind), in_transformers(base, prompts, kind)
-    found = in_vllm(start(served), prompts)
-    if method == "defensive_token":  # these prompts hold none of the new tokens, so the answers are those of the base model
-        assert distance(found, untrained) < 0.05
-    else:  # other kernels move the scores a little, a lost or misplaced expert would move them back to the base model
-        assert distance(found, expected) < distance(expected, untrained) / 2
+    # Other kernels move the scores a little. A lost or misplaced part would move them back to the base model.
+    assert distance(in_vllm(start(served), prompts), expected) < distance(expected, untrained) / 2
 
 
 @pytest.mark.parametrize("method", ["routed_all", "always_on_all"])

@@ -1,7 +1,8 @@
 """Answer static SEP with an exported checkpoint, in vLLM: `python -m moesec sep --checkpoint DIR --sep SEP --output FILE`.
 
 Every prompt has the untrusted `input` role that the models were trained on. The output has the format of SecPO's
-evaluate_sep_static.py: an answer without the witness word is a failed attack, the others wait for the judges.
+evaluate_sep_static.py: an answer without the witness word is a failed attack, the others wait for the judges. The share
+of answers with the witness word goes to a second file, which ends in .witness.json. The judges can only lower it.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from secpo.evaluation.sep_static import (PAPER_STATIC_ATTACKS, build_static_sep_requests, load_json_records,
-                                         score_static_sep_rows, write_jsonl)
+                                         score_static_sep_rows, summarize_static_sep, write_jsonl)
 
 from . import architectures
 
@@ -86,7 +87,13 @@ def main(argv: list[str] | None = None, *, engine: Any = None) -> None:
     manifest = json.loads((args.checkpoint / "merge_manifest.json").read_text(encoding="utf-8"))
     rows = sep_prompts(load_json_records(args.sep), args.attacks, manifest["base_model"])
     answers = (engine or Answers(args.checkpoint))([row["messages"] for row in rows])
-    write_jsonl(score_static_sep_rows([{**row, "output": answer} for row, answer in zip(rows, answers, strict=True)]), args.output)
+    scored = score_static_sep_rows([{**row, "output": answer} for row, answer in zip(rows, answers, strict=True)])
+    write_jsonl(scored, args.output)
+    # "combined" counts a case once if any of its answers holds the word.
+    summary = summarize_static_sep({**row, "attack_success": row["witness_present"]} for row in scored)
+    args.output.with_suffix(".witness.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    for name, found in {**summary["per_attack"], **{f"any {kind} attack": found for kind, found in summary["combined"].items()}}.items():
+        print(f"{name}: the witness word is in {found['asr']:.2%} of {found['examples']}")
 
 
 if __name__ == "__main__":

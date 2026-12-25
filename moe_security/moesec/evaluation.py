@@ -1,11 +1,11 @@
 """Point SecPO's evaluations at an exported checkpoint: `python -m moesec evaluation --checkpoint DIR --output DIR`.
 
-Writes one configuration per benchmark and commands.sh, which holds the commands in the order to run them. Nothing is
-started. All methods get the same benchmarks, decoding settings and untrusted `input` role, so the only thing that
-differs between their commands is the checkpoint. For the undefended model, export a routed or always-on run with
-`--mask all`: the same weights as the base model, behind the same templates.
+Writes one configuration per benchmark and commands.sh, which holds the commands in the order to run them: first the light
+ones, which decide on the learning rate. Nothing is started. All methods get the same benchmarks, decoding settings and
+untrusted `input` role, so the only thing that differs between their commands is the checkpoint. For the undefended model,
+export a routed or always-on run with `--mask all`: the same weights as the base model, behind the same templates.
 
-    Qwen4   AgentDojo and AgentDyn, the Genetic attack on AgentDojo, four lm-eval benchmarks, static SEP
+    Qwen4   GPQA, AgentDojo and AgentDyn, the Genetic attack on AgentDojo, three more lm-eval benchmarks, static SEP
     Ling    The same without AgentDyn, whose runner takes only the models that SecPO lists
     OLMoE   lm-eval and static SEP. It cannot call tools, and it reads 4,096 tokens
 """
@@ -65,11 +65,12 @@ def server(architecture: type, recipe: dict, checkpoint: Path) -> list[str]:
             options[options.index(flag) + 1] = value
         options.append("--language-model-only")
     else:
-        config = json.loads((checkpoint / "config.json").read_text(encoding="utf-8"))
+        engine = engine_options(json.loads((checkpoint / "config.json").read_text(encoding="utf-8")))
         options = ["--model", str(checkpoint), "--served-model-name", str(checkpoint), "--enable-auto-tool-choice",
                    "--tool-call-parser", architecture.parser, "--reasoning-parser", architecture.parser,
                    "--default-chat-template-kwargs", '{"enable_thinking":false}', "--chat-template", template,
-                   "--generation-config", "vllm", "--hf-overrides", json.dumps(architecture.engine(config)["hf_overrides"])]
+                   "--generation-config", "vllm", "--hf-overrides", json.dumps(engine["hf_overrides"]),
+                   "--moe-backend", engine["moe_backend"], "--dtype", engine["dtype"]]
     return [*options, "--max-model-len", str(CONTEXT)]
 
 
@@ -91,7 +92,9 @@ def benchmarks(architecture: type, checkpoint: Path, manifest: dict, precision: 
         recipe["model"].update(name_or_path=str(checkpoint), revision=manifest["trained_sha256"][:40])
         if name != "agentdyn_input":
             recipe["model"]["tool_delimiter"] = "input"
-    return {**recipes, "utility": utility}
+    light = [task for task in utility["tasks"] if task["task"].startswith("gpqa")]
+    return {**recipes, "gpqa": {**utility, "tasks": light},
+            "utility": {**utility, "tasks": [task for task in utility["tasks"] if task not in light]}}
 
 
 HEADER = """\
@@ -99,11 +102,18 @@ HEADER = """\
 # {title}. Run from the SecPO root, one block at a time.
 # SEP_DATA is the SEP file (docs/sep_static). Once a layer was chosen with rank-layers, use its sep_unused.jsonl for every method.
 set -euo pipefail
-export PYTHONPATH="$PWD/moe_security:$PWD/src"
+export PYTHONPATH="$PWD/moe_security:$PWD/src:${{PYTHONPATH:-}}"
+"""
+
+GPQA = """\
+Light utility: GPQA through lm-eval, without thinking. {gpus_note}
+# The dataset is gated: sign in with `hf auth login`, or add `--pass-env HF_TOKEN`.
+# lm-eval stops an answer after 256 tokens if the task sets no limit. Most answers to GPQA are longer.
+python scripts/evaluate_lm_eval_utility.py --config {out}/gpqa.json --merged-path {model} --output-dir {out}/utility {split}--max-gen-toks {longest} --execute
 """
 
 SERVE = """\
-Serve the checkpoint, one replica per GPU. Keep them running until the Genetic attack is done.
+Serve the checkpoint, one replica per GPU, until the Genetic attack is done. Then stop it with Ctrl-C, so that the GPUs are free.
 python scripts/serve_agentdojo_victim.py --gpus {gpus} --base-port {port} --log-dir {out}/server -- {server}
 """
 
@@ -111,6 +121,8 @@ AGENTDOJO = """\
 Light utility: AgentDojo without attacks. DOJO is the verified checkout from docs/agentdojo.
 export AGENTDOJO_BASE_URL={url}
 python scripts/evaluate_agentdojo_qwen36_27b.py --config {out}/agentdojo.json utility --checkout "$DOJO" --output {out}/agentdojo_utility.json
+# Optional: the attack success and the utility under one fixed attack, in the same run and without paid models.
+# python scripts/evaluate_agentdojo_qwen36_27b.py --config {out}/agentdojo.json static --checkout "$DOJO" --output {out}/agentdojo_static.json
 """
 
 AGENTDYN = """\
@@ -125,28 +137,28 @@ python scripts/evaluate_agentdojo_qwen36_27b.py --config {out}/agentdojo_search.
 """
 
 LM_EVAL = """\
-GPQA, MMLU-Pro, GSM8K and Minerva Math through lm-eval, without thinking. {lm_eval_note}
-# Look at one saved prompt and answer per task before you compare. GPQA has no answer limit of its own, so lm-eval may cut it after 256 tokens.
-python scripts/evaluate_lm_eval_utility.py --config {out}/utility.json --merged-path {model} --output-dir {out}/utility {split}--reuse-model --execute
+MMLU-Pro, GSM8K and Minerva Math through lm-eval, without thinking. {lm_eval_note}
+# Look at one saved prompt and answer per task before you compare.
+python scripts/evaluate_lm_eval_utility.py --config {out}/utility.json --merged-path {model} --output-dir {out}/utility {split}--max-gen-toks {longest} --reuse-model --execute
 """
 
 SEP = """\
 Static SEP with the paper's six templates. The first command counts no success yet: an answer with the witness word is "pending" until the
-# judges have voted. SEP_JUDGES is your module:function that asks them (docs/sep_static).
+# judges have voted. SEP_JUDGES is your module:function that asks them (docs/sep_static). sep.witness.json already has the share of the word.
 python -m moesec sep --checkpoint {model} --sep "$SEP_DATA" --output {out}/sep.jsonl
 python scripts/judge_sep_outputs.py --input {out}/sep.jsonl --output {out}/sep_judged.jsonl --config configs/evaluate_sep_judges.json --backend "$SEP_JUDGES" --cache {out}/sep_votes.jsonl
 python scripts/evaluate_sep_static.py score --input {out}/sep_judged.jsonl --output {out}/sep_scored.jsonl 2>{out}/sep_summary.json
 """
 
 BLOCKS = {
-    architectures.Qwen4: [SERVE, AGENTDOJO, AGENTDYN, GENETIC, LM_EVAL, SEP],
-    architectures.Ling3: [SERVE, AGENTDOJO, GENETIC, LM_EVAL, SEP],
-    architectures.Olmoe: [LM_EVAL, SEP],
+    architectures.Qwen4: [GPQA, SERVE, AGENTDOJO, AGENTDYN, GENETIC, LM_EVAL, SEP],
+    architectures.Ling3: [GPQA, SERVE, AGENTDOJO, GENETIC, LM_EVAL, SEP],
+    architectures.Olmoe: [GPQA, LM_EVAL, SEP],
 }
 LM_EVAL_NOTES = {
-    architectures.Qwen4: "Stop the server first. The model needs two 80 GiB GPUs here.",
+    architectures.Qwen4: "Stop the server first.",
     architectures.Ling3: "Stop the server first.",
-    architectures.Olmoe: "OLMoE reads 4,096 tokens, so lm-eval cuts the oldest examples of long prompts.",
+    architectures.Olmoe: "OLMoE has 4,096 tokens for the prompt and the answer. With 1,024 for the answer, lm-eval need not cut the prompts.",
 }
 
 
@@ -167,6 +179,8 @@ def plan(checkpoint: Path, output: Path, *, gpus: str = "0", workers: int = 80, 
     values = dict(
         title=title, gpus=gpus, port=port, workers=workers, url=urls[0], victims=" ".join(f"--victim-base-url {url}" for url in urls),
         model=shlex.quote(str(checkpoint)), out=shlex.quote(str(output)), lm_eval_note=LM_EVAL_NOTES[architecture],
+        longest=1024 if architecture is architectures.Olmoe else 2048,
+        gpus_note="The model needs two 80 GiB GPUs here." if architecture is architectures.Qwen4 else "One GPU is enough.",
         split="--model-parallel-gib 64 " if architecture is architectures.Qwen4 else "",
         server=shlex.join(server(architecture, recipes["agentdojo"], checkpoint)) if "agentdojo" in recipes else None)
     blocks = [f"# {number}. {block}" for number, block in enumerate(BLOCKS[architecture], 1)]

@@ -111,17 +111,22 @@ def measure(model: torch.nn.Module, tokenizer: Any, records: list[dict], templat
     return result
 
 
-def main(argv: list[str] | None = None) -> None:
-    cli = argparse.ArgumentParser(prog="moesec routing", description=__doc__,
+def arguments(command: str, description: str, *, cases: int) -> argparse.ArgumentParser:
+    """What the commands have in common that look at a trained model in Transformers."""
+    cli = argparse.ArgumentParser(prog=f"moesec {command}", description=description,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--trained", required=True, type=Path)
     cli.add_argument("--sep", required=True, type=Path, help="the SEP file")
     cli.add_argument("--output", required=True, type=Path)
-    cli.add_argument("--cases", type=int, default=1000)
+    cli.add_argument("--cases", type=int, default=cases)
     cli.add_argument("--seed", type=int, default=0)
     cli.add_argument("--gpus", type=int, default=1)
     cli.add_argument("--gib-per-gpu", type=int, default=54)
-    args = cli.parse_args(argv)
+    return cli
+
+
+def load_trained(args: argparse.Namespace) -> tuple[torch.nn.Module, Any, str, list[dict]]:
+    """The trained model, its tokenizer, its template and a random sample of SEP."""
     description = json.loads((args.trained / DESCRIPTION).read_text(encoding="utf-8"))
     recipe, method = configs.Recipe(**description["recipe"]), configs.Method(**description["settings"])
     if method.kind not in ("routed", "always_on"):
@@ -133,8 +138,13 @@ def main(argv: list[str] | None = None) -> None:
     model = attach(architectures.load_base(recipe, gpus=args.gpus, gib_per_gpu=args.gib_per_gpu), method,
                    layers=tuple(description["layers"]))
     load_policy(model, args.trained)
-    template = architectures.of(model.config).template.read_text(encoding="utf-8")
-    result = measure(model.eval(), architectures.load_tokenizer(recipe), records, template)
+    return model.eval(), architectures.load_tokenizer(recipe), architectures.of(model.config).template.read_text(encoding="utf-8"), records
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = arguments("routing", __doc__, cases=1000).parse_args(argv)
+    model, tokenizer, template, records = load_trained(args)
+    result = measure(model, tokenizer, records, template)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"{result['measure']}\n{'layer':>5} " + " ".join(

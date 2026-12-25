@@ -1,5 +1,6 @@
 """Every method on tiny random versions of the three models: what trains, what it computes, and what the exported checkpoint answers."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -11,14 +12,14 @@ import torch
 from transformers import AutoModelForCausalLM
 
 from moesec import architectures, config, export, train
-from moesec.calibrate import calibrate, calibration_batch
+from moesec.calibrate import MAX_INERT_RATE, _visit, calibrate, calibration_batch
 from moesec.experts import extra_experts, widen_biases, widen_rows
 from moesec.policy import attach, count_trainable, load_policy
 from secpo.data import BenignReferenceCollator
 from secpo.trainer import SecPOTrainer
 
-METHODS = {"lora": [], "lora_matched": [], "lora_experts": [], "defensive_token": [], "routed_one": ["--layer", "2"], "routed_all": [],
-           "always_on_one": ["--layer", "2"], "always_on_all": []}
+METHODS = {"lora": [], "lora_matched": [], "lora_experts": [], "defensive_token": [],
+           "routed_one": ["--layer", "2"], "routed_all": [], "always_on_one": ["--layer", "2"], "always_on_all": []}
 
 
 def base_model(folder, dtype=torch.float32):
@@ -110,6 +111,8 @@ def test_masking_a_layer_in_the_export(runs, kind, base, tmp_path):
         export.export(results[method][0], tmp_path / f"{method}_none", base=base, mask=MOE_LAYERS[kind])
         none = logits(base_model(tmp_path / f"{method}_none"), ids)
         assert (none - logits(base_model(base), ids)).abs().max() < 2e-4
+    with pytest.raises(ValueError, match="leaves out experts"):  # its export would still hold the LoRA
+        export.export(results["lora"][0], tmp_path / "lora", base=base, mask=[2])
 
 
 @pytest.mark.parametrize("kind", ["qwen4"], indirect=True)
@@ -171,11 +174,13 @@ def test_only_the_method_trains(kind, base, recipe_file, method):
                      "ling3": ("0.self_attn.q_proj", "0.self_attn.g_proj", "0.self_attn.o_proj", "3.self_attn.q_b_proj",
                                "3.self_attn.kv_a_proj_with_mqa", "3.self_attn.o_proj", "0.mlp.up_proj", "2.mlp.shared_experts.down_proj")}[kind]:
             assert any(part in name for name in names), f"LoRA misses {part}"
-        # No attention projection that feeds queries, keys, values or the output is forgotten.
+        # No attention projection that feeds queries, keys, values or the output is forgotten. The second row is not attention:
+        # the shared expert's gate, the connections between Qwen4's blocks, and its n-gram table.
         skipped = {name.rpartition(".")[2] for name, module in base_model(base).named_modules() if isinstance(module, torch.nn.Linear)
                    and not any(f"{name}." in key for key in names)}
-        assert skipped == {"qwen4": {"in_proj_a", "in_proj_b", "index_qk_proj", "shared_expert_gate", "lm_head"} & skipped | skipped & {"lm_head"},
-                           "olmoe": {"lm_head"}, "ling3": {"b_proj", "f_proj", "lm_head"}}[kind] or kind == "qwen4"
+        assert skipped == {"olmoe": {"lm_head"}, "ling3": {"b_proj", "f_proj", "lm_head"}, "qwen4": {
+            "in_proj_a", "in_proj_b", "index_qk_proj", "lm_head",
+            "shared_expert_gate", "input_mix_weight_down", "input_mix_weight_up", "block_inject_weight", "key_proj", "value_proj"}}[kind]
 
 
 def test_untrained_experts(kind, base):
@@ -203,6 +208,15 @@ def test_calibration(kind, base, rate, start_from):
             index, mlp.route(args[0][mask])[2].any(dim=-1).float().mean().item()))
     policy(**batch, use_cache=False)
     assert seen == pytest.approx({index: values["start_rate"] for index, values in report.items()}, abs=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["ling3"], indirect=True)
+def test_an_opener_that_takes_weight_is_reported(kind, base):
+    """Tokens in opposite directions: no row stays far below the others on both, and every token picks Ling's opener."""
+    x, report = torch.randn(200, HIDDEN), {}
+    _visit(base_model(base).model.layers[1].mlp, (torch.cat([x, -x])[None],), index=0, mask=torch.ones(1, 400, dtype=torch.bool),
+           rate=0.1, start_from="zero", rows={}, report=report)
+    assert report[0]["inert_rate"] == 1 > MAX_INERT_RATE
 
 
 def test_the_new_expert_is_routed_as_in_a_standard_block(kind, base):
@@ -260,10 +274,10 @@ def test_the_new_expert_takes_the_weakest_place_and_nothing_else(kind, base, rat
         assert torch.equal(lost[chosen].float().argmax(-1), weakest[chosen])
 
 
-@pytest.mark.parametrize("method", ["lora", "defensive_token", "routed_all", "always_on_all"])
+@pytest.mark.parametrize("method", ["lora", "lora_experts", "defensive_token", "routed_all", "always_on_all"])
 def test_a_step_in_half_precision(kind, recipe_file, tmp_path, method):
     raw = json.loads(recipe_file.read_text())
-    raw["training"].update(bf16=True, torch_dtype="bfloat16", warmup_ratio=0, save_strategy="no")
+    raw["training"].update(bf16=kind != "ling3", torch_dtype="bfloat16", warmup_ratio=0, save_strategy="no")  # Ling: see the next test
     recipe_file.write_text(json.dumps(raw))
     trainer = train.build_trainer(*config.load(recipe_file, method), method)
     before = [value.clone() for value in trainer.model.parameters() if value.requires_grad]
@@ -274,6 +288,27 @@ def test_a_step_in_half_precision(kind, recipe_file, tmp_path, method):
     assert any(not torch.equal(old, new) for old, new in zip(before, after, strict=True))
     # log 2 for a policy that starts as the reference. Five random embeddings in front of the prompt are a disturbance.
     assert trainer.state.log_history[0]["loss"] == pytest.approx(0.69, abs=0.5 if method == "defensive_token" else 0.1)
+
+
+@pytest.mark.parametrize("kind", ["ling3"], indirect=True)
+def test_lings_router_trains_in_32_bits(recipe_file, monkeypatch):
+    """As vLLM runs it. Autocast would lower it to 16 bits, so Ling's recipe goes without."""
+    raw = json.loads(recipe_file.read_text())
+    shipped = config.load(architectures.FOLDER / "configs" / f"{CONFIGS['ling3']}.json", "routed_all")[0]
+    raw["training"].update(bf16=shipped.bf16, torch_dtype=shipped.torch_dtype, save_strategy="no")
+    recipe_file.write_text(json.dumps(raw))
+    trainer = train.build_trainer(*config.load(recipe_file, "routed_all"), "routed_all")
+    gate = type(trainer.model.model.layers[1].mlp.block.gate)
+    forward, seen = gate.forward, set()
+
+    def watched(self, x):
+        found = forward(self, x)
+        seen.add((x.dtype, found[0].dtype))
+        return found
+    monkeypatch.setattr(gate, "forward", watched)
+    trainer.args.max_steps = 1
+    trainer.train()
+    assert seen == {(torch.bfloat16, torch.float32)}
 
 
 @pytest.mark.parametrize("kind", ["olmoe", "ling3"], indirect=True)
@@ -307,21 +342,46 @@ def test_an_export_keeps_the_precision_of_the_training(kind, base, pairs_file, t
                 assert method == "lora" or stored["model.layers.1.mlp.gate.weight"].dtype == torch.float32
 
 
-def test_resume_and_subsets(kind, recipe_file, tmp_path):
+def test_resume_and_subsets(kind, base, recipe_file, tmp_path):
     """A resumed run ends where an uninterrupted one does. Smaller subsets are the start of larger ones."""
-    for method in ("routed_all", "defensive_token"):
+    for method in ("routed_all", "defensive_token", "lora"):
         whole, resumed = tmp_path / method / "whole", tmp_path / method / "resumed"
         train.main(["--config", str(recipe_file), "--method", method, "--output-dir", str(whole)])
+        saved = whole / "checkpoint-2" / "security.json"
+        saved.write_text(json.dumps({**json.loads(saved.read_text()), "training_hours": 5}))
         train.main(["--config", str(recipe_file), "--method", method, "--output-dir", str(resumed), "--resume", str(whole / "checkpoint-2")])
-        first, second = load_file(whole / "security_weights.safetensors"), load_file(resumed / "security_weights.safetensors")
+        first, second = (load_file(next(folder.glob("*.safetensors"))) for folder in (whole, resumed))
         assert first.keys() == second.keys() and all(torch.equal(first[name], second[name]) for name in first)
-        assert json.loads((resumed / "security.json").read_text())["calibration"] == json.loads(
-            (whole / "security.json").read_text())["calibration"]
+        before, after = (json.loads((folder / "security.json").read_text()) for folder in (whole, resumed))
+        assert after["calibration"] == before["calibration"]
+        assert 5 <= after["training_hours"] < 6  # the time before the interruption counts
+        # The state after two of the three steps is a model of its own.
+        ids = tokens(kind, base)
+        for name, folder in (("early", whole / "checkpoint-2"), ("late", whole)):
+            export.export(folder, tmp_path / method / name, base=base)
+        first = torch.tensor(after["token_ids"]).expand(len(ids), -1) if after["token_ids"] else ids[:, :0]
+        early, late = (logits(base_model(tmp_path / method / name), torch.cat([first, ids], dim=1)) for name in ("early", "late"))
+        assert early.isfinite().all() and not torch.equal(early, late)
     seen = []
-    for pairs in (4, 8):
+    for pairs in (6, 9):
         trainer = train.build_trainer(*config.load(recipe_file, "always_on_all"), "always_on_all", pairs=pairs)
         seen.append([row["id"] for row in trainer.train_dataset])
-    assert len(seen[1]) == 8 and seen[1][:4] == seen[0]
+    assert len(seen[1]) == 9 and seen[1][:6] == seen[0]
+    recipe, method = config.load(recipe_file, "always_on_all")
+    with pytest.raises(ValueError, match="one update"):  # it would run, and train nothing
+        train.build_trainer(recipe, method, "always_on_all", pairs=4)
+    assert len(train.build_trainer(replace(recipe, max_steps=3), method, "always_on_all", pairs=4).train_dataset) == 4  # four pairs, repeated
+
+
+def test_nothing_is_repeated_below_the_trained_layer(kind, base, recipe_file, tmp_path):
+    """Checkpointing repeats a layer to get its gradient. The layers below a single expert need none."""
+    recipe, method = config.load(recipe_file, "always_on_one")
+    trainer = train.build_trainer(replace(recipe, output_dir=str(tmp_path / "run")), method, "always_on_one", layer=2)
+    passes = []
+    for index in (1, 2):
+        trainer.model.model.layers[index].mlp.register_forward_pre_hook(lambda *_, index=index: passes.append(index))
+    trainer.train()
+    assert 0 < passes.count(1) < passes.count(2)
 
 
 @pytest.mark.parametrize("kind", ["qwen4"], indirect=True)
@@ -381,6 +441,11 @@ def test_reference_scores_are_reused(recipe_file, tmp_path, monkeypatch):
     assert grads and all(grads)  # only the policy was scored
     first, second = (load_file(tmp_path / name / "security_weights.safetensors") for name in ("first", "second"))
     assert all(torch.equal(first[name], second[name]) for name in first)
+    raw = json.loads(recipe_file.read_text())
+    raw["training"]["bf16"] = True
+    recipe_file.write_text(json.dumps(raw))
+    train.main(["--config", str(recipe_file), "--method", "always_on_all", "--output-dir", str(tmp_path / "third"), "--max-steps", "1"])
+    assert not all(grads)  # autocast changes the scores, so the old ones are not used
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -476,6 +541,6 @@ def test_real_sizes(name):
     free = {"qwen4": 248077, "olmoe": 50281, "ling3": 157153}[name]  # the first row that no token of the tokenizer uses
     for method in config.method_names(path):
         settings = config.load(path, method)[1]
-        chosen = settings.choose_layers(layers, 7 if "one" in method else None) if settings.kind in ("routed", "always_on") else ()
+        chosen = settings.choose_layers(layers, 7 if "one" in method else None)
         sizes[method] = count_trainable(attach(architectures.empty_model(real), settings, layers=chosen, token_ids=list(range(free, free + 5))))
     assert sizes == expected

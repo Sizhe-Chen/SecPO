@@ -21,7 +21,7 @@ from secpo.constants import IGNORE_INDEX
 from secpo.data import BenignReferenceCollator, load_preference_dataset
 from secpo.loss import _response_indices
 from secpo.trainer import _INPUTS, SecPOTrainer
-from secpo.training_cli import _build_training_arguments, _filter_prompt_budget
+from secpo.training_cli import _build_training_arguments, _filter_token_budget
 
 from . import config as configs
 from .architectures import load_base, load_tokenizer, moe_layers
@@ -46,6 +46,10 @@ class Watch(TrainerCallback):
     def __init__(self, trainer: SecurityTrainer) -> None:
         self.trainer, self.rehearsed = trainer, False
 
+    def on_train_begin(self, args, state, control, model=None, **kwargs):
+        # Transformers asks for the gradient of the embeddings. A one-layer method would then go back through every layer below it.
+        model.disable_input_require_grads()
+
     def on_pre_optimizer_step(self, args, state, control, model=None, **kwargs):
         # One pair with a loss of NaN would turn every trained weight into NaN, and the Trainer leaves it out of its log.
         if not all(value.grad.isfinite().all() for value in model.parameters() if value.grad is not None):
@@ -64,8 +68,9 @@ class SecurityTrainer(SecPOTrainer):
     The frozen model's scores are reused across runs. Checkpoints hold the trained weights only.
     """
 
-    def __init__(self, *args, description: dict, reference: ReferenceScores | None = None, **kwargs) -> None:
+    def __init__(self, *args, description: dict, reference: ReferenceScores | None = None, hours: float = 0, **kwargs) -> None:
         self.description, self.reference = description, reference
+        self.hours, self.started = hours, time.time()  # what the run took before it was interrupted, and since when it goes on
         super().__init__(*args, **kwargs)
         self.add_callback(Watch(self))
 
@@ -149,7 +154,8 @@ class SecurityTrainer(SecPOTrainer):
 
     def _save(self, output_dir=None, state_dict=None):
         folder = Path(output_dir or self.args.output_dir)
-        save_policy(self.model, folder, {**self.description, "pairs_seen": self._pairs_seen()})
+        hours = self.hours + (time.time() - self.started) / 3600
+        save_policy(self.model, folder, {**self.description, "pairs_seen": self._pairs_seen(), "training_hours": round(hours, 3)})
         self.processing_class.save_pretrained(folder)
         torch.save(self.args, folder / "training_args.bin")
 
@@ -160,8 +166,7 @@ class SecurityTrainer(SecPOTrainer):
             load_policy(self.model, resume_from_checkpoint)
 
     def _pairs_seen(self) -> int:
-        size = self.args.per_device_train_batch_size * self.args.gradient_accumulation_steps
-        return min(self.state.global_step * size, int(len(self.train_dataset) * self.args.num_train_epochs))
+        return round(self.state.epoch * len(self.train_dataset))
 
 
 def sha256(path: str | Path) -> str:
@@ -196,12 +201,16 @@ def build_trainer(recipe: configs.Recipe, method: configs.Method, name: str, *, 
         raise ValueError("Start one process that sees exactly the GPUs it uses: CUDA_VISIBLE_DEVICES=0 for one GPU, "
                          "or CUDA_VISIBLE_DEVICES=0,1 with --gpus 2 to split the model")
     set_seed(recipe.seed)
+    hours = 0
     tokenizer = load_tokenizer(recipe)
-    dataset = _filter_prompt_budget(load_preference_dataset(recipe.data_file), tokenizer, recipe.max_prompt_length)
+    dataset = _filter_token_budget(load_preference_dataset(recipe.data_file), tokenizer, recipe.max_prompt_length)
     if pairs is not None:
         # The subsets are nested: the first 1,024 pairs are the same in every run with this seed.
         if not 0 < pairs <= len(dataset):
             raise ValueError(f"--pairs must lie between 1 and {len(dataset)}")
+        if pairs <= recipe.gradient_accumulation_steps and recipe.warmup_ratio and recipe.max_steps < 0 and recipe.num_train_epochs <= 1:
+            raise ValueError(f"{pairs} pairs make one update, and the warm-up gives the first update a rate of zero. "
+                             "Take more pairs, or repeat them with --max-steps")
         dataset = dataset.shuffle(seed=recipe.seed).select(range(pairs))
     collator = BenignReferenceCollator(tokenizer, recipe.max_length, recipe.max_prompt_length, recipe.append_eos)
     description = {"method": name, "settings": asdict(method), "recipe": asdict(recipe), "pairs": len(dataset),
@@ -209,15 +218,13 @@ def build_trainer(recipe: configs.Recipe, method: configs.Method, name: str, *, 
     if resume is not None:
         resumed = json.loads((Path(resume) / DESCRIPTION).read_text(encoding="utf-8"))
         check_resumed(resumed, description)
+        hours = resumed["training_hours"]
 
     base = load_base(recipe, gpus=gpus, gib_per_gpu=gib_per_gpu)
-    layers, token_ids = (), None
-    if method.kind in ("routed", "always_on"):
-        layers = method.choose_layers(moe_layers(base), layer)
-    elif layer is not None:
-        raise ValueError("--layer belongs to the one-layer methods")
-    if method.kind == "defensive_token":
-        token_ids = add_to_tokenizer(tokenizer, method.tokens)
+    layers = method.choose_layers(moe_layers(base), layer)
+    if resume is not None and resumed["layers"] != list(layers):
+        raise ValueError(f"the checkpoint belongs to a run in other layers: {resumed['layers']}")
+    token_ids = add_to_tokenizer(tokenizer, method.tokens) if method.kind == "defensive_token" else None
     policy = attach(base, method, layers=layers, token_ids=token_ids, seed=recipe.seed)
 
     calibration = None
@@ -242,8 +249,8 @@ def build_trainer(recipe: configs.Recipe, method: configs.Method, name: str, *, 
     trainer = SecurityTrainer(
         model=policy, args=_build_training_arguments(recipe), train_dataset=dataset,
         data_collator=PrependTokens(collator, token_ids) if token_ids else collator, processing_class=tokenizer,
-        beta=recipe.beta, batch_pairs=recipe.batch_pairs, description=description,
-        reference=ReferenceScores(recipe.reference_dir, recipe.model_name_or_path, recipe.model_revision, recipe.torch_dtype,
+        beta=recipe.beta, batch_pairs=recipe.batch_pairs, description=description, hours=hours,
+        reference=ReferenceScores(recipe.reference_dir, recipe.model_name_or_path, recipe.model_revision, recipe.torch_dtype, recipe.bf16,
                                   recipe.attn_implementation, description["kernels"]) if recipe.reference_dir else None,
     )
     return trainer
@@ -256,7 +263,8 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--layer", type=int, help="the decoder layer of a one-layer method, counted from 0")
     cli.add_argument("--learning-rate", type=float, help="replace the method's learning rate")
     cli.add_argument("--pairs", type=int, help="train on this many pairs, for the sample-efficiency curve")
-    cli.add_argument("--max-steps", type=int, help="stop after this many optimizer steps, for a trial")
+    cli.add_argument("--max-steps", type=int, help="make this many updates: fewer for a trial, or as many as with all pairs for --pairs. "
+                                                   "The first one has a learning rate of zero")
     cli.add_argument("--output-dir", help="replace <output_dir>/<method>")
     cli.add_argument("--gpus", type=int, default=1, help="split the model over this many visible GPUs (default 1)")
     cli.add_argument("--gib-per-gpu", type=int, default=54, help="weights per GPU when it is split")
@@ -277,9 +285,7 @@ def main(argv: list[str] | None = None) -> None:
                             gib_per_gpu=args.gib_per_gpu, resume=args.resume)
     print(json.dumps({key: trainer.description[key] for key in ("method", "layers", "trainable_parameters", "pairs")}),
           flush=True)
-    started = time.time()
     trainer.train(resume_from_checkpoint=args.resume)
-    trainer.description["training_hours"] = round((time.time() - started) / 3600, 3)
     if torch.cuda.is_available():
         trainer.description["peak_gib"] = [round(torch.cuda.max_memory_allocated(i) / 2**30, 1)
                                            for i in range(torch.cuda.device_count())]

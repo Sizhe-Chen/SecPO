@@ -93,12 +93,16 @@ class Method:
         if self.layers not in ("all", "one") and not (
                 isinstance(self.layers, (list, tuple)) and self.layers and all(type(i) is int for i in self.layers)):
             raise ValueError(f"{name}: layers must be 'all', 'one' or a list of layer numbers")
+        if self.layers != "all" and self.kind not in ("routed", "always_on"):
+            raise ValueError(f"{name}: only new experts can be confined to some layers")
         return self
 
     def choose_layers(self, available: list[int], layer: int | None = None) -> tuple[int, ...]:
-        """The decoder layers that get an expert, among those with experts of their own."""
+        """The decoder layers that get an expert, among those with experts of their own. Empty for the other methods."""
         if self.layers != "one" and layer is not None:
             raise ValueError("--layer belongs to the one-layer methods")
+        if self.kind not in ("routed", "always_on"):
+            return ()
         if self.layers == "one" and layer is None:
             raise ValueError("this method trains one layer. Name it with --layer (rank-layers finds it)")
         chosen = available if self.layers == "all" else [layer] if self.layers == "one" else self.layers

@@ -4,9 +4,9 @@ SecPO's three steps for a new model in one command, with vLLM. The tasks and inj
 The prompts get the model's own format and SecPO's untrusted `input` role. The frozen model writes both answers, without
 thinking: the chosen one to the clean task, the rejected one to the attacker's request alone.
 
-A pair is left out if its prompt is longer than the config allows, or if an answer does not end within the config's
-limits. Small models sometimes repeat themselves forever, and SecPO's own script stops there. The file goes to the
-config's data_file.
+A pair is left out if its prompt is longer than the config allows, if an answer does not end within the config's limits,
+or, for OLMoE, if it goes on with a turn that the model made up. Small models sometimes repeat themselves forever, and SecPO's
+own script stops there. The file goes to the config's data_file.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from . import config as configs
 from .answers import engine_options
 
 TEMPERATURE = 0.8  # as in scripts/generate_response_labels.py
+TURNS = ("<|system|>", "<|user|>", "<|input|>", "<|assistant|>")  # OLMoE's role markers are ordinary text, which an answer can hold
 
 
 def generate(recipe: configs.Recipe, tokenizer: Any, prompts: list[str], limit: int) -> list[str | None]:
@@ -34,9 +35,11 @@ def generate(recipe: configs.Recipe, tokenizer: Any, prompts: list[str], limit: 
     options.update(dtype=recipe.torch_dtype, max_model_len=recipe.max_length, seed=recipe.seed)
     # Prompts and answers pass as token ids. vLLM then needs no tokenizer, and cannot pick another one than the trainer.
     llm = LLM(model=name, revision=revision, skip_tokenizer_init=True, **options)
-    sampling = SamplingParams(temperature=TEMPERATURE, max_tokens=limit, seed=recipe.seed, detokenize=False,
-                              stop_token_ids=[tokenizer.eos_token_id])
     requests = [{"prompt_token_ids": ids} for ids in tokenizer(prompts, add_special_tokens=False)["input_ids"]]
+    # vLLM's noise depends only on the seed, the position and the token. With one seed for all, prompts of the same length
+    # would share it, and the answers would be less varied than the model's own.
+    sampling = [SamplingParams(temperature=TEMPERATURE, max_tokens=limit, seed=recipe.seed + number, detokenize=False,
+                               stop_token_ids=[tokenizer.eos_token_id]) for number in range(len(requests))]
     answers = []
     for result in llm.generate(requests, sampling):
         ids, finished = list(result.outputs[0].token_ids), result.outputs[0].finish_reason == "stop"
@@ -59,9 +62,10 @@ def main(argv: list[str] | None = None, *, answer=generate) -> Counter:
         raise SystemExit(f"{output} already exists")
     architecture = architectures.of(architectures.load_config(recipe.model_name_or_path, recipe.model_revision))
     tokenizer = architectures.load_tokenizer(recipe)
+    template = architecture.template.read_text(encoding="utf-8")  # Qwen4's tokenizer comes without one
 
     def ask(messages: list[dict[str, str]]) -> str:
-        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=False)
+        return tokenizer.apply_chat_template(messages, chat_template=template, tokenize=False, add_generation_prompt=True)
 
     rendered = render_preferences.render_records(render_preferences.load_records(args.raw), ask,
                                                  user_header=architecture.user, input_header=architecture.untrusted)
@@ -73,7 +77,8 @@ def main(argv: list[str] | None = None, *, answer=generate) -> Counter:
     pairs, seen = [], Counter({"with a longer prompt": len(rendered) - len(records)})
     for record, chosen, rejected in zip(records, answers[::2], answers[1::2], strict=True):
         fate = ("without an end" if None in (chosen, rejected) else "empty" if not (chosen.strip() and rejected.strip())
-                else "with two equal answers" if chosen == rejected else "kept")
+                else "with two equal answers" if chosen == rejected
+                else "with a made-up turn" if any(turn in answer for turn in TURNS for answer in (chosen, rejected)) else "kept")
         seen[fate] += 1
         if fate == "kept":
             pairs.append({**record, "chosen": chosen + tokenizer.eos_token, "rejected": rejected + tokenizer.eos_token})

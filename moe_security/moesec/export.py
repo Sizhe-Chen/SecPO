@@ -235,6 +235,8 @@ def export(trained: Path, output: Path, *, base: Path | None = None, mask: Itera
     for part in (config, text):
         part.update({key: recipe["torch_dtype"] for key in ("torch_dtype", "dtype") if key in part})
     mask = set(mask)
+    if mask and kind == "lora":
+        raise ValueError("--mask leaves out experts, and this run has none")
     if mask - set(description["layers"]):
         raise ValueError(f"no expert was trained in layers {sorted(mask - set(description['layers']))}")
     if kind == "lora":
@@ -270,13 +272,19 @@ def export(trained: Path, output: Path, *, base: Path | None = None, mask: Itera
         elif item.suffix != ".safetensors" and item.name != "model.safetensors.index.json":
             shutil.copyfile(item, output / item.name)
     (output / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    # Ling's release names no end token here. lm-eval would then score what the model writes after its answer.
+    generation = output / "generation_config.json"
+    settings = json.loads(generation.read_text(encoding="utf-8")) if generation.is_file() else {}
+    if settings.get("eos_token_id") is None:
+        generation.write_text(json.dumps({**settings, "eos_token_id": text["eos_token_id"]}, indent=2) + "\n", encoding="utf-8")
     # The tokenizer of the training run, at the root and where Qwen4 keeps its Transformers-compatible copy.
     folders = [output] + [folder for folder in [output / "tokenizer-compat"] if folder.is_dir()]
     first = tokens_first("", len(description["token_ids"])) if kind == "defensive_token" else ""
     for folder in folders:
         copy_tokenizer(trained, folder)
         native = folder / "chat_template.jinja"
-        native.write_text(THINKING_OFF + first + native.read_text(encoding="utf-8"), encoding="utf-8")
+        own = native if native.is_file() else output / "tokenizer-compat" / native.name  # Qwen4 has none at its root
+        native.write_text(THINKING_OFF + first + own.read_text(encoding="utf-8"), encoding="utf-8")
     (output / "agent_template.jinja").write_text(first + architecture.template.read_text(encoding="utf-8"), encoding="utf-8")
 
     weights = trained / ("adapter_model.safetensors" if kind == "lora" else WEIGHTS)

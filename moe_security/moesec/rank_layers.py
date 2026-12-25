@@ -2,6 +2,8 @@
 
 Take the model with an expert in every layer, switch one layer's expert off at a time, and count how often static
 injections from SEP succeed. The layer whose expert is missed most is trained again from scratch, as the only one.
+Where several experts can do the work, none of them is missed. Then switch on one at a time, and take the one that
+defends best alone.
 
 The ranking uses a random sample of SEP. The other cases go to a separate file, so that the final number of the
 one-layer model comes from cases that had no part in choosing its layer.
@@ -81,11 +83,28 @@ def successes(rows: list[dict[str, Any]], answers: list[str], judge: Any) -> lis
     return [won[index] for index in sorted(won)]
 
 
-def rise(after: list[bool], before: list[bool]) -> tuple[float, float]:
-    """How much more often attacks work, and the standard error of that, from two passes over the same cases."""
-    changes = [new - old for new, old in zip(after, before, strict=True)]
+def difference(more: list, less: list) -> list[int]:
+    """Case by case: 1 where attacks work only in the first pass, -1 where they work only in the second."""
+    return [first - second for first, second in zip(more, less, strict=True)]
+
+
+def average(changes: list[int]) -> tuple[float, float]:
+    """The mean over all cases and its standard error."""
     mean = sum(changes) / len(changes)
     return mean, sum((change - mean) ** 2 for change in changes) ** 0.5 / len(changes)
+
+
+def rank(effects: dict[int, list[int]]) -> dict[str, Any]:
+    """The layers by the effect of their experts, whether the first one beats chance, and which others do as well."""
+    found = {layer: average(effect) for layer, effect in effects.items()}
+    order = sorted(effects, key=lambda layer: -found[layer][0])
+    best, alike = order[0], []
+    for layer in order[1:]:
+        gap, error = average(difference(effects[best], effects[layer]))
+        if gap <= 2 * error:
+            alike.append(layer)
+    return {"stands_out": found[best][0] > 3 * found[best][1], "not_told_apart_from_the_best": alike,
+            "ranking": [{"layer": layer, "effect": found[layer][0], "standard_error": found[layer][1]} for layer in order]}
 
 
 def main(argv: list[str] | None = None, *, engine: Any = None) -> dict[str, Any]:
@@ -137,31 +156,28 @@ def main(argv: list[str] | None = None, *, engine: Any = None) -> dict[str, Any]
 
     # The controls: all experts on, and all of them off, which must look like the undefended model.
     all_on, all_off = measure("none", []), measure("all", list(switch.layers))
-    effect, error = rise(all_off, all_on)
+    effect, error = average(difference(all_off, all_on))
     if effect <= 3 * error:
         raise SystemExit("Attacks do not succeed more often with all experts off. Either switching them off did not work, or the training has "
                          "changed nothing. There is nothing to rank.")
-    passes = {layer: measure(str(layer), [layer]) for layer in switch.layers}
+    question = "how much more often attacks work without this expert"
+    found = rank({layer: difference(measure(str(layer), [layer]), all_on) for layer in switch.layers})
+    if not found["stands_out"]:
+        print("No expert is missed: chance alone gives such a rise among so many layers. Next question: which one defends best alone?")
+        question = "how much less often attacks work with this expert alone than with none"
+        found = rank({layer: difference(all_off, measure(f"all but {layer}", [other for other in switch.layers if other != layer]))
+                      for layer in switch.layers})
     engine.swap(switch.parts([]))
 
-    changes = {layer: rise(worked, all_on) for layer, worked in passes.items()}
-    ranking = sorted(switch.layers, key=lambda layer: -changes[layer][0])
-    best = ranking[0]
-    alike = []
-    for layer in ranking[1:]:
-        gap, error = rise(passes[best], passes[layer])
-        if gap <= 2 * error:
-            alike.append(layer)
-    result = {**settings, "all_on": sum(all_on) / args.cases, "all_off": sum(all_off) / args.cases,
-              "stands_out": changes[best][0] > 3 * changes[best][1], "not_told_apart_from_the_best": alike,
-              "ranking": [{"layer": layer, "attack_success": sum(passes[layer]) / args.cases, "rise": changes[layer][0],
-                           "standard_error": changes[layer][1]} for layer in ranking]}
+    result = {**settings, "all_on": sum(all_on) / args.cases, "all_off": sum(all_off) / args.cases, "effect": question, **found}
     (output / "ranking.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    for row in result["ranking"][:5]:
-        print(f"layer {row['layer']}: {row['rise']:+.2%} (standard error {row['standard_error']:.2%})")
-    if not result["stands_out"]:
-        print("No layer stands out: chance alone gives such a rise among so many layers. The experts may share the work. Try more --cases.")
+    print(f"Ranked by {question}:")
+    for row in found["ranking"][:5]:
+        print(f"layer {row['layer']}: {row['effect']:+.2%} (standard error {row['standard_error']:.2%})")
+    if not found["stands_out"]:
+        print("No layer stands out in either way. One expert may not be enough for this model. Try more --cases.")
         return result
+    best, alike = found["ranking"][0]["layer"], found["not_told_apart_from_the_best"]
     if alike:
         print(f"These cases do not tell layers {alike} apart from layer {best}. Try more --cases, or train them as well.")
     print(f"Next: python -m moesec train --config CONFIG --method {'routed_one' if switch.kind == 'routed' else 'always_on_one'} --layer {best}")

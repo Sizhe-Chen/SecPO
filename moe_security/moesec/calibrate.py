@@ -81,14 +81,11 @@ def _visit(mlp, args, *, index, mask, rate, start_from, rows, report) -> None:
         """The share of tokens that pick a new expert with this row."""
         return route(gate, row.float(), inert, tokens)[2].any(dim=-1).double().mean().item()
 
-    if hasattr(gate, "e_score_correction_bias"):  # every token picks Ling's opener: more than a thousandth of the weight is too much
-        _, weights, picked = type(gate).forward(widen(gate, inert, inert), tokens)
-        share = weights.masked_fill(picked != gate.num_experts, 0).sum(dim=-1) / weights.sum(dim=-1)
-        inert_rate = (share > 0.001).double().mean().item()
-    else:
-        share = torch.cat([x @ weight.T, (x @ inert.double())[:, None]], dim=-1).softmax(dim=-1)[:, -1]
-        inert_rate = rate_of(inert)
-    report[index] = {"tokens": len(tokens), "inert_rate": inert_rate, "inert_largest_weight": share.max().item()}
+    # Every token picks Ling's opener, so what counts is the weight that the inert row takes.
+    _, weights, picked = type(gate).forward(widen(gate, inert, inert), tokens)
+    share = weights.masked_fill(picked < gate.num_experts, 0).sum(dim=-1) / weights.sum(dim=-1)
+    report[index] = {"tokens": len(tokens), "inert_rate": (share > 0.001).double().mean().item(),
+                     "inert_largest_weight": share.max().item()}
 
     if isinstance(mlp, RoutedExpert):
         mlp.inert_row.copy_(inert)

@@ -1,10 +1,10 @@
-"""python -m moesec COMMAND: describe, pairs, train, export, rank-layers, routing, evaluation or sep. Each explains itself with --help."""
+"""python -m moesec COMMAND: describe, pairs, train, export, evaluation, sep, rank-layers, routing or phases. Each explains itself with --help."""
 
 import importlib
 import sys
 
 COMMANDS = {"describe": "describe", "pairs": "pairs", "train": "train", "export": "export", "rank-layers": "rank_layers",
-            "routing": "routing", "evaluation": "evaluation", "sep": "answers"}
+            "routing": "routing", "phases": "phases", "evaluation": "evaluation", "sep": "answers"}
 
 
 def main() -> None:

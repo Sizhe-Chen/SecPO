@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sys
 
+from accelerate.state import AcceleratorState
 import pytest
 from safetensors.torch import load_file, save_file
 import torch
@@ -119,7 +120,7 @@ def layer_of(name: str) -> int:
 
 
 def release_qwen4(folder: Path) -> None:
-    """The layout of Qwen/Qwen4-35B-A3B: experts in one tensor, several files, an MTP head."""
+    """The layout of Qwen/Qwen4-35B-A3B: experts in one tensor, several files, an MTP head, a second tokenizer."""
     state = load_file(folder / "model.safetensors")
     for layer in range(LAYERS):
         block = f"model.language_model.layers.{layer}.mlp.experts"
@@ -133,6 +134,7 @@ def release_qwen4(folder: Path) -> None:
     config = json.loads((folder / "config.json").read_text())
     config["text_config"].update(mtp_num_hidden_layers=1)
     (folder / "config.json").write_text(json.dumps(config))
+    (folder / "chat_template.jinja").unlink()  # the release has it in tokenizer-compat only
 
 
 def release_ling3(folder: Path) -> None:
@@ -158,6 +160,7 @@ def release_ling3(folder: Path) -> None:
             "qk_rope_head_dim", "rms_norm_eps", "rope_theta", "routed_scaling_factor", "short_conv_kernel_size", "tie_word_embeddings",
             "topk_group", "v_head_dim", "vocab_size")}}
     (folder / "config.json").write_text(json.dumps(config))
+    (folder / "generation_config.json").write_text(json.dumps({"temperature": 1.0, "top_p": 0.95, "top_k": 20}))  # no end token
 
 
 def save_tiny(kind: str, folder: Path, *, released: bool = True) -> Path:
@@ -183,6 +186,13 @@ def save_tiny(kind: str, folder: Path, *, released: bool = True) -> Path:
     if released and kind != "olmoe":
         {"qwen4": release_qwen4, "ling3": release_ling3}[kind](folder)
     return folder
+
+
+@pytest.fixture(autouse=True)
+def fresh_precision():
+    """Accelerate keeps the precision of its first trainer for the whole process, so the next test would run in it too."""
+    yield
+    AcceleratorState._reset_state(reset_partial_state=True)
 
 
 @pytest.fixture(scope="session", params=CONFIGS)

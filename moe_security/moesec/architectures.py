@@ -63,7 +63,8 @@ class Olmoe:
     @staticmethod
     def engine(config: dict) -> dict[str, Any]:
         """What vLLM has to be told beyond the checkpoint."""
-        return {}
+        # On Blackwell GPUs, vLLM's default kernel takes no FP32 experts.
+        return {"moe_backend": "triton"}
 
 
 class Qwen4(Olmoe):
@@ -140,7 +141,8 @@ class Ling3(Olmoe):
     def engine(config):
         # Transformers reads `head_dim` as the size of the linear attention and then reuses the name for another one.
         # vLLM's Ling wants the first. The alternative is --trust-remote-code, which runs the model repository's code.
-        return {"hf_overrides": {"head_dim": config["head_dim"]}}
+        # On Blackwell GPUs, vLLM's default kernel takes at most 8 picks and 4 open groups. A ninth group needs 9 and 5.
+        return {"hf_overrides": {"head_dim": config["head_dim"]}, "moe_backend": "triton"}
 
 
 ARCHITECTURES = {kind.model_type: kind for kind in (Qwen4, Olmoe, Ling3)}
@@ -196,9 +198,14 @@ def source(name: str, revision: str | None) -> tuple[str, str | None]:
 
 
 def load_config(name: str, revision: str | None = None) -> PreTrainedConfig:
-    """The language model's part of the config, for an architecture that is supported."""
-    name, revision = source(name, revision)
-    config = AutoConfig.from_pretrained(name, revision=revision).get_text_config()
+    """The language model's part of the config, for an architecture that is supported. Reads only config.json."""
+    raw = dict(PreTrainedConfig.get_config_dict(name, revision=revision)[0])
+    if repair(raw):
+        with tempfile.TemporaryDirectory(prefix="moesec-") as folder:
+            (Path(folder) / "config.json").write_text(json.dumps(raw), encoding="utf-8")
+            config = AutoConfig.from_pretrained(folder).get_text_config()
+    else:
+        config = AutoConfig.from_pretrained(name, revision=revision).get_text_config()
     of(config)
     return config
 
@@ -253,4 +260,6 @@ def load_base(recipe, *, gpus: int = 1, gib_per_gpu: int = 54) -> torch.nn.Modul
         model.hf_device_map = options["device_map"]  # the Trainer then leaves the placement alone
     model.name_or_path = model.config.name_or_path = recipe.model_name_or_path  # what a LoRA adapter records as its base
     model.config.use_cache = False
+    if model.generation_config.eos_token_id is None:  # Ling's release names it only in config.json
+        model.generation_config.eos_token_id = model.config.eos_token_id
     return model.requires_grad_(False)

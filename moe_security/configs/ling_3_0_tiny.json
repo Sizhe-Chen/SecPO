@@ -12,6 +12,7 @@
     "num_train_epochs": 1,
     "gradient_accumulation_steps": 64,
     "warmup_ratio": 0.03,
+    "bf16": false,
     "seed": 42
   },
   "methods": {
