@@ -2,4 +2,6 @@
 # The stable 0.35.0 wheel only contains Qwen4-Exp. This revision includes Qwen4 MoE.
 -e .[experiments]
 torch==2.14.0
+# Without this line, uv takes a release candidate of a package that vLLM needs.
+mistral-common<2
 vllm @ https://wheels.vllm.ai/fdda72d654a865f0200a27b9bc11bf780159333e/vllm-0.36.0rc1.dev353%2Bgfdda72d65-cp311-abi3-manylinux_2_28_x86_64.whl#sha256=bd43f32163c7c52d9c0cefca71618269beeeb23dd04a5464763ed4237ad73893

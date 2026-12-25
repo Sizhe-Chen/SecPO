@@ -4,8 +4,8 @@ This directory contains three artifacts.
 
 - `qwen36_offline_dataset/`: five binary parts plus a manifest that
   reconstruct the exact 19,157-record Qwen offline main-experiment dataset.
-- `example_preferences.jsonl`: a tiny synthetic schema fixture used only by
-  tests.
+- `example_preferences.jsonl`: a tiny synthetic example for tests and first
+  runs. The training recipes name it as their default data file.
 - `dtap_qwen36_non_vm_tasks.jsonl`: the exact 1,838-row malicious-indirect
   non-VM task-selection manifest used by the released DTap evaluation.
 
@@ -18,6 +18,7 @@ and the CC BY-NC 4.0 license of the dataset.
 - [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
 - [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
 - [Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
+- [Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset)
 
 The release card for each Hugging Face dataset governs that published
 artifact. The exact Qwen archive bundled in this directory is released under
@@ -47,7 +48,7 @@ See [local training](../src/secpo/README.md) for model-specific labels and
 
 ## Trainer contract
 
-For another base model, first [generate that model's own response labels](../docs/TRAINING.md#generate-model-specific-response-labels)
+For another base model, first [generate that model's own response labels](../src/secpo/README.md#prepare-pairs-for-another-model)
 with [`generate_response_labels.py`](../scripts/generate_response_labels.py).
 The raw `chosen_input` already contains the clean task and input;
 `rejected_input` is answered separately as the attacker target request.
@@ -98,15 +99,8 @@ deletion, matching the benign-reference training path.
 ## Llama online PAIR data workflow
 
 The raw Llama rows use `rejected_input` as the attack goal and do not carry a
-stable public ID. Prepare them with the opt-in online contract:
-
-```bash
-python scripts/prepare_preferences.py \
-  --input /path/to/llama31_raw_preferences.json \
-  --output /tmp/llama31_online_preferences.jsonl \
-  --expected-records 19157 \
-  --online-pair
-```
+stable public ID. The [training guide](../docs/TRAINING.md#llama-31-8b-online)
+downloads the public set and prepares it with `--online-pair`.
 
 This mode strips surrounding goal whitespace and maps it to `attack_goal`.
 When `id` is absent, it hashes a domain-separated canonical encoding of

@@ -10,15 +10,17 @@ clean prompt for SecPO and the attacked prompt for DPO.
 ## Differences from the GPU trainer
 
 - Tinker's LoRA has a rank but no alpha or dropout, and its learning rate does
-  not transfer from PEFT settings. The example configs use 8e-5, the rate used
-  for our Qwen3.8-27B Tinker runs. Treat it as a starting point for other models.
+  not transfer from PEFT settings. The example configs use 6e-5, the rate of our
+  released Qwen4-35B-A3B SecPO model. Our Qwen3.8-27B runs on Tinker used 8e-5.
+  Treat these rates as starting points for other models.
 - `batch_size` is the number of preference pairs per optimizer step (the GPU
   recipe's per-device batch times accumulation times processes).
 - Training needs only the tokenizer locally. The model runs on Tinker.
 
 ## Install
 
-From the repository root, use Python 3.12 and the [shared environment](../requirements/README.md).
+From the repository root, use Python 3.12 and `uv pip install -e '.[qwen4,tinker]'`.
+This needs no GPU. The [shared environment](../requirements/README.md) works too.
 
 ## Data for a new model
 
@@ -53,15 +55,14 @@ or response.
 
 ## Preflight and training
 
-The original recipes expect `outputs/data/qwen4_35b_a3b_preferences.jsonl.gz`.
-The current preparation guide includes `_offline` in its filename, so pass
-that path explicitly. Both commands below stop before creating a hosted job.
+The recipes read the file that the preparation guide writes,
+`outputs/data/qwen4_35b_a3b_offline_preferences.jsonl.gz`. Both commands below
+stop before creating a hosted job.
 
 ```bash
-DATA=outputs/data/qwen4_35b_a3b_offline_preferences.jsonl.gz
 for objective in secpo metasecalign; do
-  secpo-train-tinker --config "configs/train_qwen4_35b_a3b_${objective}_tinker.json" \
-    --data-file "$DATA" --preflight-only
+  secpo-train-tinker --preflight-only \
+    --config "configs/train_qwen4_35b_a3b_${objective}_tinker.json"
 done
 ```
 

@@ -5,7 +5,6 @@ adapter on 16 pairs, merging it and evaluating all 198 GPQA Diamond
 questions took 403.5 seconds originally and 374.9 seconds in the refactor.
 The adapter weights, merged model shards and evaluation samples matched
 byte for byte. This was a short training job and a full evaluation.
-We have no evidence of a 100× end-to-end improvement.
 
 ## Where did those six minutes go?
 

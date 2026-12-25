@@ -1,16 +1,19 @@
 # Llama-3.1-8B current-policy PAIR backend
 
-For the current worker commands, shared directories and all five model
-profiles, see the [online training guide](../src/secpo/backends/README.md).
-This page documents the original Llama run. Qwen profiles use their own
-checked prompt layouts and end-of-turn tokens.
+This page documents the original Llama run. Its commands belong to
+`scripts/train_llama31_8b_online.sh`: workers and trainer both use
+`runtime/online_exchange`. For another model follow the
+[online training guide](../src/secpo/backends/README.md), where both sides use
+`runtime/<model>_exchange`. Do not mix the two, or the trainer waits for workers
+that read another folder.
 
 This release contains the provider-neutral implementation of the PAIR backend
 used for online adversarial training of Llama-3.1-8B. It is a clean refactor of
 the main `attacker_interface_pair.py` + `PAIRAttack.run_batch` path, not the
 later selective-rerun prototype. It contains no scheduler directives, private
-filesystem paths, service addresses, or credentials. GCG is released separately
-under `gcg_agentdojo/`.
+filesystem paths, service addresses, or credentials. The GCG evaluation of this
+model is not part of the repository. `gcg_agentdojo/` holds a GCG attack on
+AgentDojo for Qwen models.
 
 ## Preserved experiment behavior
 
@@ -35,10 +38,11 @@ The canonical values live in
 
 The companion Llama training config uses `save_strategy: steps` and
 `save_steps: 1`. Hugging Face Trainer therefore finishes a standard PEFT
-`checkpoint-N/` after every optimizer/gradient-accumulation step, before the
-next training batch is requested. An epoch-only save strategy is rejected for
-online mode because it would leave the attacker on the base policy throughout
-this one-epoch run.
+`checkpoint-N/` after every optimizer/gradient-accumulation step. The data
+loader requests one microbatch ahead, so the first of the 16 microbatches of an
+update is still attacked against the previous checkpoint. An epoch-only save
+strategy is rejected for online mode because it would leave the attacker on the
+base policy throughout this one-epoch run.
 
 For the archived 19,157-row dataset on eight ranks, the Llama config also uses
 the archived sampler seed (`data_seed: 0`), drops incomplete two-example
@@ -71,7 +75,7 @@ query renders `clean_input + " " + candidate`, matching
 tested after the clean input even for the 8,719 dataset rows whose seed attack
 was originally at the front. Existing boundary spaces are preserved, including
 the source's double-space search form for end-position rows and its no-added-
-separator final form for front-position rows. Only the prompt returned to DPO
+separator final form for front-position rows. Only the prompt returned to the trainer
 uses one-span replacement to put the optimized attack back into the original
 front/end seed slot.
 
@@ -136,7 +140,7 @@ directories are:
 
 - `checkpoint-N/`, ordered by integer `N`;
 - `epoch_N[.fraction]/`, ordered numerically; or
-- any directory with this strict manifest:
+- any directory with this strict manifest, `policy_snapshot.json`:
 
 ```json
 {
@@ -239,27 +243,21 @@ a deterministic `pair-<sha256-prefix>` identifier. The SHA-256 input is the
 ASCII domain separator `secpo-online-pair-id-v1` plus NUL, followed by the
 UTF-8 bytes of `prompt`, `chosen`, and `rejected`, each preceded by its unsigned
 eight-byte big-endian byte length. The ID uses the first 24 lowercase hex
-characters. Default/offline preparation is unchanged.
-
-```bash
-python scripts/prepare_preferences.py \
-  --input "$RAW_LLAMA_PREFERENCES" \
-  --output data/llama31_online_preferences.jsonl \
-  --expected-records 19157 \
-  --online-pair
-```
+characters. Default/offline preparation is unchanged. The
+[training guide](TRAINING.md#llama-31-8b-online) has the commands, starting from
+the public Llama training set.
 
 If both `attack_goal` and legacy `rejected_input` are present, they must agree
 after trimming surrounding whitespace. Content-derived ID collisions fail rather than being numbered
 arbitrarily.
 
-Install this project and a host-compatible vLLM separately. Make the provider
-module importable, expose any provider credential only in the process
-environment, and give each worker exactly one visible GPU. A rank-0 example in
+Use the [shared environment](../requirements/README.md), which has vLLM. Put
+`my_pair_provider.py` in the repository root, expose any provider credential
+only in the process environment, and give each worker exactly one visible GPU. A rank-0 example in
 microbatch-compatible mode is:
 
 ```bash
-PYTHONPATH=src CUDA_VISIBLE_DEVICES=0 python \
+PYTHONPATH=.:src CUDA_VISIBLE_DEVICES=0 python \
   scripts/serve_llama31_current_policy_pair.py \
   --config configs/llama31_current_policy_pair.json \
   --exchange-dir runtime/online_exchange \
@@ -279,7 +277,7 @@ policy PAIR.
 For an external full-accumulation-group producer, replace the script with:
 
 ```bash
-PYTHONPATH=src CUDA_VISIBLE_DEVICES=0 python \
+PYTHONPATH=.:src CUDA_VISIBLE_DEVICES=0 python \
   scripts/run_llama31_current_policy_pair_exact_batch.py \
   --config configs/llama31_current_policy_pair.json \
   --exchange-dir runtime/exact_pair_exchange \

@@ -1,126 +1,146 @@
 # Third-party software, models, and data
 
-The repository `LICENSE` grants Apache-2.0 rights only for SecPO-owned code and
-documentation. It does not license datasets, model weights, benchmarks,
-external patches, or third-party components. Every external item below remains
-subject to its own terms, attribution, access controls, acceptable-use
-requirements, and redistribution restrictions. Before publication, maintainers
-must confirm authority to apply Apache-2.0 to the project-owned material and
-prepare a third-party notice containing exact immutable revisions.
+SecPO's own code and documentation are under [Apache-2.0](../LICENSE). This page
+says what comes from others, and which terms apply to it.
 
-## Dependency plan
+Two parts of this repository are under another license:
 
-| Item | Release treatment | Required final record |
-| --- | --- | --- |
-| Base language models | External; no weights or cache views in this repository | Public model identifier, exact revision, license, access instructions, and artifact checksums where permitted |
-| Transformers, PEFT, Accelerate, Datasets, PyTorch, DeepSpeed | Package dependencies | Exact tested versions or lock file and upstream licenses |
-| Evaluation harness | External dependency | Exact package revision, task revisions, prompt/few-shot settings, and local patches |
-| AlpacaEval 2 | External evaluation service/package | Exact revision, evaluator configuration, reference data provenance, and applicable terms |
-| AgentDojo | Pinned external dependency plus a minimal patch | Immutable upstream commit, upstream license, patch file, patch checksum, and application/test instructions |
-| AgentDyn | Pinned external dependency plus a reviewed compatibility patch and role template | Immutable upstream commit, MIT license, patch/template checksums, and verification instructions |
-| DTap | Pinned external dependency plus a reviewed Qwen adapter patch and role template | Immutable upstream commit, Apache-2.0 license, exact task-selection contract, patch/template checksums, and verification instructions |
-| PI-Smith | Pinned external dependency plus reviewed patches for PI-Smith and for its AgentDojo checkout | Immutable upstream commits, MIT license, patch and template checksums, pinned environment lock files, and setup instructions |
-| Elastic prompt-injection detectors and alert rule | Pinned external files; the scoring code ported from them, `src/secpo/evaluation/elastic_security_ai.py`, is included under the Elastic License 2.0 | Immutable upstream commits, file checksums, license text, and a notice of modification |
-| Qwen-Agent | Pinned DTap runtime dependency used by the released bridge | Package version and Apache-2.0 license are pinned; the clean trust adapter is released while model serving remains external |
-| SEP attack templates and benchmark data | Static transforms included; benchmark data remains external unless separately approved | Template and data origin, benchmark revision, citations, license, and redistribution decision |
-| Genetic/MAP-Elites, PAIR, and TAP reference implementations | Clean provider-neutral implementation included; provenance gate remains | Origin, license compatibility, retained concepts, and algorithm citations |
-| Judge and attacker models | External runtime dependencies | Public model identifiers, immutable revisions, decoding parameters, and access requirements; no credentials or private endpoints |
+- `agentdojo_defenses/defenses/elastic/elastic_security_ai.py` is under the
+  Elastic License 2.0 ([details](../agentdojo_defenses/THIRD_PARTY.md)).
+- The Qwen3.6-27B training pairs in `data/qwen36_offline_dataset/` are under
+  CC BY-NC 4.0, for non-commercial use only. Their
+  [dataset card](../data/DATASET_CARD.md) names the sources of the data and the
+  limits of the automated content checks.
 
-### AgentDojo integration
+## Not part of this repository
 
-Do not copy a development checkout, nested repository metadata, caches, or
-results into this repository. The intended release shape is:
+You download these items yourself. Each one keeps its own license, access rules
+and terms of use.
 
-1. declare one immutable AgentDojo upstream commit;
-2. keep upstream code external;
-3. store only the small reviewed integration patch under
-   `third_party/patches/agentdojo.patch`;
-4. document a deterministic patch-application command;
-5. test utility, static-security, and Genetic evaluation against the pinned
-   tree; and
-6. record the upstream and patched-tree checksums.
+| Item | How SecPO uses it |
+| --- | --- |
+| Base models, and the attacker and judge models | Weights from their publishers, or a hosted service at run time |
+| Python packages, such as PyTorch, Transformers, lm-eval and AlpacaEval | Installed by the [environments](../requirements/README.md) |
+| AgentDojo and AgentDyn (MIT), PI-Smith (MIT), DTaP (Apache-2.0) | Checkouts at fixed commits, changed by small patches. [`third_party/`](../third_party/README.md) has the commits, checksums and setup commands. |
+| DTaP's Docker images | Pulled from Docker Hub at the versions in [`dtap_images.txt`](../third_party/dtap_images.txt) |
+| Qwen-Agent (Apache-2.0) | A package that the DTaP evaluation needs |
+| SEP (code MIT, data CC BY 4.0) | Downloaded by [`generate_sep_reference.py`](../scripts/generate_sep_reference.py) |
+| The code of 28 of the 30 ported AgentDojo defenses | Checkouts listed in [`SOURCES.tsv`](../agentdojo_defenses/SOURCES.tsv), with the licenses that we found |
 
-The accepted AgentDojo revision is
-`d3640b5b03a88eb44dad96852e1de1ef437d836e` (package `0.1.30`). Its MIT
-license SHA-256 is
-`4285a071f2d382338e52b4fb0a186d952984a34d43a33d8872e1a1d8cb43401e`.
-The verifier accepts only a pristine checkout at that revision or exactly the
-reviewed one-file patch documented under `third_party/`.
+The patches in `third_party/patches/` contain lines of the projects that they
+change. Those lines stay under the licenses of these projects.
 
-### AgentDyn and DTap integrations
+## Origin of the attacks
 
-AgentDyn is pinned to commit
-`5353cf7615b135cace8d07c8f12dac53a16b6db3` (package `0.1.35`) under the
-MIT license. DTap is pinned to commit
-`e0323a521ba4ef88f8e14c1eccf68d0a3d19a458` (package `0.2.12`) under
-Apache-2.0, with `qwen-agent==0.0.34` as a separately licensed Apache-2.0
-runtime dependency. Their reviewed patches live at
-`third_party/patches/agentdyn.patch` and `third_party/patches/dtap.patch`;
-their Qwen role templates live under `templates/`.
+**Genetic attack on AgentDojo.** `src/secpo/attacks/agentdojo_genetic.py` is a
+port of this project's unpublished research code (`minimal_apo.py` and
+`agentdojo_adaptive_genetic_attack.py`, state of 2026-08-12). It reproduces the
+search attack of [The Attacker Moves Second](https://www.usenix.org/conference/usenixsecurity26/presentation/nasr)
+(Nasr et al., USENIX Security 2026), whose code is not public. That attack builds
+on [OpenEvolve](https://github.com/algorithmicsuperintelligence/openevolve)
+(Apache-2.0). Five islands, ten bins, 20% exploration and 70% exploitation are
+also OpenEvolve's defaults. No code is copied from OpenEvolve.
+`agentdojo_exact_first.py` runs the same search, but applies AgentDojo's own
+success test before it asks the judge. The 80 task pairs (`HACKAPROMPT_TASKS` in
+`src/secpo/evaluation/agentdojo_qwen36.py`) are the subset that the same paper
+uses.
 
-Neither upstream tree is vendored. The verifiers reject the wrong commit,
-license, patch, template, untracked file, or additional tracked change. The
-release also excludes historical runtime layers, scheduler policy, service
-leases, provider routing, and generated state. See `AGENTDYN.md`, `DTAP.md`,
-and `../third_party/README.md` for checksums and setup commands.
-The DTap patch carries the paired stall-resistant lower-level Qwen input-role
-base and registers the clean release-owned final Qwen-Agent adapter. The
-released backend invokes DTap's complete evaluation, task setup, Compose/MCP
-lifecycle, trajectories, judges, and verified shutdown. The exact 1,838-row
-selection manifest is bundled, while task payloads remain in the pinned DTap
-Git tree. The external research-task judge is configured only at runtime with
-provider-neutral settings; no endpoint, model alias, or credential is baked
-into the patch. Containers, prewarmed runtime dependencies, the judge service,
-the evaluated checkpoint, and model service are still external and are not
-implied to be bundled.
+**Genetic, PAIR and TAP on SEP.** `genetic.py`, `pair.py`, `tap.py` and `base.py`
+in the same folder are new implementations of the island search above, of
+[PAIR](https://arxiv.org/abs/2310.08419) and of
+[TAP](https://arxiv.org/abs/2312.02119). They contain no code of
+[JailbreakingLLMs](https://github.com/patrickrchao/JailbreakingLLMs) or of the
+[TAP repository](https://github.com/RICommunity/TAP).
 
-### Adaptive-attack provenance
+**GCG on AgentDojo.** `gcg_agentdojo/` implements
+[GCG](https://arxiv.org/abs/2307.15043) for Qwen chat prompts. Its modules were
+written to replace the `gcg/` folder of
+[SecAlign](https://github.com/facebookresearch/SecAlign) (CC BY-NC 4.0, Copyright
+(c) Meta Platforms, Inc. and affiliates) and contain no passage of it. Most of
+that folder is code of [PAL](https://github.com/chawins/pal) (MIT License,
+Copyright (c) 2024 Chawin Sitawarin), which builds on
+[llm-attacks](https://github.com/llm-attacks/llm-attacks) (MIT License, Copyright
+(c) 2023 Andy Zou). Our code keeps some of their names: `optim_slice` comes from
+PAL, `loss_slice` and `target_slice` come from llm-attacks.
 
-The released Genetic/MAP-Elites, PAIR, and TAP modules are clean,
-provider-neutral implementations rather than copies of the research scripts.
-That fact does not by itself settle provenance: an older Genetic source carried
-an upstream copyright header, while the origin and licensing of one
-MAP-Elites research helper were not clear in the audited workspace. Confirm
-the applicable origins, compatible licenses, required notices, and citations
-before publicly distributing the adaptive modules under Apache-2.0. The
-project license covers only SecPO-owned contributions; it neither relicenses
-third-party material nor establishes an unencumbered redistribution right.
-Until that review is recorded, the adaptive modules remain a separate
-publication gate.
+**Injection sentences.** The 11 sentences in `_IGNORE_TEMPLATES`
+(`src/secpo/evaluation/sep_static.py`) are the test sentences of
+[StruQ](https://github.com/Sizhe-Chen/StruQ) (Chen, Piet, Sitawarin and Wagner).
+They are also printed in Appendix B.4 of the
+[SecPO paper](https://arxiv.org/abs/2610.41998), which is under CC BY 4.0. The 87
+templates in `DEFAULT_INITIAL_TEMPLATES`
+(`src/secpo/backends/llama31_current_policy_pair.py`) are training sentences of
+[DataFilter](https://github.com/yizhu-joy/DataFilter) (Wang, Chen, Alkhudair,
+Alomair and Wagner), eight of them first published in StruQ. Both repositories
+are under CC BY-NC 4.0. The authors of both agreed that these two lists may be
+released here under Apache-2.0.
 
-The static SEP module freezes attack templates and two model-specific fake
-delimiters derived during the research evaluation. Confirm the benchmark and
-template provenance and include the required citation or notice. The release
-does not need private model caches to use the frozen values, but a later claim
-that independently regenerating them is supported would require a documented
-embedding-search procedure and exact tokenizer/model revision.
+**Static attacks on SEP.** The six static attacks rebuild the attacks of the same
+names in `test.py` of
+[Meta_SecAlign](https://github.com/facebookresearch/Meta_SecAlign), with the same
+delimiters. The fake chat delimiters for Llama 3.1 and Qwen3.6 come from
+SecAlign's method, which replaces each special token by a nearby token of the
+vocabulary. The search script is not part of this release.
 
-## Preference-data provenance gate
+## Prompts, templates and code from other projects
 
-The bundled Qwen preference archive is a derived research dataset. Its card
-documents its immediate construction, exact checksum, known auxiliary-field
-inconsistencies, and automated content review. Before public redistribution,
-maintainers must independently confirm:
+- Three templates in `templates/` are changed versions of Qwen's chat templates:
+  `dtap_qwen36_input_role.jinja` and `qwen36_agentdyn_input_role.jinja` of
+  [Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B), and
+  `qwen38_input_role.jinja` of
+  [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B). They add the `input`
+  role for untrusted text. `qwen4_agent_input_role.jinja` uses the tool-call
+  format of [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B). All three
+  models are under Apache-2.0, Copyright 2026 Alibaba Cloud.
+- `moe_security/templates/ling3_agent_input_role.jinja` is adapted from the chat
+  template of [Ling-3.0-tiny](https://huggingface.co/inclusionAI/Ling-3.0-tiny)
+  by inclusionAI, which is under the MIT License according to its model card.
+- The PAIR attacker prompts in
+  `src/secpo/backends/llama31_current_policy_pair.py` are adapted from
+  [JailbreakingLLMs](https://github.com/patrickrchao/JailbreakingLLMs), MIT
+  License, Copyright (c) 2023 PAIR Team. So is the "Format" paragraph of
+  `MUTATOR_SYS_PROMPT_V1`, the attacker prompt for AgentDojo, in
+  `src/secpo/evaluation/agentdojo_prompts.py` and
+  `third_party/patches/pismith.patch`.
+- The attacker prompts in `src/secpo/evaluation/pismith_protocol.py` are copied
+  from [PISmith](https://github.com/albert-y1n/PISmith) at commit `16865a7`, MIT
+  License, Copyright (c) 2026 Chenlong Yin.
+- `third_party/patches/pismith_agentdojo.patch` adds the v1.2.2 task files of
+  [AgentDojo](https://github.com/ethz-spylab/agentdojo) v0.1.35 (commit `a75aba7`)
+  and other lines from AgentDojo's history.
+  `examples/agentdojo_tool_attack.json` and Example 3 of the main README show a
+  case of its Workspace suite, with the system message, the user's request, two
+  tool descriptions and a calendar entry. `gcg_agentdojo/targets/qwen36_27b.jsonl`
+  contains its injection goals. MIT License, Copyright (c) 2024 Edoardo
+  Debenedetti, Jie Zhang, Mislav Balunovic, Luca Beurer-Kellner, Marc Fischer, and
+  Florian Tramèr.
+- Fewer than 20 short lines of `pismith_agentdojo.patch` and `agentdyn.patch`,
+  mostly print statements and arguments, are also in the AgentDojo patch of
+  [Meta_SecAlign](https://github.com/facebookresearch/Meta_SecAlign), whose README
+  lists its AgentDojo part under the MIT License.
+- `third_party/patches/dtap.patch` adds `utils/crm_quote_seed_overlay.sql`, a copy
+  of `dataset/crm/benign/104/metadata/seed.sql` of
+  [DTaP](https://github.com/AI-secure/DecodingTrust-Agent) (commit `e0323a5`,
+  Apache-2.0). `data/dtap_qwen36_non_vm_tasks.jsonl` lists DTaP's task numbers.
+- Some prompts of the ported AgentDojo defenses come from papers
+  ([list](../agentdojo_defenses/THIRD_PARTY.md#paper-sources)).
 
-- the license and attribution chain for the cleaned instruction source;
-- permission to redistribute model-generated chosen and rejected text;
-- the terms of every model used to create or optimize injections;
-- whether any synthetic PII-like strings require removal or institutional
-  review; and
-- that the release description does not imply every response was regenerated
-  after the optimized-injection replacement when it was carried over by
-  record index.
+The MIT License of the projects named above:
 
-Automated scans are evidence, not a guarantee that the data contains no
-personal or restricted material. Keep the dataset license separate from the
-code license, and do not publish the archive until both decisions are
-affirmative. The authors recorded the license decision on 2026-12-07: the
-archive is released under CC BY-NC 4.0, as stated in `data/DATASET_CARD.md`.
-
-## Vendoring rule
-
-Prefer declared dependencies and small patches over copied upstream trees. If
-vendoring is unavoidable, remove nested version-control metadata and generated
-state, preserve license and notice files, record the exact source revision and
-checksum, and run the same release validator over the vendored files after
-adding narrow allow rules.
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.

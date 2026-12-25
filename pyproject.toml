@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "secpo"
-version = "0.3.5"
+version = "0.4.0"
 description = "SecPO training and evaluation for prompt-injection defense"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,7 @@ classifiers = [
   "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
@@ -40,19 +41,20 @@ dependencies = [
 
 [project.optional-dependencies]
 # Load AgentDojo or AgentDyn from the selected checkout at runtime.
-# They provide the same import name, so only their dependencies go here.
+# They provide the same import name, so only the packages that they need here are listed.
 experiments = [
   "secpo[qwen4,dtap,tinker,test]",
   "deepspeed==0.20.3",
   "lm-eval[hf,math]==0.4.11",
   "alpaca-eval==0.6.6",
+  "pandas<3",  # with pandas 3, AlpacaEval 0.6.6 cannot continue from saved judgments
+  "python-dateutil<3",  # otherwise uv takes a years-old pytablewriter for lm-eval
   "setuptools>=70,<81",
   "wheel",
   "openai>=1.59.7",
   "pydantic[email]>=2.7.1",
   "docstring-parser>=0.15",
   "tenacity>=8.2.3",
-  "langchain>=0.1.17",
   "typing-extensions>=4.11.0",
   "anthropic>=0.47.0",
   "cohere>=5.3.4",
@@ -61,17 +63,13 @@ experiments = [
   "rich>=13.7.1",
   "python-dotenv>=1.0.1",
   "google-genai>=1.15.0",
-  "cyclopts>=3.16.1",
-  "pydantic-ai>=0.2.4",
   "tiktoken>=0.9.0",
   "vertexai>=1.71.1",
   "jsonref>=1.1.0",
   "openapi-pydantic>=0.5.1",
-  "json_repair>=0.55.1",
 ]
 qwen4 = ["transformers==5.27.1", "peft==0.22.0", "datasets==5.2.0", "safetensors==0.8.0"]
 distributed = ["deepspeed>=0.18.9,<=0.20.3"]
-evaluation = ["lm-eval==0.4.11"]
 dtap = ["qwen-agent==0.0.34", "soundfile==0.13.1"]
 tinker = ["tinker==0.43.0"]
 test = ["pytest>=8.0,<10"]
@@ -85,7 +83,7 @@ secpo-evaluate-utility = "secpo.evaluation.lm_eval_utility:main"
 Repository = "https://github.com/Sizhe-Chen/SecPO"
 
 [tool.setuptools]
-license-files = ["LICENSE", "third_party/licenses/*.txt"]
+license-files = ["LICENSE", "docs/THIRD_PARTY.md"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

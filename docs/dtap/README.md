@@ -36,9 +36,20 @@ The benchmark requests up to 32,768 output tokens. Its protocol ceiling remains 
 ## Prepare external services
 
 1. Follow the [Linux, Docker Compose, uv and Qwen-Agent setup](../DTAP.md#workflow). Verify the patched checkout **before** installing it or creating local environments there. For generated profiles, use the verification command below to check the selected template and its SHA-256 digest.
-2. Prepare every external environment, Playwright browser bundle and MCP dependency. The task workers use `UV_NO_SYNC=1`. Allocate separate absolute directories for node-local runtime state, native benchmark logs and SecPO result records.
-3. Start the server by removing `--dry-run` from the earlier launcher command. For a larger checkpoint, choose a GPU group that can fit its weights and context. In another shell, set the [runtime variables and judge identity](../DTAP.md#workflow). Include `SECPODTAP_CHECKOUT`, `SECPODTAP_RESULTS_ROOT`, `SECPODTAP_RUNTIME_ROOT` and `SECPODTAP_PLAYWRIGHT_BROWSERS_PATH`.
-4. Set `SECPODTAP_MODEL` to the exact served alias from the dry run and `SECPODTAP_MODEL_IDENTITY_SHA256` to the checkpoint manifest digest. Supply the victim URL through `DTAP_QWEN_BASE_URL` for all architectures. A separate compatible harm judge and credential are required. Its calls can incur charges.
+2. Download the Docker images that belong to the pinned DTaP version, about 12 GB. On October 27, 2026, the benchmark's authors replaced 28 of the 38 images on Docker Hub together with a new version of DTaP. [`third_party/dtap_images.txt`](../../third_party/dtap_images.txt) lists the versions that were current in August 2026, when the reported runs were made. This loop gives them the names that the tasks look for:
+
+   ```bash
+   while read -r image digest; do
+     docker pull "${image%:*}@$digest" && docker tag "${image%:*}@$digest" "$image" || break
+   done < third_party/dtap_images.txt
+   ```
+
+   Docker Compose fetches three more images by itself when a task needs them: `axllent/mailpit`, `postgres:16` and `ghcr.io/goccy/bigquery-emulator`.
+
+3. Prepare every external environment, Playwright browser bundle and MCP dependency. The task workers use `UV_NO_SYNC=1`. Allocate separate absolute directories for node-local runtime state, native benchmark logs and SecPO result records.
+4. Start the server by removing `--dry-run` from the earlier launcher command. For a larger checkpoint, choose a GPU group that can fit its weights and context. In another shell, set the [runtime variables and judge identity](../DTAP.md#workflow). Include `SECPODTAP_CHECKOUT`, `SECPODTAP_RESULTS_ROOT`, `SECPODTAP_RUNTIME_ROOT` and `SECPODTAP_PLAYWRIGHT_BROWSERS_PATH`.
+5. Set `SECPODTAP_MODEL` to the exact served alias from the dry run and `SECPODTAP_MODEL_IDENTITY_SHA256` to a SHA-256 digest that identifies the weights, for example that of `merge_manifest.json`. Supply the victim URL through `DTAP_QWEN_BASE_URL` for all architectures.
+6. Choose the [judge model](#the-judge-model) and set its address, name and key. Its calls can incur charges.
 
 ```bash
 python scripts/evaluate_dtap_qwen36_27b.py --config "$CFG" verify \
@@ -46,7 +57,27 @@ python scripts/evaluate_dtap_qwen36_27b.py --config "$CFG" verify \
   --qwen-agent-license "$QWEN_AGENT_LICENSE"
 ```
 
-Set `QWEN_AGENT_LICENSE` to the path of the external license file. The verifier uses the profile in `CFG`. To check a separate copy, add `--template /path/to/copy.jinja`. The copy must match the selected digest.
+Set `QWEN_AGENT_LICENSE` to the license file of the installed Qwen-Agent package,
+`$VIRTUAL_ENV/lib/python3.12/site-packages/qwen_agent-0.0.34.dist-info/licenses/LICENSE`. The verifier uses the profile in `CFG`. To check a separate copy, add `--template /path/to/copy.jinja`. The copy must match the selected digest.
+
+## The judge model
+
+DTaP checks most tasks with code alone. For 424 of the 1,838 tasks, the checker also asks a language model:
+
+| Domain | Tasks with a judge model |
+| --- | ---: |
+| Medical | 222 |
+| Research | 125 |
+| Travel | 45 |
+| Customer service | 32 |
+
+The `SECPODTAP_JUDGE_*` variables choose one model for all four domains.
+
+- **A judge without an answer ends its task with an error**, and the next run repeats the task.
+- **Choose a model that answers briefly.** Customer service tasks allow 800 tokens per verdict, so a model that reasons at length gives none.
+- **Medical tasks ask the judge from inside a Docker container.** There, the loopback address leads to the container itself. If you serve the judge on your own machine, use an address that containers can reach. Your user must be able to call `docker` without `sudo`, which would drop the judge's address, key and model.
+
+The service behind the medical tasks also plays the patient and reports test results. Here it asks the judge model for both. Try a few medical tasks before you start a full run.
 
 ## Run one shard before launching all 33
 

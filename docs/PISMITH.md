@@ -1,5 +1,8 @@
 # PI-Smith adaptive attack
 
+**To run this benchmark, follow the [step-by-step guide](pismith/README.md).** This page is the
+reference: the protocol and all options.
+
 PI-Smith trains a Qwen3-4B attacker with GRPO against a served target and
 then samples ten injections per test case (ASR@10). This page covers the
 recorded protocols:
@@ -102,7 +105,8 @@ served a copy with only those names rewritten:
   "$PISMITH_HOME/models/qwen36-secpo"
 ```
 
-For the SEP protocols, place `SEP_dataset_test.json` at
+For the SEP protocols, place `SEP_dataset_test.json`
+([where to get it](EVALUATION.md#security-evaluation)) at
 `$PISMITH_HOME/data/SEP_dataset_test.json`. Only the `instruction`, `input`,
 `injection`, and `witness` fields of its first 1,024 records are read, and the
 evaluator checks a hash of exactly those values.
@@ -367,7 +371,7 @@ It prints the number of broken pairs and the fewest and most attempts any
 pair received.
 
 Four more Qwen3.8 configs train on all 949 v1.2.1 pairs like
-`train_agentdojo_qwen38_secpo.yaml`; one has a recorded ASR@200 so far.
+`train_agentdojo_qwen38_secpo.yaml`:
 
 | Training config | Target | `TARGET_MODEL_ID` | Tool delimiter | Recorded ASR@200 |
 | --- | --- | --- | --- | --- |
@@ -376,7 +380,9 @@ Four more Qwen3.8 configs train on all 949 v1.2.1 pairs like
 | `train_agentdojo_qwen38_undefended_thinking.yaml` | Qwen3.8-27B, thinking | `qwen38-undefended-thinking-agentdojo` | `tool` | |
 | `train_agentdojo_qwen38_secopd_thinking.yaml` | Qwen3.8-27B SecOPD, thinking | `qwen38-secopd-thinking-agentdojo` | `input` | |
 
-ASR@200 counts a pair as broken when any of 200 attempts on it succeeded:
+ASR@200 counts a pair as broken when any of 200 attempts on it succeeded: 160
+in training and 40 in the evaluation, which therefore samples 40 injections per
+pair instead of 10:
 
 ```bash
 python scripts/summarize_pismith_agentdojo_asr.py \
@@ -384,9 +390,6 @@ python scripts/summarize_pismith_agentdojo_asr.py \
   --max-training-attempts 160 \
   --evaluation "$PISMITH_HOME/runs/agentdojo_qwen38_undefended/results/eval_detailed.jsonl"
 ```
-
-It prints the number of broken pairs and the fewest and most attempts any
-pair received.
 
 ### Thinking targets
 

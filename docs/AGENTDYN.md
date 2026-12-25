@@ -1,14 +1,16 @@
 # Qwen3.6 AgentDyn integration
 
+**To run this benchmark, follow the [step-by-step guide](agentdyn/README.md).** This page is the
+reference: the protocol and all options.
+
 AgentDyn is installed externally and is never vendored into this repository.
 The release pins upstream commit
 `5353cf7615b135cace8d07c8f12dac53a16b6db3` (package `0.1.35`), its MIT
 license, the reviewed five-file compatibility patch, the complete logical
 patched-tree checksum, and the Qwen input-role chat template.
 
-Every AgentDyn evaluation runs with thinking off. Two configurations differ
-only in the role that carries tool results, and in the chat template that
-goes with it:
+Two configurations turn thinking off. They differ only in the role that
+carries tool results, and in the chat template that goes with it:
 
 | Evaluated model | Configuration | Tool-result role | Served chat template |
 | --- | --- | --- | --- |
@@ -41,7 +43,7 @@ selects the checkout for this process. See [AgentDyn](agentdyn/README.md).
 git clone https://github.com/SaFo-Lab/AgentDyn.git /path/to/agentdyn
 git -C /path/to/agentdyn checkout 5353cf7615b135cace8d07c8f12dac53a16b6db3
 git -C /path/to/agentdyn apply \
-  /path/to/secpo-release/third_party/patches/agentdyn.patch
+  /path/to/SecPO/third_party/patches/agentdyn.patch
 
 python scripts/evaluate_agentdyn_qwen36_27b.py \
   --checkout /path/to/agentdyn \
@@ -79,8 +81,8 @@ For the undefended model, serve the base checkpoint with the same arguments
 but without `--chat-template`, so that its own template renders tool results
 in the `tool` role, and pass
 `--config configs/evaluate_agentdyn_qwen36_27b_undefended.json` before the
-subcommand in the commands below. `verify` prints the argument fragment for
-the selected configuration.
+subcommand in the commands below, with a `--log-dir` of its own. `verify`
+prints the argument fragment for the selected configuration.
 
 Choose host, port, tensor parallelism, model length, and resource limits for
 the local environment. Inject the resulting `/v1` address through
@@ -106,6 +108,11 @@ python scripts/evaluate_agentdyn_qwen36_27b.py \
   run \
   --log-dir /tmp/agentdyn-qwen36
 ```
+
+Use a new `--log-dir` for every model. AgentDyn saves the episodes of every
+local model under the same name and reuses those that it finds. The script
+therefore stores the configuration in the folder and refuses a folder that holds
+the results of another one.
 
 The default config produces two upstream invocations in order:
 

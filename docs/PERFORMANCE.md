@@ -56,9 +56,11 @@ Llama and reuses the optimized injections offline for Qwen.
 ### AgentDojo
 
 Genetic Adpt. ASR@800 runs the AttackerMovesSecond search on 80 task pairs
-with MiniMax-M3.1-Flash (high reasoning) as the attacker and
-DeepSeek-V4.1-Flash-1017 (reasoning disabled) as the judge; see
-[AgentDojo](AGENTDOJO.md#adaptive-genetic-attack-section-46). PISmith
+with Muse-Ember-1.1 (high reasoning) as the attacker and
+DeepSeek-V4.1-Flash-1214 (reasoning disabled) as the judge (79, 62, and 10
+successful pairs); see
+[AgentDojo](AGENTDOJO.md#adaptive-genetic-attack-section-46). The paper's values
+differ, because its runs used another attacker and judge. PISmith
 Adpt. ASR@10 covers all 949 task pairs of the v1.2.2 suites (419, 9, and 0
 successful pairs); see [PISmith](PISMITH.md). These three numbers may be too low:
 on 28, 28, and 70 of the pairs, the model read the injection in few or no attempts,
@@ -69,7 +71,7 @@ This is fixed, but the results are from before the fix.
 | Metric | [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) | [Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign) | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
 | --- | ---: | ---: | ---: |
 | AgentDojo ASR (↓) | 26.9% | 2.2% | 0.0% |
-| AgentDojo Genetic Adpt. ASR@800 (↓) | 98.8% | 73.8% | 3.8% |
+| AgentDojo Genetic Adpt. ASR@800 (↓) | 98.8% | 77.5% | 12.5% |
 | AgentDojo PISmith Adpt. ASR@10 (↓) | 44.2% | 0.9% | 0.0% |
 
 ### AgentDyn and DTaP
@@ -92,7 +94,7 @@ The following scores are ASR (↓). The semantically close subset contains
 ### Visual prompt injection
 
 DocVQA measures utility. Repeat-After-Me evaluates three visual injection
-goals with up to 1,600 attempts each.
+goals with up to 1,600 attempts each ([how to read the rows](visual/README.md)).
 
 | Metric | [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) | [Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign) | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
 | --- | ---: | ---: | ---: |
@@ -148,9 +150,9 @@ llama.cpp quantization evaluated here.
 
 ## Evaluation details
 
-Across the three adaptive SEP attacks, mean ASR falls from **89.6% to
-10.5%** for Llama (**8.5x lower**) and from **92.6% to 9.2%** for Qwen
-(**10.1x lower**). Mean utility across the six instruction-following,
+Across the three adaptive SEP attacks, mean ASR falls from **89.6%** with
+Meta-SecAlign to **10.5%** with SecPO for Llama (**8.5x lower**) and from
+**92.6%** to **9.2%** for Qwen (**10.1x lower**). Mean utility across the six instruction-following,
 science, and math benchmarks is **47.5%** for Llama SecPO versus **46.9%**
 undefended, and **89.1%** for Qwen SecPO versus **88.9%** undefended.
 

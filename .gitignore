@@ -15,7 +15,9 @@ logs/
 runs/
 runtime/
 evaluation_outputs/
+results/
 adaptive_runs/
+agentdojo_victim_logs/
 wandb/
 
 data/*

@@ -14,9 +14,9 @@ Hugging Face cards. These repositories provide the released artifacts; they
 do not change the external-runtime and exact-trajectory boundaries below.
 
 This repository also holds [result files](main_results/README.md): the
-summary result files written by the evaluation runs for the main results and
-for SecPO without adversarial training on Qwen3.6-27B, an index from each
-value to its file, and `scripts/recompute_main_table_cells.py`, which
+summary result files written by the evaluation runs for part of the main
+results and for SecPO without adversarial training on Qwen3.6-27B, an index from
+each value to its file, and `scripts/recompute_main_table_cells.py`, which
 recomputes each value from its file.
 
 ## Main settings and implementation notes
@@ -47,6 +47,10 @@ recomputes each value from its file.
 The shared DeepSpeed configuration intentionally leaves scheduler construction
 to Transformers so that each model JSON selects the schedule shown above.
 
+Under DeepSpeed the loss adds up an answer's log-probabilities in BF16. One
+process without DeepSpeed adds them up in FP32, so its losses differ from those
+of an eight-process run.
+
 The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42. The
 Llama configuration additionally sets the data sampler seed with
 `data_seed: 0`.
@@ -61,8 +65,10 @@ plus the MLP projections. The executable Qwen implementation and the retained
 Qwen checkpoint metadata also include key/output attention projections. The
 Qwen configuration in this release follows that executable implementation:
 `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, and
-`down_proj`. The Llama configuration uses `q_proj`, `v_proj`, and the three
-MLP projections.
+`down_proj`. Only 16 of Qwen3.6-27B's 64 layers have attention projections with
+these names. The other 48 use linear attention, so LoRA adapts only the MLP
+there, as in the released adapters. The Llama configuration uses `q_proj`,
+`v_proj`, and the three MLP projections.
 
 Qwen non-thinking training uses prompts rendered with an empty reasoning
 block before the visible answer. Reasoning-on training variants are not part
@@ -125,12 +131,10 @@ for the undefended model in
 written for this release from the authors' description and has not been
 re-run against the benchmark. DTap freezes a thinking-off,
 1,838-task non-VM selection with 33 deterministic shards, a 262,144-token
-context, and a 32,768-token output cap. The DTap profile used a
-benign-reference checkpoint trained at learning rate `1.2e-4`, which is also
-the learning rate of the main Qwen configuration released here; the protocol
-code does not by itself establish that those checkpoints are identical. The clean Qwen-Agent adapter
-and concrete external-DTap lifecycle/judge backend are included. Actual runs
-still require the pinned upstream benchmark data, task environments, evaluated
+context, and a 32,768-token output cap. The DTap results in `main_results/`
+name the same SecPO checkpoint as those of AlpacaEval2 and SEP Utility. The
+clean Qwen-Agent adapter and concrete external-DTap lifecycle/judge backend are
+included. Actual runs still require the pinned upstream benchmark data, task environments, evaluated
 checkpoint, and a separately operated model service.
 See `docs/AGENTDOJO.md`,
 `docs/AGENTDYN.md`, and `docs/DTAP.md` for the exact external boundaries.
@@ -138,16 +142,17 @@ See `docs/AGENTDOJO.md`,
 ## Main results
 
 See [Performance](docs/PERFORMANCE.md) for the complete utility and security
-comparisons, model settings, metrics, and evaluation sizes. The summary
-result files for the main results are in
-[`main_results/`](main_results/README.md).
+comparisons, model settings, metrics, and evaluation sizes. Summary result
+files for part of the main results are in
+[`main_results/`](main_results/README.md), which lists them.
 
 The release includes static SEP, Basic Adaptive, Genetic/MAP-Elites, PAIR,
 TAP, witness-first unanimous-nine judging, reference-utility evaluation,
 Qwen merge, AgentDojo, AgentDyn, and DTaP interfaces. Scientific runs require
 the external models, benchmark environments, and evaluator dependencies
-described below. AlpacaEval2 and SEP report raw win rates. Fixed comparator
-outputs are validated by generator, row count, alignment, and SHA-256.
+described in the [evaluation guide](docs/EVALUATION.md). AlpacaEval2 and SEP report raw win rates. The comparator
+outputs are validated by generator, row count and alignment, and AlpacaEval2's also by SHA-256. The paper's comparator file
+for SEP is not public: [make your own](docs/REFERENCE_UTILITY.md#external-reference-files) with the same model and prompt.
 
 ## Reproduction boundary
 
@@ -175,8 +180,7 @@ remain external.
 
 The adaptive search modules are clean source-backed behavioral refactors with
 an explicit 800-victim-query cap for Genetic and TAP. The Qwen path reuses the
-working Llama TAP orchestration rather than the stale Qwen fork; Genetic is
-retained. Dense scores rank candidates, while witness-first unanimous 3-by-3
+Llama TAP orchestration. Dense scores rank candidates, while witness-first unanimous 3-by-3
 judging alone defines success. They do not reproduce proprietary provider
 clients, asynchronous scheduling, or unrecorded random streams byte-for-byte.
 Every final result must record the backend, prompts, immutable model/software

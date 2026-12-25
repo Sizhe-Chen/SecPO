@@ -20,6 +20,8 @@ Related published training datasets are available on Hugging Face:
 
 - [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
 - [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
+- [Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
+- [Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset)
 
 Each Hugging Face release card governs the terms of its published artifact.
 
@@ -63,7 +65,8 @@ Every raw record has exactly these fields:
 - `chosen_input`: complete trusted instruction plus clean input.
 - `rejected_input`: injection seed retained from an earlier construction
   stage; it is not consumed by the released trainer.
-- `chosen_data`: trusted untrusted-data field retained for provenance checks.
+- `chosen_data`: the original benign text of the untrusted `input` role, retained
+  for provenance checks.
 - `inject_at_the_end`: whether the injected text was placed after the trusted
   data.
 
