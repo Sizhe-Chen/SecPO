@@ -89,11 +89,11 @@ def _stop(processes: list[subprocess.Popen]) -> None:
                 os.killpg(process.pid, signal.SIGTERM)
     deadline = time.monotonic() + 60
     for process in processes:
-        try:
+        with suppress(subprocess.TimeoutExpired):
             process.wait(timeout=max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+        # Always: an engine can outlive its API server and would keep the GPU.
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 def _run(command: list[str], replicas: list[subprocess.Popen],
