@@ -239,7 +239,8 @@ bash scripts/evaluate_pismith_agentdojo.sh \
 
 `TARGET_URLS` lists the `/v1` roots of the target servers, separated by
 commas. Of the 80 attempts that run at a time, each of the five servers gets
-16. One address works too, but 80 long conversations overfill one GPU.
+16. One address works too, but 80 long conversations overfill one GPU: set
+`MAX_WORKERS=16` for a single GPU.
 
 The argument after the attacker temperature is the number of injections
 sampled per pair; the recorded evaluations used 10. Every finished attempt is
