@@ -25,8 +25,9 @@ same number of updates. This includes DefensiveToken, whose paper uses StruQ's l
 | `defensive_token` | Five embeddings in front of the input | 10,240 | 7,680 | 10,240 |
 
 A routed expert competes with the model's own experts for one of a token's eight places. Nobody tells the router which
-text is untrusted. An always-on expert sees every token. Switching the new experts off gives the original model back, bit
-for bit.
+text is untrusted. For a token that does not pick the new expert, the block computes what it did before, up to rounding.
+Only OLMoE shifts a little there, because its routing weights are a softmax over all experts. An always-on expert sees
+every token. Switching the new experts off gives the original model back, bit for bit.
 
 Every export is a **standard checkpoint** of its model. vLLM and Transformers need no custom code for it, so all methods
 run through the same evaluations.
@@ -34,7 +35,7 @@ run through the same evaluations.
 | Model | A routed expert becomes | An always-on expert becomes |
 | --- | --- | --- |
 | Qwen4 | Expert 257 | The second half of a shared expert twice as wide |
-| Ling | Expert 136. The router needs eight groups of equal size, so the other seven get an expert that no token picks | A second shared expert |
+| Ling | Expert 144, the last one of a ninth group that is open to every token. Within one of the eight groups, it would change which groups win. The new group also needs a first expert that keeps it open and adds nothing, and 14 that no token picks | A second shared expert |
 | OLMoE | Expert 65 | A second half in all 64 experts, since OLMoE has no shared one. The checkpoint doubles to 50 GiB |
 
 ## Try it without a GPU
@@ -199,7 +200,7 @@ part of small updates away. Its prompts have at most 512 tokens here, as for the
 | --- | --- |
 | [architectures.py](moesec/architectures.py) | Everything that differs between the three models |
 | [experts.py](moesec/experts.py) | The routed and the always-on expert around a frozen block |
-| [calibrate.py](moesec/calibrate.py) | Starting router rows, and rows that no token picks for layers without an expert |
+| [calibrate.py](moesec/calibrate.py) | Starting router rows, and rows without any routing weight for experts that add nothing |
 | [tokens.py](moesec/tokens.py) | DefensiveToken in unused vocabulary rows |
 | [policy.py](moesec/policy.py) | Attaches a method to the frozen model, saves and restores what was trained |
 | [train.py](moesec/train.py) | SecPO's trainer, data loader and loss with sliced answers and small checkpoints |
@@ -216,9 +217,9 @@ description, because the code runs the model's own.
 The tests confirm on random weights, for all three models, that each export computes what the trained model computes, that
 a resumed run ends with identical weights, and that every method trains on SecPO's loss, pair by pair. The parameter
 counts above belong to the released configurations. The loader of the pinned vLLM puts every tensor of the tiny exports in
-its place, and the swap of `rank-layers` reaches the right ones. That was on a CPU, without computing anything. **No run on
-the real weights has been made yet, and no vLLM engine has answered with an export.** Memory, speed and learning rates are
-therefore open.
+its place, and the swap of `rank-layers` reaches the right ones. That was on a CPU, without computing anything. The CPU
+version of vLLM's router picks the same experts from Ling's nine groups as Transformers. **No run on the real weights has
+been made yet, and no vLLM engine has answered with an export.** Memory, speed and learning rates are therefore open.
 
 Check vLLM first, on the machine that will serve the exports. This takes a few minutes and needs no downloads. It loads
 a tiny export of every method, compares its scores with Transformers, and swaps experts while the engine runs:

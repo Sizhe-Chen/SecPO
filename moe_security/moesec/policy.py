@@ -14,7 +14,7 @@ import torch
 
 from . import architectures
 from .config import Method
-from .experts import EXPERTS, SecurityExpert
+from .experts import EXPERTS, RoutedExpert, SecurityExpert
 from .tokens import DefensiveTokens
 
 WEIGHTS = "security_weights.safetensors"
@@ -93,6 +93,9 @@ def load_policy(model: torch.nn.Module, folder: str | Path) -> None:
     with torch.no_grad():
         for name, value in current.items():
             value.copy_(saved[name])
+        for index, row in model.inert_rows.items():
+            if isinstance(mlp := model.model.layers[index].mlp, RoutedExpert):
+                mlp.inert_row.copy_(row)
 
 
 def count_trainable(model: torch.nn.Module) -> int:

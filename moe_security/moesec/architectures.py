@@ -105,8 +105,8 @@ class Qwen4(Olmoe):
 class Ling3(Olmoe):
     """Ling-3.0-tiny: 128 routed experts and a shared one in 23 of 24 layers. The first layer has an ordinary MLP.
 
-    Its router ranks 8 groups of 16 experts, keeps the best four groups and picks eight experts among them. All groups
-    have the same size, so a new expert needs seven companions that no token picks. See `experts.widen_rows`.
+    Its router ranks 8 groups of 16 experts, keeps the best four groups and picks eight experts among them. A new expert
+    gets a ninth group, so that it does not disturb the ranking of the others. See `experts.extra_experts`.
     """
 
     model_type = "bailing_hybrid"

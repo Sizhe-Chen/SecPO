@@ -17,44 +17,66 @@ from torch import nn
 import torch.nn.functional as F
 
 
-def insert(tensor: torch.Tensor, extra: torch.Tensor) -> torch.Tensor:
-    """Add one entry at the end of every expert group: `extra` holds one per group. Only Ling has more than one group."""
-    return torch.cat([tensor.unflatten(0, (len(extra), -1)), extra.to(tensor.dtype)[:, None]], dim=1).flatten(0, 1)
+def extra_experts(experts: int, groups: int) -> int:
+    """How many experts a checkpoint gains with one more routed expert, which is always the last of them.
+
+    Ling gains a whole group. It ranks 8 groups of 16 experts, keeps the best four and lets a token pick eight of these
+    64. Inside one of the groups, a new expert would change which groups win, also for tokens that do not pick it. So it
+    gets a ninth group that is open to every token, and competes with the 64 experts that the token has anyway.
+
+    A group wins by the scores of its members. Its first expert, the opener, therefore has a bias that always wins. It
+    takes a ninth pick of its own, with a routing weight of zero. No token picks the 14 experts between the two.
+    """
+    return experts // groups if groups > 1 else 1
 
 
-def widen_rows(rows: torch.Tensor, groups: int, row: torch.Tensor | None) -> torch.Tensor:
-    """A router's rows with `row` for a new expert at the very end, and rows of zeros for its companions."""
-    row = rows.new_zeros(rows.shape[1]) if row is None else row
-    return insert(rows, torch.cat([row.new_zeros(groups - 1, len(row)), row[None]]))
+def widen_rows(rows: torch.Tensor, groups: int, row: torch.Tensor, inert: torch.Tensor) -> torch.Tensor:
+    """A router's rows with those of the extra experts. The inert row makes sure that Ling's opener has no weight."""
+    extra = rows.new_zeros(extra_experts(len(rows), groups), rows.shape[1])
+    extra[:1] = inert
+    return torch.cat([rows, extra[:-1], row.to(rows)[None]])
 
 
 def widen_biases(biases: torch.Tensor, groups: int, *, open_last: bool) -> torch.Tensor:
-    """The biases that Ling's router adds to its scores, which lie between 0 and 1.
+    """The biases that Ling's router adds to its scores, which lie between 0 and 1, with those of the extra experts.
 
-    A new expert gets the median bias, so it competes like the others. Ten below the smallest bias, no token picks it.
+    A new expert gets the median bias, so it competes like the others. Ten below the smallest bias, no token picks an
+    expert. Thirty above the largest, every token picks it, and its group wins whatever else is in it.
     """
-    extra = (biases.min() - 10).repeat(groups)
+    extra = (biases.min() - 10).repeat(extra_experts(len(biases), groups))
+    extra[0] = biases.max() + 30
     if open_last:
         extra[-1] = biases.median()
-    return insert(biases, extra)
+    return torch.cat([biases, extra])
 
 
-def route(gate: nn.Module, row: torch.Tensor, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """The block's own router with one more expert: (weights, picked experts, which of the picks are the new expert).
+def widen(gate: nn.Module, row: torch.Tensor, inert: torch.Tensor) -> nn.Module:
+    """The block's own router with one more expert, as an exported checkpoint holds it."""
+    groups = getattr(gate, "num_group", 1)
+    wide = copy.copy(gate)
+    wide._parameters, wide._buffers = {}, {}
+    wide.weight = widen_rows(gate.weight, groups, row, inert)
+    wide.num_experts = len(wide.weight)
+    if groups > 1:
+        wide.num_group, wide.topk_group, wide.top_k = groups + 1, gate.topk_group + 1, gate.top_k + 1
+        wide.e_score_correction_bias = widen_biases(gate.e_score_correction_bias, groups, open_last=True)
+    return wide
+
+
+def route(gate: nn.Module, row: torch.Tensor, inert: torch.Tensor,
+          x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The block's routing with one more expert: (weights, picked experts, which of the picks are the new expert).
 
     This runs the model's own code on the rows that the exported checkpoint will hold, so both pick the same experts.
     Picks of the new expert are numbered 0. The others keep the numbers that they have in the original block.
     """
-    groups = getattr(gate, "num_group", 1)
-    wide = copy.copy(gate)
-    wide._parameters, wide._buffers = {}, {}
-    wide.weight = widen_rows(gate.weight, groups, row)
-    wide.num_experts = len(wide.weight)
-    if hasattr(gate, "e_score_correction_bias"):
-        wide.e_score_correction_bias = widen_biases(gate.e_score_correction_bias, groups, open_last=True)
+    wide = widen(gate, row, inert)
     _, weights, picked = type(gate).forward(wide, x)
+    if wide.top_k > gate.top_k:  # leave out Ling's opener, which every token picks once
+        others = picked != gate.num_experts
+        weights, picked = (values[others].unflatten(0, (len(x), gate.top_k)) for values in (weights, picked))
     new = picked == wide.num_experts - 1
-    return weights, (picked - picked // (wide.num_experts // groups)).masked_fill(new, 0), new
+    return weights, picked.masked_fill(new, 0), new
 
 
 class SecurityExpert(nn.Module):
@@ -88,11 +110,12 @@ class RoutedExpert(SecurityExpert):
         super().__init__(block, architecture, seed)
         rows = block.gate.weight
         self.router_row = nn.Parameter(torch.zeros(rows.shape[1], device=rows.device))
+        self.register_buffer("inert_row", torch.zeros_like(self.router_row), persistent=False)  # frozen, see `widen_rows`
         self.counted = None  # which tokens of the running forward pass to count. The trainer sets it, and leaves out padding
         self.tokens = self.picks = 0  # the counted tokens since the last log, and those among them that picked this expert
 
     def route(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        return route(self.block.gate, self.router_row, x)
+        return route(self.block.gate, self.router_row, self.inert_row, x)
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         if self.masked:

@@ -43,6 +43,7 @@ class Switch:
             raise ValueError("rank the layers of a run that trained an expert in several of them")
         architecture = architectures.of(json.loads((checkpoint / "config.json").read_text(encoding="utf-8")))
         state, where = load_file(trained / WEIGHTS), weight_map(checkpoint)
+        biased = any(name.endswith(".mlp.gate.expert_bias") for name in where)
         self.on, self.off = {}, {}  # per layer: the end of the weight's name in vLLM, the place in the weight, the numbers
 
         def read(layer: int, part: str) -> torch.Tensor:
@@ -56,14 +57,14 @@ class Switch:
                 tensor = read(layer, architecture.hosts.replace("(gate|up|down)", "down"))
                 place = (..., slice(tensor.shape[1] // 2, None))
                 off = torch.zeros_like(tensor[place])
-            elif f"inert_rows.{layer}" in state:  # the expert's router row
-                name, place = "gate.weight", (-1,)
-                tensor = read(layer, r"gate\.weight")
-                off = state[f"inert_rows.{layer}"].to(tensor.dtype)
-            else:  # the expert's bias in Ling's router. That of its companions keeps them shut
+            elif biased:  # the expert's bias in Ling's router. The smallest one belongs to experts that no token picks
                 name, place = "gate.expert_bias", (-1,)
                 tensor = read(layer, r"gate\.expert_bias")
                 off = tensor.min()
+            else:  # the expert's router row
+                name, place = "gate.weight", (-1,)
+                tensor = read(layer, r"gate\.weight")
+                off = state[f"inert_rows.{layer}"].to(tensor.dtype)
             self.on[layer] = f".layers.{layer}.mlp.{name}", place, tensor[place].clone()
             self.off[layer] = f".layers.{layer}.mlp.{name}", place, off.clone()
 

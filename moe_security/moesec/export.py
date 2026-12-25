@@ -3,7 +3,7 @@
 vLLM and Transformers then load it like any other checkpoint of the model, without custom code. The base files are
 edited one at a time on the CPU. A file in which nothing changes is linked, not copied.
 
-    routed           One more expert in every layer, or one per group (Ling). Those that were not trained are never picked.
+    routed           One more expert in every layer, or one more group of them (Ling). Those that were not trained add nothing.
     always_on        A shared expert twice as wide. OLMoE has none, so all its routed experts grow by the same expert.
                      The new half is zero in layers without a trained one.
     lora             The adapter is merged into the weights.
@@ -29,7 +29,7 @@ from secpo.model_merge_qwen36 import copy_tokenizer
 
 from . import architectures
 from .calibrate import MAX_INERT_RATE
-from .experts import insert, widen_biases, widen_rows
+from .experts import extra_experts, widen_biases, widen_rows
 from .policy import DESCRIPTION, WEIGHTS
 from .tokens import token_names
 from .train import sha256
@@ -73,9 +73,9 @@ def _silent(state: Tensors) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def routed_changes(names: Iterable[str], state: Tensors, trained: set[int], text: dict) -> dict[str, Change]:
-    """The trained expert becomes the last one of its layer. The numbering leaves the end of every group free for a new one."""
-    groups = text.get("n_group") or 1
-    size = text["num_experts"] // groups
+    """The trained expert becomes the last one of its layer. Silent ones fill the rest of Ling's new group."""
+    groups, first = text.get("n_group") or 1, text["num_experts"]
+    last = first + extra_experts(first, groups) - 1
     changes: dict[str, Change] = {}
     names, silent = set(names), _silent(state)
     fused = any(part in FUSED for *_, part in _blocks(names))
@@ -84,15 +84,15 @@ def routed_changes(names: Iterable[str], state: Tensors, trained: set[int], text
         return (state[f"layers.{layer}.gate_up_proj"], state[f"layers.{layer}.down_proj"]) if layer in trained else silent
 
     def gate(name, block, layer):
-        biased = f"{block}.gate.expert_bias" in names  # Ling: a bias shuts untrained experts out, whatever their rows are
-        row = state[f"layers.{layer}.router_row"] if layer in trained else None if biased else state[f"inert_rows.{layer}"]
+        inert = state[f"inert_rows.{layer}"]
+        row = state[f"layers.{layer}.router_row"] if layer in trained else inert
 
         def change(tensor):
-            # Ling's router runs in 32 bits, in training as in vLLM, so the new row is stored in them.
-            new = {name: widen_rows(tensor.float() if biased else tensor, groups, row).contiguous()}
-            for group in range(0 if fused else groups):
-                number = (group + 1) * (size + 1) - 1
-                for part, value in _pieces(*(weights(layer) if group == groups - 1 else silent)).items():
+            # Ling's router runs in 32 bits, in training as in vLLM, so the new rows are stored in them.
+            biased = f"{block}.gate.expert_bias" in names
+            new = {name: widen_rows(tensor.float() if biased else tensor, groups, row, inert).contiguous()}
+            for number in () if fused else range(first, last + 1):
+                for part, value in _pieces(*(weights(layer) if number == last else silent)).items():
                     # Silent experts are all the same tensors, and a file cannot hold one tensor twice.
                     new[f"{block}.experts.{number}.{part}_proj.weight"] = torch.empty(value.shape, dtype=tensor.dtype).copy_(value)
             return new
@@ -106,11 +106,8 @@ def routed_changes(names: Iterable[str], state: Tensors, trained: set[int], text
                 name: widen_biases(tensor, groups, open_last=layer in trained).contiguous()}
         elif part in FUSED:
             value = weights(layer)[part == "experts.down_proj"]
-            extra = torch.cat([value.new_zeros(groups - 1, *value.shape), value[None]])
-            changes[name] = lambda tensor, name=name, extra=extra: {name: insert(tensor, extra).contiguous()}
-        elif (match := EXPERT.fullmatch(part)) and int(match[1]) >= size:  # only with several groups
-            number = int(match[1]) + int(match[1]) // size
-            changes[name] = lambda tensor, new=f"{block}.experts.{number}.{match[2]}_proj.weight": {new: tensor}
+            extra = torch.cat([value.new_zeros(last - first, *value.shape), value[None]])
+            changes[name] = lambda tensor, name=name, extra=extra: {name: torch.cat([tensor, extra.to(tensor.dtype)]).contiguous()}
     return changes
 
 
@@ -248,12 +245,15 @@ def export(trained: Path, output: Path, *, base: Path | None = None, mask: Itera
         if kind == "defensive_token":
             changes = token_changes(names, state, description["token_ids"])
         elif kind == "routed":
+            groups = text.get("n_group") or 1  # with several, every layer needs its inert row
             unsafe = [layer for layer, seen in description["calibration"].items()
-                      if int(layer) not in layers and seen["inert_rate"] > MAX_INERT_RATE]
+                      if (groups > 1 or int(layer) not in layers) and seen["inert_rate"] > MAX_INERT_RATE]
             if unsafe:
                 raise ValueError(f"no safe inert router row was found for layers {unsafe}")
             changes = routed_changes(names, state, layers, text)
-            text["num_experts"] += text.get("n_group") or 1
+            text["num_experts"] += extra_experts(text["num_experts"], groups)
+            if groups > 1:  # the new group is always open, and every token picks the expert that opens it
+                text.update({key: text[key] + 1 for key in ("n_group", "topk_group", "num_experts_per_tok")})
         else:
             changes = always_on_changes(names, state, layers, architecture.hosts, description["settings"]["scale"])
             architecture.widen(text)

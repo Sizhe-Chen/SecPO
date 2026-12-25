@@ -229,6 +229,8 @@ def build_trainer(recipe: configs.Recipe, method: configs.Method, name: str, *, 
                                               rate=method.start_rate, start_from=method.start_from)
         calibration = {str(index): values for index, values in report.items()}
         unsafe = [index for index, values in report.items() if values["inert_rate"] > MAX_INERT_RATE]
+        if unsafe and getattr(policy.config, "n_group", 1) > 1:  # every export of Ling needs it in every layer
+            raise ValueError(f"no safe inert router row was found for layers {unsafe}")
         if unsafe:
             print(f"Warning: tokens pick the inert router row in layers {unsafe}. "
                   "An export that needs it there will be refused.", flush=True)

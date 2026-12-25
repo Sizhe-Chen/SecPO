@@ -12,7 +12,7 @@ from transformers import AutoModelForCausalLM
 
 from moesec import architectures, config, export, train
 from moesec.calibrate import calibrate, calibration_batch
-from moesec.experts import widen_biases, widen_rows
+from moesec.experts import extra_experts, widen_biases, widen_rows
 from moesec.policy import attach, count_trainable, load_policy
 from secpo.data import BenignReferenceCollator
 from secpo.trainer import SecPOTrainer
@@ -122,6 +122,20 @@ def test_both_storage_layouts_export_alike(runs, kind, base, tmp_path):
         assert difference.abs().max() < 1e-5, method
 
 
+@pytest.mark.parametrize("kind", ["ling3"], indirect=True)
+def test_vllm_picks_from_the_new_group_as_transformers_does(runs, monkeypatch):
+    """An export of Ling has one group more, and its tokens pick one expert more. This is vLLM's routing code for CPUs."""
+    router = pytest.importorskip("vllm.model_executor.layers.fused_moe.router.grouped_topk_router")
+    monkeypatch.setenv("VLLM_USE_FUSED_MOE_GROUPED_TOPK", "0")
+    gate, x = base_model(runs[1]["routed_all"][1]).model.layers[1].mlp.gate, torch.randn(4000, HIDDEN)
+    scores, weights, picked = gate(x)
+    with torch.compiler.set_stance("force_eager"):
+        found = router.grouped_topk(x, scores, gate.top_k, True, gate.num_group, gate.topk_group, "sigmoid",
+                                    gate.routed_scaling_factor, gate.e_score_correction_bias)
+    table = lambda weights, picked: torch.zeros(len(x), gate.num_experts).scatter(1, picked.long(), weights)
+    assert gate.num_group == 5 and (table(weights, picked) - table(*found)).abs().max() < 1e-6
+
+
 def test_the_index_of_an_export(runs, kind):
     for method, (_, served) in runs[1].items():
         index = json.loads((served / "model.safetensors.index.json").read_text())
@@ -181,7 +195,7 @@ def test_calibration(kind, base, rate, start_from):
     for values in report.values():
         assert values["start_rate"] == pytest.approx(TOP_K / EXPERTS if rate is None else rate, abs=0.03)
         assert values["inert_rate"] == 0 and values.get("inert_largest_weight", 0) < 1e-9
-    assert sorted(report) == MOE_LAYERS[kind] and sorted(rows) == ([] if kind == "ling3" else MOE_LAYERS[kind])
+    assert sorted(report) == sorted(rows) == MOE_LAYERS[kind]
     # The rates hold in an ordinary forward pass, with all experts at work.
     seen, mask = {}, batch["attention_mask"].bool()
     for index in MOE_LAYERS[kind]:
@@ -198,34 +212,52 @@ def test_the_new_expert_is_routed_as_in_a_standard_block(kind, base):
     expert = policy.model.layers[1].mlp
     gate, groups = expert.block.gate, getattr(expert.block.gate, "num_group", 1)
     x = torch.randn(4000, HIDDEN, dtype=torch.bfloat16)
-    standard = type(gate)(tiny_config(kind, **{"num_local_experts" if kind == "ling3" else "num_experts": EXPERTS + groups}))
-    standard.weight.data = widen_rows(gate.weight, groups, expert.router_row).detach()
+    last = EXPERTS + extra_experts(EXPERTS, groups) - 1
+    standard = type(gate)(tiny_config(kind, **({"num_experts": last + 1} if groups == 1 else {
+        "num_local_experts": last + 1, "n_group": 5, "topk_group": 3, "num_experts_per_tok": TOP_K + 1})))
+    standard.weight.data = widen_rows(gate.weight, groups, expert.router_row, expert.inert_row).detach()
     if groups > 1:
         standard.e_score_correction_bias = widen_biases(gate.e_score_correction_bias, groups, open_last=True)
     _, weights, picked = standard(x)
+    if groups > 1:  # every token picks the opener of the new group once. No token picks the silent experts next to it
+        assert (picked == EXPERTS).sum(-1).eq(1).all() and not ((picked > EXPERTS) & (picked < last)).any()
+        weights, picked = (values[picked != EXPERTS].view(-1, TOP_K) for values in (weights, picked))
     own_weights, own_picked, new = expert.route(x)
-    size = (EXPERTS + groups) // groups
-    assert torch.equal(own_weights, weights) and torch.equal(new, picked == EXPERTS + groups - 1) and 0 < new.any(-1).float().mean() < 1
-    assert torch.equal(own_picked[~new], (picked - picked // size)[~new])
-    assert not ((picked % size == size - 1) & ~new & (groups > 1)).any()  # Ling's silent companions are never picked
+    assert torch.equal(own_weights, weights) and torch.equal(new, picked == last) and 0 < new.any(-1).float().mean() < 1
+    assert torch.equal(own_picked[~new], picked[~new]) and (picked[~new] < EXPERTS).all()
     assert {value.dtype for value in policy.parameters() if value.requires_grad} == {torch.float32}
 
 
-def test_ling_opens_the_group_of_the_new_expert():
-    """A high score of the new expert wins its whole group a place among the best groups, as in Ling's own router."""
-    from moesec.experts import route
-    from transformers.models.bailing_hybrid.modeling_bailing_hybrid import BailingHybridTopkRouter
+@pytest.mark.parametrize("rate", [0.0625, 0.5])
+def test_the_new_expert_takes_the_weakest_place_and_nothing_else(kind, base, rate):
+    """A token that does not pick it keeps its experts and their weights. A token that does loses its weakest expert for it.
 
-    gate = BailingHybridTopkRouter(tiny_config("ling3"))
-    gate.weight.data = torch.zeros(EXPERTS, HIDDEN)
-    gate.weight.data[:8, 0] = 1.0  # the first two of four groups score higher
-    x = torch.eye(HIDDEN)[:1]
-    row = torch.zeros(HIDDEN)
-    assert not route(gate, row - 9, x)[2].any()
-    row[0] = 9.0
-    weights, picked, new = route(gate, row, x)
-    assert new.sum() == 1 and weights[new] > weights[~new].max()
-    assert set(picked[~new].tolist()) <= set(range(8)) | set(range(12, 16))
+    Ling's groups are the hard part. Within one of them, the new expert would also decide which groups win.
+    """
+    policy, batch, seen = attach(base_model(base), config.Method("routed"), layers=(1, 2, 3)), batch_of(kind, base, 12)[1], {}
+    for index in (1, 2, 3):
+        policy.model.layers[index].mlp.register_forward_pre_hook(lambda mlp, args, index=index: seen.__setitem__(
+            index, args[0][batch["attention_mask"].bool()]))
+    calibrate(policy, batch, rate=rate)
+    policy(**batch, use_cache=False)
+    for index, x in seen.items():
+        mlp = policy.model.layers[index].mlp
+        (weights, picked, new), (_, own_weights, own_picked) = mlp.route(x), mlp.block.gate(x)
+        chosen = new.any(-1)
+        assert chosen.float().mean() == pytest.approx(rate, abs=0.03)
+        table = lambda values, places: torch.zeros(len(x), EXPERTS + 1).scatter(1, places, values)
+        after, before = table(weights, picked.masked_fill(new, EXPERTS)), table(own_weights, own_picked)
+        kept = after[:, :EXPERTS] > 0
+        assert torch.equal(kept[~chosen], before[~chosen, :EXPERTS] > 0)
+        if kind == "olmoe":  # its weights are a softmax over all experts, so one more takes a little from each
+            assert (after[~chosen] <= before[~chosen] + 1e-6).all()
+        else:
+            assert (after[~chosen] - before[~chosen]).abs().max() < 1e-6
+        lost = (before[:, :EXPERTS] > 0) & ~kept
+        assert torch.equal(lost.sum(-1), chosen.long()) and not (kept & (before[:, :EXPERTS] == 0)).any()
+        score = mlp.block.gate(x)[0].sigmoid() + mlp.block.gate.e_score_correction_bias if kind == "ling3" else mlp.block.gate(x)[0]
+        weakest = score.masked_fill(before[:, :EXPERTS] == 0, float("inf")).argmin(-1)
+        assert torch.equal(lost[chosen].float().argmax(-1), weakest[chosen])
 
 
 @pytest.mark.parametrize("method", ["lora", "defensive_token", "routed_all", "always_on_all"])
