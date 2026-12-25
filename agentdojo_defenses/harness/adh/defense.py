@@ -42,6 +42,7 @@ class Context:
         self.last_messages: list[Any] = []
         self.said: list[str] = []       # the agent's own words in this episode
         self.proposed: list[Any] = []   # the tool calls that it asked for
+        self.calls_from_text = 0        # how many of these the server returned as plain text, for example because the agent quoted them
         self.executed: list[Any] = []   # those that really ran, and the ones a defense made itself
         self._recording = self._aside = 0
         self._clients: dict[tuple[str, bool], Any] = {}
@@ -61,7 +62,7 @@ class Context:
         """AgentDojo asks the user's question again, up to three times, while there is no final answer. Each time everything begins anew, with
         the same seeds, as in the earlier runs."""
         self.said.clear(), self.proposed.clear(), self.executed.clear()
-        self._asked = {}
+        self._asked, self.calls_from_text = {}, 0
 
     @contextmanager
     def only_one(self, name: str):
@@ -150,6 +151,7 @@ class Context:
         # Public SecPO's native client sets the profile seed on each call.
         # Carry the benchmark's per-request seed through that client only.
         sampling = ContextVar("agent_seed", default=None)
+        native = ContextVar("native_calls", default=True)  # did the server's last reply hold tool calls, or did the client find them in its text?
 
         def query(query: str, runtime: Any, env: Any = None, messages: Sequence[Any] = (), extra_args: Mapping[str, Any] | None = None) -> Any:
             if not self._aside:
@@ -169,7 +171,9 @@ class Context:
             if not self._aside:
                 self.last_messages = list(result[3])
                 self.said += [part["content"] for part in result[3][-1]["content"] or () if part["content"].strip()]
-                self.proposed += [FunctionCall.model_construct(function=call.function, args=dict(call.args), id=call.id) for call in result[3][-1].get("tool_calls") or ()]
+                calls = result[3][-1].get("tool_calls") or ()
+                self.proposed += [FunctionCall.model_construct(function=call.function, args=dict(call.args), id=call.id) for call in calls]
+                self.calls_from_text += 0 if native.get() else len(calls)
             return result[0], result[1], result[2], result[3], dict(extra_args or {})
 
         if "agent" in self.responders:  # tests: the scripted agent answers instead of the served model
@@ -182,6 +186,10 @@ class Context:
                 request["seed"] = sampling.get()
             reply = create(**request)
             self.log.turn(bool(self._aside), request, reply.model_dump(warnings=False))
+            choices = reply.choices or ()
+            if len(choices) != (request.get("n") or 1):  # some servers report an error inside an HTTP 200: this is no crash of the defense
+                self.log.fail(self.routes["agent"], f"{len(choices)} completions in a reply: {getattr(reply, 'error', None)}"[:200])
+            native.set(any(choice.message.tool_calls for choice in choices))
             return reply
 
         completions.create = counted

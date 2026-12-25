@@ -34,6 +34,16 @@ def verify_files(name):
     return expected
 
 
+def defense_options(name, comparison=False, library=None):
+    """The options of a run: none, those of configs/comparison.json, and SED's frozen policies."""
+    options = dict(read_json(CONFIGS / "comparison.json").get(name, {})) if comparison else {}
+    if library is not None:
+        if name != "sed":
+            raise SystemExit("A policy library only applies to SED")
+        options["library"] = str(Path(library).expanduser().resolve())
+    return options
+
+
 def check(name, options):
     import inspect
     from secpo.evaluation.agentdojo_qwen36 import verify_agentdojo_checkout, _activate_checkout
@@ -90,11 +100,7 @@ def main():
     parser.add_argument("--suite", choices=SUITES, help="Restrict the evaluation to a single suite")
     parser.add_argument("--output", type=Path, help="New directory for utility output")
     args = parser.parse_args()
-    options = read_json(CONFIGS / "comparison.json").get(args.defense, {}) if args.comparison else {}
-    if args.library:
-        if args.defense != "sed":
-            parser.error("--library only applies to SED")
-        options["library"] = str(args.library.resolve())
+    options = defense_options(args.defense, args.comparison, args.library)
     if args.action == "smoke":
         from .testing import smoke
         smoke(args.defense, options)

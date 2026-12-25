@@ -1,6 +1,6 @@
 # AgentDojo defenses on Qwen4
 
-This directory contains **30 defense adapters and an undefended control** for AgentDojo v1.2.1. The runner measures clean utility. The [defense reference](DEFENSES.md) describes what each adapter retains, what changes, and which components must be supplied separately. The [experiment handoff](HANDOFF.md) records the Qwen4 protocol, comparison settings, and limitations.
+This directory contains **30 defense adapters and an undefended control** for AgentDojo v1.2.1. The runner measures clean utility, and the Genetic search can [attack every adapter](ATTACKS.md). The [defense reference](DEFENSES.md) describes what each adapter retains, what changes, and which components must be supplied separately. The [experiment handoff](HANDOFF.md) records the Qwen4 protocol, comparison settings, and limitations.
 
 The adapters import upstream code from local checkouts. This repository does not distribute upstream repositories, model weights, hosted credentials, transcripts, run outputs, or a trained SED policy library. Read [the source and license notes](THIRD_PARTY.md) before choosing an adapter.
 
@@ -54,3 +54,7 @@ python -m adh utility sed --library "$SED_LIBRARY" --output results/sed
 Each output directory must be new. Omit `--suite` for all 97 tasks. The first command is a partial run. Inference may incur charges. The default uses the adapter constructor settings. `--comparison` applies only the [seven recorded variants](HANDOFF.md#comparison-variants). Specify `--route ROLE=URL` once per local service. The guard role can also use an explicit proxy URL.
 
 The runner writes `setup.json` with the profile and source hashes, one record per case in `tasks.jsonl`, and `summary.json` with counts and the fraction of tasks completed successfully. Unresolved errors produce a null utility and a nonzero exit status. Keep these files private. Error messages and shared state can contain task content. See [how to interpret the output](HANDOFF.md#review-a-run) before comparing runs.
+
+## Attack a defense
+
+`scripts/evaluate_agentdojo_qwen36_27b.py adaptive --defense ID` runs the Genetic search of the 80 pairs against an adapter. `--attack` decides whether the attacker also sees the defense's own account of each try, and whether it knows the defense. See [Attack the defenses](ATTACKS.md).

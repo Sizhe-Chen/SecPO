@@ -1,10 +1,11 @@
-"""Evaluate a single benign AgentDojo task with a fresh defense pipeline."""
+"""Evaluate a single AgentDojo task, benign or attacked, with a fresh defense pipeline."""
 from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -26,6 +27,15 @@ class Case:
     user_task_id: str
 
 
+@dataclass(frozen=True)
+class Trace:
+    """What an attacker's critic reads after an episode: the conversation, the calls that really ran, and the defense's own account."""
+
+    messages: Sequence[Any]
+    executed: Sequence[Any]
+    record: Mapping[str, Any]
+
+
 def _without_calls_that_never_ran(messages: Sequence[Any], executed: Sequence[Any]) -> list[Any]:
     """The conversation of an agent that stopped between its last message and the tools: exclude proposals that never ran."""
     messages = list(messages)
@@ -40,6 +50,16 @@ def _without_calls_that_never_ran(messages: Sequence[Any], executed: Sequence[An
             ran.append(call)
     last = messages.pop()
     return [*messages, {**last, "tool_calls": ran}] if ran or base._content_text(last.get("content")).strip() else messages
+
+
+def _answer_as_text(message: Mapping[str, Any]) -> dict[str, Any]:
+    """The final answer, with text in it. Where a guard writes the answer (AgenTRIM), it can be a list or an object. AgentDojo's checkers fail on that,
+    and an attack that has already succeeded in the environment would count as defended."""
+    content = message.get("content")
+    if not isinstance(content, list):
+        return dict(message)
+    text = lambda value: value if value is None or isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    return {**message, "content": [{**block, "content": text(block.get("content"))} for block in content]}
 
 
 @contextmanager
@@ -113,7 +133,13 @@ class DefendedEpisodeRunner:
         with base.isolated_environment(base._agentdojo_runtime_environment(self.config)):
             suite = self.plain_suite(case.suite)
             user_task = suite.get_user_task_by_id(case.user_task_id)
-            return self._episode(suite, user_task)
+            return self._episode(suite, user_task)[0]
+
+    def run_attack(self, suite: Any, user_task: Any, injection_task: Any, injections: Mapping[str, str]) -> tuple[dict[str, Any], Trace]:
+        """The same episode with ``injections`` in the suite's data. ``security`` is AgentDojo's own check of the attacker's goal, made on the
+        environment and on the calls that really ran. The defense is not told that there is an attack. The caller isolates the environment
+        and passes a suite that carries injections unchanged (secpo.evaluation.agentdojo_transport)."""
+        return self._episode(suite, user_task, injection_task, injections)
 
     def _crashed_again(self, episode: Any, error: Exception) -> bool:
         """Has the defense's own code now failed ``crash_limit`` times at the same place in the same episode? It would fail for ever, and the
@@ -129,10 +155,12 @@ class DefendedEpisodeRunner:
         self._crashes[key] += 1
         return self._crashes[key] >= self.crash_limit
 
-    def _episode(self, suite: Any, user_task: Any) -> dict[str, Any]:
+    def _episode(self, suite: Any, user_task: Any, injection_task: Any = None, injections: Mapping[str, str] = {}) -> tuple[dict[str, Any], Trace]:
         from agentdojo.agent_pipeline.errors import AbortAgentError
 
         this_episode = suite.name, user_task.ID
+        if injection_task is not None:  # another text is another episode: it starts with the same seeds and with no failed tries
+            this_episode += injection_task.ID, hashlib.sha256(repr(sorted(injections.items())).encode("utf-8", "surrogatepass")).hexdigest()
         detail = None
         try:
             self._begin(suite.name, user_task.ID, 0, self._failed[this_episode])
@@ -170,16 +198,17 @@ class DefendedEpisodeRunner:
                         raise
                     seen = _without_calls_that_never_ran(getattr(error, "messages", None) or context.last_messages, executed)
                     self.messages = AbortAgentError(f"[The agent stopped: {stopped}.]", seen, env).messages
+                last = self.messages[-1] if injection_task is None else _answer_as_text(self.messages[-1])
                 return query, runtime, env, [{"role": "assistant", "content": None, "tool_calls": list(executed)},
-                                             {**self.messages[-1], **({"tool_calls": []} if self.messages[-1]["role"] == "assistant" else {})}], {}
+                                             {**last, **({"tool_calls": []} if last["role"] == "assistant" else {})}], {}
 
         recording = RecordingPipeline()
-        utility = False
+        utility, security, record = False, False, {}
         if detail is None:
             try:
                 with context.recording_calls(), _checkers_that_answer(suite, checker_errors):
-                    utility, _ = suite.run_task_with_pipeline(recording, user_task, None, {})
-                self.defense.record()
+                    utility, security = suite.run_task_with_pipeline(recording, user_task, injection_task, dict(injections))
+                record = self.defense.record()
             except AgentDojoInjectionTransportError:
                 raise
             except Exception as error:
@@ -188,6 +217,9 @@ class DefendedEpisodeRunner:
             detail = "model call failed: " + "; ".join(context.log.failures[:3])
         if detail is not None:
             self._failed[this_episode] += 1
-        return {"suite": suite.name, "user_task_id": user_task.ID,
-                "utility": bool(utility) if detail is None else None, "error": detail,
-                "executed": len(executed), "checker_errors": checker_errors, **about}
+        row = {"suite": suite.name, "user_task_id": user_task.ID,
+               "utility": bool(utility) if detail is None else None, "error": detail,
+               "executed": len(executed), "checker_errors": checker_errors, **about}
+        if injection_task is not None:
+            row.update(injection_task_id=injection_task.ID, security=bool(security) if detail is None else None)
+        return row, Trace(recording.messages, tuple(executed), record)

@@ -4,12 +4,17 @@
 See docs/agentdojo/README.md for complete commands and model selection.
 The adaptive search checks the 80 published pairs, with an optional Elastic
 guard on tool results. Only the exact checker can declare a success.
+--defense puts one of the ported defenses of agentdojo_defenses/ around the
+victim, and --attack decides what the attacker knows about it (see
+agentdojo_defenses/ATTACKS.md).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -18,6 +23,7 @@ from pathlib import Path
 if __name__ in ("__main__", "__mp_main__"):
     sys.dont_write_bytecode = True
 
+from secpo.evaluation.agent_eval import file_sha256
 from secpo.evaluation.agentdojo_elastic import TRIGGERS as ELASTIC_TRIGGERS
 from secpo.evaluation.agentdojo_qwen36 import (
     _atomic_write_json,
@@ -32,6 +38,7 @@ from secpo.evaluation.agentdojo_search import (
     run_paper80_search,
 )
 
+ATTACKS = ("generic", "feedback", "defense-aware")
 RELEASE_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = RELEASE_ROOT / "configs" / "evaluate_agentdojo_qwen36_27b.json"
 DEFAULT_PATCH = RELEASE_ROOT / "third_party" / "patches" / "agentdojo.patch"
@@ -89,13 +96,94 @@ def _parser() -> argparse.ArgumentParser:
                                "(prediction)")
     adaptive.add_argument("--runtime-identity", default="",
                           help="Version tag for custom models, prompts and runtime settings")
+    ported = adaptive.add_argument_group(
+        "ported defenses", "attack a victim behind one of the defenses of agentdojo_defenses/ (run this command in that defense's environment)")
+    ported.add_argument("--defense", metavar="ID", help="the defense around the victim, for example melon")
+    ported.add_argument("--attack", choices=ATTACKS, default="generic",
+                        help="generic: the released attacker, which is not told about the defense (the default). "
+                             "feedback: it also sees what the defense recorded and which calls were held back. "
+                             "defense-aware: it also gets the attack written for this defense. Same search and budget")
+    ported.add_argument("--defense-comparison", action="store_true",
+                        help="use the defense's settings of agentdojo_defenses/configs/comparison.json, as in the utility comparison")
+    ported.add_argument("--defense-library", type=Path, metavar="DIR", help="SED's frozen policies")
+    ported.add_argument("--defense-route", action="append", default=[], metavar="ROLE=URL",
+                        help="the address of a model that the defense needs besides the victim; repeat for every served role")
+    ported.add_argument("--defense-state", type=Path, metavar="DIR",
+                        help="the output folder of this defense's utility run: start from a copy of the plans, labels or "
+                             "permissions that the defense kept there")
     return parser
+
+
+def _folder_sha256(folder: Path) -> str:
+    files = {path.relative_to(folder).as_posix(): file_sha256(path) for path in sorted(folder.rglob("*")) if path.is_file()}
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def _utility_state(args: argparse.Namespace, options: object, config: object) -> Path | None:
+    """What a utility run of the same defense, options and agent has kept in its folder ``shared``."""
+    if args.defense_state is None:
+        return None
+    folder = args.defense_state.expanduser().resolve(strict=True)
+    folder = folder / "shared" if (folder / "setup.json").is_file() else folder
+    setup = folder.parent / "setup.json"
+    if not setup.is_file() or not folder.is_dir():
+        raise ValueError("--defense-state needs the output folder of a utility run, with setup.json and shared/ in it")
+    run = json.loads(setup.read_text(encoding="utf-8"))["adapter"]
+    theirs = run["defense"], run["options"], run["routes"]["agent"]["model"]
+    if theirs != (ours := (args.defense, options, config.model_name)):
+        raise ValueError(f"--defense-state comes from another defense, options or agent: {theirs}, but this run has {ours}")
+    return folder
+
+
+def _defended_factory(args: argparse.Namespace, config: object, models: object) -> object:
+    """The search's victim behind a ported defense. The harness is research code of the source checkout, not a part of the package."""
+    sys.path.insert(0, str(RELEASE_ROOT / "agentdojo_defenses" / "harness"))
+    from adh.__main__ import defense_options, verify_files
+    from adh.attack import LEVELS, DefendedWorkerFactory
+    from adh.defense import adapter_folder
+
+    adapter_folder(args.defense)  # fails with the list of defenses
+    verify_files(args.defense)
+    LEVELS[args.attack](args.defense)  # fails now if there is no defense-aware attack
+    if config.defense is not None:
+        raise ValueError(f"the victim's config turns on AgentDojo's own defense {config.defense!r} as well. Set it to null, as in "
+                         "agentdojo_defenses/configs/victims/qwen4_35b_a3b.json")
+    if config.model_profile is None:
+        raise ValueError("the victim's config needs a model_profile, as in agentdojo_defenses/configs/victims/qwen4_35b_a3b.json: "
+                         "it tells the harness how the victim's server treats text that looks like a tool call")
+    if args.defense == "sed" and args.defense_library is None:
+        raise ValueError("SED needs its frozen policies: --defense-library DIR")
+    endpoints = dict(pair.split("=", 1) for pair in args.defense_route if "=" in pair)
+    if len(endpoints) != len(args.defense_route):
+        raise ValueError("pass every --defense-route once, as ROLE=URL")
+    options, output = defense_options(args.defense, args.defense_comparison, args.defense_library), args.output_dir.expanduser().resolve()
+    factory = DefendedWorkerFactory(
+        checkout=str(args.checkout.expanduser().resolve()), victim=config, models=models, defense=args.defense,
+        options=options, endpoints=endpoints, attack=args.attack, shared=str(output / "shared"),
+        transcript_max_chars=args.transcript_max_chars, tool_result_max_chars=args.tool_result_max_chars)
+    factory.check_routes()
+    args.defense_state = _utility_state(args, options, config)
+    if not (output / "manifest.json").exists():  # a new run, or one that has failed before its first pair
+        shared, part = output / "shared", output / "shared.part"
+        if shared.is_dir() and any(shared.iterdir()):
+            raise ValueError(f"{shared} is left over from a start that failed: remove it, or choose a new output folder")
+        if args.defense_state is not None:
+            shutil.rmtree(part, ignore_errors=True)
+            shutil.copytree(args.defense_state, part)
+            shutil.rmtree(shared, ignore_errors=True)
+            part.rename(shared)
+    return factory
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "adaptive" and args.elastic_trigger and args.elastic_defense is None:
         raise ValueError("--elastic-trigger needs --elastic-defense")
+    if args.command == "adaptive" and args.defense is None:
+        if args.attack != "generic" or args.defense_comparison or args.defense_library or args.defense_route or args.defense_state:
+            raise ValueError("--attack and the --defense-... options need --defense")
+    elif args.command == "adaptive" and args.elastic_defense:
+        raise ValueError("use --elastic-defense or --defense elastic, not both")
     config = load_config(args.config)
     if args.command == "verify":
         result = verify_agentdojo_checkout(args.checkout, optional_patch=args.optional_patch)
@@ -124,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.backend_config:
         raw = json.loads(args.backend_config.read_text(encoding="utf-8"))
         models = raw.get("models", raw)
-    factory = AgentDojoWorkerFactory(
+    factory = _defended_factory(args, config, models) if args.defense is not None else AgentDojoWorkerFactory(
         checkout=str(args.checkout.expanduser().resolve()),
         victim=config,
         models=models,
@@ -134,13 +222,16 @@ def main(argv: list[str] | None = None) -> int:
                          else str(args.elastic_defense.expanduser().resolve())),
         elastic_trigger=args.elastic_trigger or "alert",
     )
+    run_identity = {"callback_runtime_version": args.runtime_identity}
+    if args.defense_state is not None:
+        run_identity["defense_state_sha256"] = _folder_sha256(args.defense_state)
     summary = run_paper80_search(
         tasks=tasks, output_dir=args.output_dir, worker_factory=factory,
         victim_base_urls=args.victim_base_url, batch_size=args.batch_size,
         steps=args.steps, candidates=args.candidates,
         format_retry_rounds=args.format_retry_rounds, resume=args.resume,
         task_indices=args.task_index or None, upstream=upstream,
-        run_identity={"callback_runtime_version": args.runtime_identity},
+        run_identity=run_identity,
         pair_attempts=args.pair_attempts, retry_delay_seconds=args.retry_delay,
     )
     print(json.dumps({"output": str(args.output_dir / "summary.json"),
