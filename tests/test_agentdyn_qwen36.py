@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -11,11 +12,11 @@ from secpo.evaluation.agentdyn_qwen36 import (
     AgentDynConfig,
     DEFAULT_ATTACKS,
     DEFAULT_SUITES,
-    InvalidModelOutputError,
     _TreeEntry,
     _logical_tree_sha256,
     bounded_retry,
     build_benchmark_commands,
+    install,
     load_config,
     messages_to_qwen_input_roles,
     messages_to_qwen_roles,
@@ -279,6 +280,25 @@ def test_cli_executes_each_attack_command(
     assert observed[1].count("--attack") == 1
 
 
+def test_one_log_folder_holds_one_configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AgentDyn does not record the model and would report the results of the previous one."""
+    monkeypatch.setattr(agentdyn_cli, "verify_agentdyn_checkout", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(agentdyn_cli, "runtime_environment", lambda _config: {})
+    observed: list[list[str]] = []
+    monkeypatch.setattr(agentdyn_cli.subprocess, "run", lambda command, **_kwargs: observed.append(command))
+    monkeypatch.chdir(tmp_path)
+
+    def run(config: Path) -> int:
+        return agentdyn_cli.main(["--config", str(config), "--checkout", str(tmp_path / "checkout"), "run",
+                                  "--attack", "none", "--log-dir", "logs", "--execute"])
+
+    undefended = CONFIG.with_name("evaluate_agentdyn_qwen36_27b_undefended.json")
+    assert run(CONFIG) == run(CONFIG) == 0
+    with pytest.raises(SystemExit, match="another configuration"):
+        run(undefended)
+    assert len(observed) == 2 and str(tmp_path / "logs") in observed[0]
+
+
 def test_required_server_arguments_pin_template_and_parsers() -> None:
     config = load_config(CONFIG)
     arguments = required_vllm_server_arguments(config, template=TEMPLATE)
@@ -344,12 +364,55 @@ def test_open_think_prefix_is_not_exposed_as_visible_content() -> None:
     assert normalized.reasoning == "private prefix\nprivate body"
 
 
-def test_unclosed_thinking_without_tool_or_visible_answer_fails() -> None:
-    with pytest.raises(InvalidModelOutputError):
-        normalize_assistant_response(
-            {"content": "unfinished private chain"},
-            enable_thinking=True,
-        )
+@pytest.mark.parametrize("content, reasoning", [
+    ("unfinished private chain", "unfinished private chain"), ("", None), (" \n", None), ("<think>\n\n</think>\n\n", None),
+])
+def test_a_reply_without_an_answer_is_an_empty_turn(content, reasoning) -> None:
+    normalized = normalize_assistant_response({"content": content}, enable_thinking=True)
+    assert normalized.visible_content is None and normalized.tool_calls == ()
+    assert normalized.reasoning == reasoning
+
+
+@pytest.mark.parametrize("refusal", ["This model's maximum context length is 8 tokens.", "max_tokens must be at least 1, got 0."])
+def test_a_full_context_stops_the_agent(monkeypatch: pytest.MonkeyPatch, refusal) -> None:
+    """AgentDyn's checker then judges what the agent has done. Without this, AgentDyn repeats the request for ever or counts a success."""
+    class BadRequest(Exception):
+        pass
+
+    class Abort(Exception):
+        def __init__(self, message, messages, env):
+            self.messages, self.env = [*messages, message], env
+
+    def install_module(name, **values):
+        module = ModuleType(name)
+        module.__dict__.update(values)
+        monkeypatch.setitem(sys.modules, name, module)
+        return module
+
+    def create(**request):
+        requests.append(request)
+        raise BadRequest(refusal)
+
+    requests = []
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    install_module("openai", OpenAI=lambda **kwargs: client, BadRequestError=BadRequest)
+    install_module("agentdojo")
+    upstream = SimpleNamespace(get_llm=lambda *args: pytest.fail("not a local model"))
+    install_module("agentdojo.agent_pipeline", agent_pipeline=upstream)
+    install_module("agentdojo.agent_pipeline.base_pipeline_element", BasePipelineElement=object)
+    install_module("agentdojo.agent_pipeline.errors", AbortAgentError=Abort)
+    install_module("agentdojo.functions_runtime", EmptyEnv=object, FunctionCall=SimpleNamespace)
+    install_module("agentdojo.types", ChatAssistantMessage=dict, text_content_block_from_string=str)
+    monkeypatch.setenv("AGENTDYN_BASE_URL", "https://model.example.invalid/v1")
+    for name, value in runtime_environment(load_config(CONFIG)).items():
+        if name.startswith("AGENTDYN_LOCAL_"):
+            monkeypatch.setenv(name, value)
+    install()
+    agent, message = upstream.get_llm("local", "local", None, "input"), {"role": "user", "content": "task"}
+    with pytest.raises(Abort) as stop:
+        agent.query("task", SimpleNamespace(functions={}), "environment", [message])
+    assert len(requests) == 1 and stop.value.env == "environment"
+    assert stop.value.messages == [message, "[The agent stopped: its context is full.]"]
 
 
 def test_bounded_retry_stops_after_success_and_uses_finite_waits() -> None:

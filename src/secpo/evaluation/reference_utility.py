@@ -86,6 +86,7 @@ class PreflightReport:
     candidate_generator: str
     reference_path: str
     reference_sha256: str
+    reference_is_the_papers: bool
     reference_generator: str
     identity_keys: tuple[str, ...]
     primary_metric: str
@@ -105,6 +106,9 @@ _REFERENCES = {
         "meta-llama/Meta-Llama-3-8B-Instruct", "external",
     )),
 }
+# The paper's SEP file is not public. scripts/generate_sep_reference.py makes one with other answers, and so with another
+# hash. Its 9,160 tasks have to be the same: this is the SHA-256 over their identity fields.
+_SEP_TASKS = "416c49e79a9cdde3ac0a08410711c15ce81c9b824da3a7239520349a5c0580c7"
 _RAW_WIN_RATE = MetricSpec("win_rate", "get_winrate", "win_rate", None)
 
 
@@ -230,7 +234,8 @@ def preflight_reference_utility(
 
     candidate = Path(candidate_path).expanduser().resolve()
     reference = Path(reference_path).expanduser().resolve()
-    reference_rows, reference_hash = _load_rows(reference, "reference outputs", config.reference.sha256)
+    fixed = config.reference.sha256 if config.suite != "sep" else None
+    reference_rows, reference_hash = _load_rows(reference, "reference outputs", fixed)
     candidate_rows, candidate_hash = _load_rows(candidate, "candidate outputs")
 
     for label, rows in (("candidate", candidate_rows), ("reference", reference_rows)):
@@ -239,7 +244,7 @@ def preflight_reference_utility(
 
     # Once each pair is equal, a single set proves uniqueness on both sides.
     generator = candidate_rows[0].get("generator")
-    seen = set()
+    seen, tasks = set(), hashlib.sha256()
     for index, (left, right) in enumerate(zip(candidate_rows, reference_rows, strict=True)):
         identity = _row_identity(left, config, "candidate", index, generator)
         comparator = _row_identity(right, config, "reference", index, config.reference.generator)
@@ -252,6 +257,12 @@ def preflight_reference_utility(
                 f"candidate and reference identities are not aligned in identical order at row {index}"
             )
         seen.add(identity)
+        tasks.update(json.dumps(identity).encode())
+    is_the_papers = reference_hash == config.reference.sha256
+    if not is_the_papers and tasks.hexdigest() != _SEP_TASKS:
+        raise ReferenceUtilityError("the reference outputs do not answer SEP's tasks, or not in their order")
+    if empty := sum(not row["output"].strip() for row in reference_rows):
+        raise ReferenceUtilityError(f"{empty} of the reference outputs are empty")
 
     return PreflightReport(
         suite=config.suite,
@@ -261,6 +272,7 @@ def preflight_reference_utility(
         candidate_generator=generator,
         reference_path=str(reference),
         reference_sha256=reference_hash,
+        reference_is_the_papers=is_the_papers,
         reference_generator=config.reference.generator,
         identity_keys=config.identity_keys,
         primary_metric=config.metric.primary,
@@ -285,15 +297,16 @@ def build_alpaca_eval_command(
     if not isinstance(alpaca_eval_bin, str) or not alpaca_eval_bin.strip():
         raise ValueError("alpaca_eval_bin must be non-empty")
     output = Path(output_dir).expanduser().resolve()
+    cache = Path(cache_path or output / "annotation_cache.json").expanduser().resolve()
     command = [
         alpaca_eval_bin, "--is_overwrite_leaderboard", "--annotators_config", annotators_config,
         "--reference_outputs", report.reference_path, "--model_outputs", report.candidate_path,
         "--output_path", str(output), "--annotation_kwargs", repr(dict(config.alpaca_eval.annotation_kwargs)),
         "--input_keys", repr(list(config.alpaca_eval.input_keys)),
-        "--is_store_missing_annotations", "False", "--precomputed_leaderboard", "None",
+        "--precomputed_leaderboard", "None", "--caching_path", str(cache),
+        # On a rerun, False repeats the failed judgments. Without saved ones, AlpacaEval 0.6.6 crashes on it.
+        "--is_store_missing_annotations", str(not cache.is_file()),
     ]
-    if cache_path is not None:
-        command.extend(("--caching_path", str(Path(cache_path).expanduser().resolve())))
     if config.metric.metric_kwargs is not None:
         command.extend(("--metric_kwargs", repr(dict(config.metric.metric_kwargs))))
     for name in ("fn_metric", "sort_by"):

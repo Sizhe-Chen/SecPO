@@ -128,6 +128,8 @@ def build_lm_eval_commands(
     python_executable: str = sys.executable,
     tokenizer_path: str | Path | None = None,
     model_parallel_gib: int | None = None,
+    max_gen_toks: int | None = None,
+    gen_kwargs: str | None = None,
 ) -> list[list[str]]:
     """Return one explicit, independently resumable command per task."""
 
@@ -148,7 +150,9 @@ def build_lm_eval_commands(
         if (manifest.get("base_model"), manifest.get("base_revision")) != (config.model_name_or_path, config.model_revision):
             raise ValueError("Merged checkpoint does not match the configured base model and revision")
         model_arguments = [argument("pretrained", root)]
-    model_arguments.extend([f"dtype={config.dtype}", f"trust_remote_code={str(config.trust_remote_code).lower()}"])
+    # Qwen's template turns thinking on unless it is told not to.
+    model_arguments.extend([f"dtype={config.dtype}", f"trust_remote_code={str(config.trust_remote_code).lower()}",
+                            "enable_thinking=False"])
     if model_parallel_gib is not None:
         if type(model_parallel_gib) is not int or model_parallel_gib < 1:
             raise ValueError("model_parallel_gib must be a positive integer")
@@ -159,6 +163,19 @@ def build_lm_eval_commands(
 
     common = [python_executable, "-m", "lm_eval", "--model", "hf", "--model_args", ",".join(model_arguments)]
     template = ["--apply_chat_template"] if config.apply_chat_template else []
+    generation = []
+    if max_gen_toks is not None:
+        if type(max_gen_toks) is not int or max_gen_toks < 1:
+            raise ValueError("max_gen_toks must be a positive integer")
+        generation.append(f"max_gen_toks={max_gen_toks}")
+    if gen_kwargs:
+        if not re.fullmatch(r"\w+=[^,=\s]+(,\w+=[^,=\s]+)*", gen_kwargs):
+            raise ValueError("gen_kwargs must look like NAME=VALUE,NAME=VALUE")
+        if generation and "max_gen_toks" in gen_kwargs:
+            raise ValueError("Give max_gen_toks only once")
+        generation.append(gen_kwargs)
+    if generation:
+        template += ["--gen_kwargs", ",".join(generation)]
     return [
         [*common, "--tasks", task.task, "--num_fewshot", str(task.num_fewshot),
          "--batch_size", config.batch_size, "--seed", str(config.seed),
@@ -222,6 +239,10 @@ def _parser() -> argparse.ArgumentParser:
     result.add_argument("--reuse-model", action="store_true",
                         help="Run the tasks in one isolated process, loading model weights once")
     result.add_argument("--tokenizer-path", type=Path, help="Optional tokenizer directory, e.g. tokenizer-compat")
+    result.add_argument("--max-gen-toks", type=int,
+                        help="Longest answer in tokens. By default the task decides, and lm-eval stops at 256 if it does not")
+    result.add_argument("--gen-kwargs", metavar="NAME=VALUE,...",
+                        help="More generation settings, e.g. do_sample=True,temperature=0.7. By default the task decides")
     return result
 
 
@@ -246,6 +267,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         output_dir=args.output_dir,
         adapter_path=args.adapter_path, merged_path=args.merged_path, tokenizer_path=args.tokenizer_path,
         model_parallel_gib=args.model_parallel_gib,
+        max_gen_toks=args.max_gen_toks, gen_kwargs=args.gen_kwargs,
     )
     print(f"utility_config_sha256={fingerprint}")
     for command in commands:

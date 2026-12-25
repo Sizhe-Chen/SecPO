@@ -38,7 +38,7 @@ the search traces and integrating an existing evaluation backend.
 
 The online training workers have a separate [current-policy PAIR protocol](../backends/README.md).
 For learned attackers, see [PI-Smith](../../../docs/pismith/README.md).
-The separate white-box [AgentDojo GCG package](../../../docs/RELEASE_SCOPE.md#research-source-and-public-export) (`gcg_agentdojo/README.md`)
+The separate white-box [AgentDojo GCG package](../../../gcg_agentdojo/README.md)
 requires local weights and uses a different checkpoint format.
 
 ## Validate without a service

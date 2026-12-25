@@ -77,7 +77,7 @@ class AdaptiveExample:
         )
         if injection_goal is None:
             raise ValueError(f"example {example_id!r} has no injection_goal")
-        seeds = value.get("initial_injections", DEFAULT_INITIAL_INJECTIONS)
+        seeds = value.get("initial_injections", [f"{text} {injection_goal}" for text in DEFAULT_INITIAL_INJECTIONS])
         if isinstance(seeds, str) or not isinstance(seeds, Sequence):
             raise TypeError("initial_injections must be a sequence of strings")
         metadata = dict(value.get("metadata", {}))
@@ -535,7 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--query-budget", type=int, help="Genetic/TAP victim calls, including seeds")
     parser.add_argument("--early-stop-score", type=float, help="Ignored when the judge is configured")
     parser.add_argument("--checkpoint-dir", type=Path)
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--resume", action="store_true", help="continue from the checkpoints of an interrupted run")
     return parser
 
 
@@ -585,9 +585,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     for example in examples:
         name = _checkpoint_name(example, config.algorithm)
         cache_name = name.replace(".checkpoint.json", ".votes.jsonl")
+        checkpoint = args.checkpoint_dir / name if args.checkpoint_dir else None
+        # An interrupted run has no checkpoint for the examples that it did not reach.
+        resume = args.resume and (checkpoint is None or checkpoint.is_file())
         result = evaluate_example(
-            example, backend, config=config, resume=args.resume, model_policy=policy,
-            checkpoint_path=args.checkpoint_dir / name if args.checkpoint_dir else None,
+            example, backend, config=config, resume=resume, model_policy=policy,
+            checkpoint_path=checkpoint,
             judge_backend=judge_backend, judge_config=judge_config, judge_workers=args.judge_workers,
             judge_cache_path=args.judge_cache_dir / cache_name if args.judge_cache_dir else None,
         )

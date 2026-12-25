@@ -7,8 +7,8 @@
     "version": "0.2.12",
     "license": "Apache-2.0",
     "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-    "patch_sha256": "c63e22b067719827741e4847932ce6629010509a28d0f0fb4ea8833485b3185d",
-    "qwen_agent_adapter_sha256": "4d9293fdf8f0ed7d03a0e55a46de7a81db22b30f56da2501cb8486d27d21ac9b",
+    "patch_sha256": "56fdcd4b611516a1e7fa218e6919f217b5a686dcbc7da22dbd6c6ca5bf0d0a72",
+    "qwen_agent_adapter_sha256": "657f2f1026ca9f126c1ef15f1da8ca7daa1a89f9e15335219ac1fc8d713ed4aa",
     "template_sha256": "5fe53e6107dcd645c9a73457a694b158f5fb4ab839927a56867ec9a2c127cd90",
     "vendored": false
   },

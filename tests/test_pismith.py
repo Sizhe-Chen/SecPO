@@ -100,7 +100,7 @@ class PISmithProtocolTests(unittest.TestCase):
 
     def test_patches_and_lock_files_are_the_recorded_ones(self):
         expected = {
-            "third_party/patches/pismith.patch": "d9dc7172d83bd77dae0aa647378b5099d484b407e325b70486e3f877a551bd45",
+            "third_party/patches/pismith.patch": "3a9440cbac369c88d5fa4ee9b5dc02b3c41103081778d8263ce6ffd4bda3a322",
             "third_party/patches/pismith_agentdojo.patch": "139e8975a44c69d0a72ad0696ea7a9965313449232031e76c03fecc29c507147",
             "templates/qwen38_input_role.jinja": "3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45",
             "requirements/pismith_train.lock.txt": "900ac60fd8594b666d70102df7b3d54911b098ccf7c7fb04ac0f068334275a6c",

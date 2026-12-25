@@ -28,6 +28,7 @@ TOKENIZER_FILES = (
     "added_tokens.json",
     "chat_template.jinja",
 )
+PROCESSOR_FILES = ("preprocessor_config.json", "video_preprocessor_config.json", "processor_config.json")
 SANITY_CHECK_KEYS = (
     "model.language_model.layers.11.self_attn.q_proj.weight",
     "language_model.model.layers.11.self_attn.q_proj.weight",
@@ -57,7 +58,7 @@ def copy_tokenizer(source: Path, destination: Path) -> list[str]:
     copied: list[str] = []
     for name in TOKENIZER_FILES:
         candidate = source / name
-        if candidate.is_file() and not candidate.is_symlink():
+        if candidate.is_file():  # often a link, in a snapshot of the Hub
             shutil.copy2(candidate, destination / name)
             copied.append(name)
     return copied
@@ -323,6 +324,9 @@ def merge_qwen36_lora(
         )
         copied = copy_tokenizer(tokenizer_source, staging)
         _require_tokenizer_assets(copied)
+        for name in PROCESSOR_FILES if multimodal else ():  # servers read them at the start, also for text alone
+            if (base / name).is_file():
+                shutil.copy2(base / name, staging / name)
         if template is not None:
             shutil.copy2(template, staging / "chat_template.jinja")
             if "chat_template.jinja" not in copied:

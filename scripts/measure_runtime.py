@@ -46,7 +46,7 @@ def compare(name, run, versions, repeats, sync):
 def training_steps(args, versions, device, sync):
     """Compare identical, independent LoRA updates on one pretrained model."""
     from secpo.data import load_preference_dataset
-    from secpo.training_cli import _filter_prompt_budget, _load_policy, _load_tokenizer, load_training_config
+    from secpo.training_cli import _filter_token_budget, _load_policy, _load_tokenizer, load_training_config
 
     cfg = load_training_config(args.config)
     if args.dropout is not None:
@@ -61,7 +61,7 @@ def training_steps(args, versions, device, sync):
 
     tokenizer = _load_tokenizer(cfg)
     dataset = load_preference_dataset(args.data_file or cfg.data_file)
-    dataset = _filter_prompt_budget(dataset, tokenizer, cfg.max_prompt_length)
+    dataset = _filter_token_budget(dataset, tokenizer, cfg.max_prompt_length)
     collators = [
         import_module(f"{module.__package__}.data").BenignReferenceCollator(
             tokenizer, cfg.max_length, cfg.max_prompt_length, cfg.append_eos

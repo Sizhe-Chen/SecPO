@@ -81,6 +81,8 @@ def compatibility_tokenizer_dir(spec: ModelSpec, revision: str | None) -> Path:
 def load_hf_tokenizer(loader, name, *, revision, subfolder="", **options):
     """Avoid AutoTokenizer probing for a nonexistent nested config.json on the Hub."""
     spec = MODELS["qwen4_35b_a3b"]
+    if not subfolder and Path(name, spec.tokenizer_subfolder).is_dir():
+        subfolder = spec.tokenizer_subfolder  # A local copy of Qwen4. Its other tokenizer splits Thai and Hindi differently.
     if name == spec.model_id and subfolder == spec.tokenizer_subfolder:
         folder = compatibility_tokenizer_dir(spec, revision)
         return loader.from_pretrained(folder, local_files_only=True, **options)

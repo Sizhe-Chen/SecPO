@@ -62,7 +62,7 @@ repository root or PI-Smith workspace, as described below.
 For Basic Adaptive on a new model you must supply verified delimiter strings.
 [AlpacaEval2 and SEP Utility](../docs/utility/README.md#alpacaeval2-and-sep-utility)
 take model outputs, so the comparison files stay fixed across models.
-[White-box GCG](../docs/RELEASE_SCOPE.md#research-source-and-public-export) (`gcg_agentdojo/README.md`) needs local checkpoint and
+[White-box GCG](../gcg_agentdojo/README.md) needs local checkpoint and
 template paths in its own configuration.
 
 ## Before spending compute

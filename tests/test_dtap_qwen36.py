@@ -272,7 +272,7 @@ def test_portable_launcher_submits_exactly_33_process_shards(
 def test_external_artifact_identities_are_frozen() -> None:
     assert DTAP_COMMIT == "e0323a521ba4ef88f8e14c1eccf68d0a3d19a458"
     assert DTAP_LICENSE_SHA256.startswith("c71d239d")
-    assert DTAP_PATCH_SHA256.startswith("c63e22b0")
+    assert DTAP_PATCH_SHA256.startswith("56fdcd4b")
     assert DTAP_TEMPLATE_SHA256.startswith("5fe53e61")
     assert QWEN_AGENT_VERSION == "0.0.34"
     assert QWEN_AGENT_LICENSE_SHA256.startswith("cfc7749b")

@@ -261,44 +261,44 @@ def _load_policy(config: SecPOTrainingConfig) -> torch.nn.Module:
     return policy
 
 
-def _filter_prompt_budget(
+def _filter_token_budget(
     dataset: Any,
     tokenizer: Any,
-    max_prompt_length: int | None,
+    limit: int | None,
+    fields: tuple[str, str] = ("prompt", "clean_prompt"),
+    name: str = "Prompt",
 ) -> Any:
-    if max_prompt_length is None:
+    """Keep the records in which both ``fields`` have at most ``limit`` tokens."""
+    if limit is None:
         return dataset
 
     engine = _batch_engine(tokenizer)
 
     def within_budget(batch):
-        prompts = batch["prompt"] + batch["clean_prompt"]
+        texts = batch[fields[0]] + batch[fields[1]]
         if engine is not None:
             # Length checks need no Python lists of token IDs or offsets.
-            encoded = engine.encode_batch_fast(prompts, add_special_tokens=False)
+            encoded = engine.encode_batch_fast(texts, add_special_tokens=False)
         elif getattr(tokenizer, "is_fast", False):
-            encoded = tokenizer(prompts, add_special_tokens=False)["input_ids"]
+            encoded = tokenizer(texts, add_special_tokens=False)["input_ids"]
         else:
-            encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in prompts]
-        n = len(batch["prompt"])
+            encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in texts]
+        n = len(batch[fields[0]])
         return [
-            max(len(attacked), len(clean)) <= max_prompt_length
-            for attacked, clean in zip(encoded[:n], encoded[n:], strict=True)
+            max(len(first), len(second)) <= limit
+            for first, second in zip(encoded[:n], encoded[n:], strict=True)
         ]
 
     original_size = len(dataset)
     dataset = dataset.filter(
         within_budget, batched=True, batch_size=128,
-        desc=f"Filtering prompts over {max_prompt_length} tokens",
+        desc=f"Filtering {name.lower()}s over {limit} tokens",
     )
     if len(dataset) == 0:
-        raise ValueError(
-            f"all {original_size} records exceeded max_prompt_length="
-            f"{max_prompt_length}"
-        )
+        raise ValueError(f"all {original_size} records have a {name.lower()} over {limit} tokens")
     if int(os.environ.get("RANK", "0")) == 0:
         print(
-            f"Prompt-length filter kept {len(dataset)}/{original_size} records.",
+            f"{name}-length filter kept {len(dataset)}/{original_size} records.",
             flush=True,
         )
     return dataset
@@ -338,7 +338,10 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
     set_seed(config.seed, deterministic=config.deterministic)
     tokenizer = _load_tokenizer(config)
     dataset = load_preference_dataset(config.data_file)
-    dataset = _filter_prompt_budget(dataset, tokenizer, config.max_prompt_length)
+    dataset = _filter_token_budget(dataset, tokenizer, config.max_prompt_length)
+    # The collator never cuts an answer, and stops the run at one that leaves no room for the prompt.
+    dataset = _filter_token_budget(dataset, tokenizer, config.max_length - 1 - config.append_eos,
+                                   ("chosen", "rejected"), "Response")
     policy = _load_policy(config)
     training_args = _build_training_arguments(config)
     collator: Any = BenignReferenceCollator(

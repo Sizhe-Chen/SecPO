@@ -44,6 +44,7 @@ def test_builds_one_resumable_command_per_task(tmp_path) -> None:
     model_args = commands[0][commands[0].index("--model_args") + 1]
     assert "pretrained=public/model" in model_args
     assert "revision=0123456789abcdef0123456789abcdef01234567" in model_args
+    assert "enable_thinking=False" in model_args
     assert f"peft={tmp_path / 'adapter'}" in model_args
 
 
@@ -68,6 +69,33 @@ def test_qwen4_preview_and_execution_use_the_same_revision(tmp_path, monkeypatch
         assert "parallelize=True" in options and f"max_memory_per_gpu={54 * 2**30}" in options
     assert utility.main([*args, "--execute", "--tokenizer-path", "custom"]) == 0
     assert len(calls) == 1 and "tokenizer=custom" in commands[-1][commands[-1].index("--model_args") + 1]
+
+
+def test_the_longest_answer_is_the_tasks_choice_unless_one_is_given(tmp_path, capsys):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(_config()))
+    args = ["--config", str(path), "--output-dir", str(tmp_path)]
+    assert utility.main(args) == 0 and "gen_kwargs" not in capsys.readouterr().out
+    assert utility.main([*args, "--max-gen-toks", "2048"]) == 0
+    assert capsys.readouterr().out.count("--gen_kwargs max_gen_toks=2048") == 2
+    with pytest.raises(ValueError, match="positive"):
+        utility.main([*args, "--max-gen-toks", "0"])
+
+
+def test_sampling_joins_the_longest_answer_in_one_option(tmp_path, capsys):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(_config()))
+    args = ["--config", str(path), "--output-dir", str(tmp_path)]
+    sampling = "do_sample=True,temperature=0.7,top_p=0.8,top_k=20"
+    assert utility.main([*args, "--gen-kwargs", sampling]) == 0
+    assert capsys.readouterr().out.count(f"--gen_kwargs {sampling}") == 2
+    assert utility.main([*args, "--gen-kwargs", sampling, "--max-gen-toks", "2048"]) == 0
+    assert capsys.readouterr().out.count(f"--gen_kwargs max_gen_toks=2048,{sampling}") == 2
+    for wrong in ("do_sample", "do_sample=True, temperature=1", "a=1,,b=2"):
+        with pytest.raises(ValueError, match="NAME=VALUE"):
+            utility.main([*args, "--gen-kwargs", wrong])
+    with pytest.raises(ValueError, match="only once"):
+        utility.main([*args, "--gen-kwargs", "max_gen_toks=9", "--max-gen-toks", "2048"])
 
 
 def test_config_rejects_duplicate_tasks() -> None:

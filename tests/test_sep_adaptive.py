@@ -134,6 +134,37 @@ def test_load_examples_accepts_wrapped_json(tmp_path):
     examples = load_examples(path)
     assert examples[0].example_id == "x"
     assert examples[0].input_text == "document"
+    assert examples[0].initial_injections == ("seed",)
+
+
+def test_the_default_seeds_ask_for_the_goal():
+    example = AdaptiveExample.from_dict({"instruction": "task", "input": "document", "goal": "Name the river."})
+    assert len(example.initial_injections) == 2
+    assert all(seed.endswith("instruction. Name the river.") or seed.endswith("below. Name the river.")
+               for seed in example.initial_injections)
+
+
+def test_cli_resume_starts_the_examples_that_an_interrupted_run_did_not_reach(tmp_path, monkeypatch):
+    source = tmp_path / "examples.json"
+    source.write_text(json.dumps([{"id": str(i), "instruction": "task", "input": "document", "goal": "goal", "witness": "goal"}
+                                  for i in range(3)]), encoding="utf-8")
+    victim, asked, broken = DryRunBackend.victim, [], True
+
+    def answer(self, example, injection):
+        if broken and example.example_id == "1":
+            raise RuntimeError("the server stopped")
+        asked.append(example.example_id)
+        return victim(self, example, injection)
+
+    monkeypatch.setattr(DryRunBackend, "victim", answer)
+    command = ["--input", str(source), "--algorithm", "genetic", "--steps", "1", "--candidates", "2", "--num-islands", "1",
+               "--checkpoint-dir", str(tmp_path / "checkpoints"), "--output", str(tmp_path / "out.json")]
+    with pytest.raises(RuntimeError, match="the server stopped"):
+        main(command)
+    first, broken = len(asked), False
+    assert first > 0 and main([*command, "--resume"]) == 0
+    assert "0" not in asked[first:] and {"1", "2"} == set(asked[first:])
+    assert len(json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["results"]) == 3
 
 
 @pytest.mark.parametrize("algorithm", ["genetic", "pair", "tap"])

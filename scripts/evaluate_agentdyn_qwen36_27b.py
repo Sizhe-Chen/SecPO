@@ -46,8 +46,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     server_arguments = required_vllm_server_arguments(config, template=args.template)
     report = {"required_vllm_server_arguments": server_arguments, "upstream": verified}
     if args.command == "run":
+        log_dir = args.log_dir.expanduser().resolve()  # the benchmark runs in the checkout's folder
         commands = build_benchmark_commands(
-            config=config, log_dir=args.log_dir, suites=args.suite, attacks=args.attack,
+            config=config, log_dir=log_dir, suites=args.suite, attacks=args.attack,
         )
         report["commands"] = [
             {"attack": attack, "command": command} for attack, command in commands
@@ -56,6 +57,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "verify":
         return 0
     if args.execute:
+        # AgentDyn files the results of every model under "local" and reuses what it finds there.
+        settings, marker = json.loads(args.config.read_text(encoding="utf-8")), log_dir / "secpo_config.json"
+        if marker.is_file() and json.loads(marker.read_text(encoding="utf-8")) != settings:
+            raise SystemExit(f"{log_dir} holds the results of another configuration. Choose a new --log-dir.")
+        log_dir.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         environment = runtime_environment(config)
         checkout = args.checkout.expanduser().resolve()
         environment.update(

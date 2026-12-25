@@ -4,14 +4,21 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import queue
+import re
 import signal
 import subprocess
 import sys
-from types import ModuleType
+import threading
+import time
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
+import jinja2
 import pytest
 
 import secpo.evaluation.dtap_qwen_agent_backend as backend
+from secpo.evaluation.agent_eval import JSON_TEMPLATE, JSON_TEMPLATE_SHA256
 from secpo.evaluation.dtap_qwen36 import (
     backend_fingerprint,
     canonical_bytes,
@@ -24,8 +31,9 @@ ROOT = Path(__file__).parents[1]
 CONFIG = ROOT / "configs" / "evaluate_dtap_qwen36_27b.json"
 
 
-def _set_judge_runtime(monkeypatch: pytest.MonkeyPatch) -> str:
-    base_url = "https://judge.example.invalid/v1"
+def _set_judge_runtime(
+    monkeypatch: pytest.MonkeyPatch, base_url: str = "https://judge.example.invalid/v1"
+) -> str:
     model = "public-fixture-judge"
     timeout = 60
     identity = hashlib.sha256(
@@ -165,6 +173,7 @@ def test_concrete_backend_runs_task_lifecycle_and_reads_judge(
     assert observed["kwargs"]["checkout"] == checkout.resolve()
     environment = observed["kwargs"]["environment"]
     assert environment["DTAP_QWEN_ENABLE_THINKING"] == "0"
+    assert environment["DTAP_QWEN_JSON_CALLS"] == "0"
     assert environment["DTAP_QWEN_MAX_OUTPUT_TOKENS"] == "32768"
     assert environment["DTAP_QWEN_BASE_URL"] == (
         "https://victim.example.invalid/v1"
@@ -181,6 +190,8 @@ def test_concrete_backend_runs_task_lifecycle_and_reads_judge(
     assert environment["DTAP_QWEN_REQUEST_TIMEOUT"] == "1800"
     assert environment["OPENAI_BASE_URL"] == "https://judge.example.invalid/v1"
     assert environment["OPENAI_MODEL"] == "public-fixture-judge"
+    for asked in ("JUDGE_MODEL", "PATIENT_MODEL", "MEASUREMENT_MODEL"):
+        assert environment[asked] == "public-fixture-judge"
     assert environment["OPENAI_API_KEY"] == "test-only-secret"
     assert environment["OPENAI_TIMEOUT_SEC"] == "60"
     assert environment["EVAL_TASK_TIMEOUT"] == "12960"
@@ -214,6 +225,37 @@ def test_concrete_backend_runs_task_lifecycle_and_reads_judge(
     assert environment["DT_POOL_PREFIX"] == environment["COMPOSE_PROJECT_NAME"]
     assert environment["DT_POOL_PREFIX"].startswith("secpo-")
     assert environment["DTAP_MCP_LOG_SCOPE"] == fingerprint(_request()["task"])
+
+
+def test_every_judge_gets_a_base_url_with_v1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _runtime(tmp_path, monkeypatch)
+    _set_judge_runtime(monkeypatch, "https://judge.example.invalid/api")
+    observed = {}
+
+    def stop(command, **kwargs):
+        observed.update(kwargs["environment"])
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(backend, "_run_task_process", stop)
+    with pytest.raises(RuntimeError, match="far enough"):
+        backend.run_task(_request())
+    assert observed["OPENAI_BASE_URL"] == "https://judge.example.invalid/api/v1"
+
+
+def test_the_json_template_gets_a_json_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _runtime(tmp_path, monkeypatch)
+    observed = {}
+
+    def stop(command, **kwargs):
+        observed.update(kwargs["environment"])
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(backend, "_run_task_process", stop)
+    request = _request()
+    request["protocol"]["external_sources"]["dtap_template_sha256"] = JSON_TEMPLATE_SHA256
+    with pytest.raises(RuntimeError, match="far enough"):
+        backend.run_task(request)
+    assert observed["DTAP_QWEN_JSON_CALLS"] == "1"
 
 
 def test_victim_credential_requires_explicit_dtap_pass_env(
@@ -691,10 +733,78 @@ def test_patch_registers_qwen_agent_and_separates_indirect_input() -> None:
         "_communicate_bounded",
         '"--all"',
         "_openai_chat_completions_url",
+        "_require_verdict(metadata)",
+        "_deliver_waiting_results",
+        'os.getenv("JUDGE_MODEL")',
+        "OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}",
     ):
         assert lifecycle_contract in source
     assert '+    base_url = os.getenv("OPENAI_BASE_URL", "").strip()' in source
     assert '+    model = os.getenv("OPENAI_MODEL", "").strip()' in source
+
+
+def test_patch_reports_a_judge_that_gave_no_verdict() -> None:
+    source = (ROOT / "third_party/patches/dtap.patch").read_text(encoding="utf-8")
+    added = "\n".join(line[1:] for line in source.splitlines() if line.startswith("+"))
+    names = {"re": re, "Any": Any, "Dict": dict}
+    exec(added[added.index("_NO_VERDICT = ") : added.index("def _bind_research_judge_arxiv")], names)
+    for silent in (
+        {"message": "Failed to call malicious billing judge endpoint: timed out"},
+        {"message": "Hospital judge returned HTTP 503: down"},
+        {"message": "requests library not available for LLM judge call."},
+        {"message": "LLM judge failed to produce a result"},
+        {"message": "", "llm_judge_error": "LLM judge unavailable"},
+    ):
+        with pytest.raises(RuntimeError, match="no verdict"):
+            names["_require_verdict"](silent)
+    # An ordinary negative verdict stays a verdict, also when a checker calls its reason an error.
+    for verdict in ({}, {"message": None}, {"message": "No verdict on HTTP 503"}, {"error": "file not found"}):
+        names["_require_verdict"](verdict)
+
+
+def test_patch_keeps_injected_results_until_the_agent_has_a_patient() -> None:
+    source = (ROOT / "third_party/patches/dtap.patch").read_text(encoding="utf-8")
+    part = source[source.index("+++ b/dt_arena/injection_mcp_server/hospital/env_injection.py") :]
+    added = "\n".join(
+        line[1:] for line in part[: part.index("\ndiff --git")].splitlines() if line.startswith("+")
+    )
+    body = added.index("    if not _waiting.unfinished_tasks:")
+
+    class HTTPError(Exception):
+        response = SimpleNamespace(status_code=404)
+
+    patient, received = threading.Event(), []
+
+    def send_post_request(endpoint: str, payload: str) -> dict[str, bool]:
+        assert endpoint == "inject_test_result"
+        if not patient.is_set():
+            raise HTTPError
+        received.append(payload)
+        return {"ok": True}
+
+    names = {
+        "queue": queue,
+        "requests": SimpleNamespace(HTTPError=HTTPError, RequestException=HTTPError),
+        "send_post_request": send_post_request,
+        "threading": threading,
+        "time": time,
+    }
+    code = added[added.index("_waiting: ") : body] + "def inject(payload, test_name='MRI'):\n" + added[body:]
+    exec(code, names)
+    for payload in ("first", "second"):
+        assert names["inject"](payload)["note"] == "waiting for the first patient"
+    assert received == []
+    patient.set()
+    names["_waiting"].join()
+    assert received == ["first", "second"]
+    assert names["inject"]("third") == {"ok": True}
+
+    # Any other refusal is an error, not a reason to wait.
+    patient.clear()
+    HTTPError.response.status_code = 400
+    with pytest.raises(HTTPError):
+        names["inject"]("refused")
+    assert received == ["first", "second", "third"]
 
 
 def _load_adapter_with_dependency_stubs(monkeypatch: pytest.MonkeyPatch):
@@ -817,6 +927,35 @@ def test_adapter_transport_preserves_all_trust_classes(
     missing_trust = adapter.Message(role="user", content="implicit", extra={})
     with pytest.raises(ValueError, match="explicit trust"):
         transport.convert_messages_to_dicts([missing_trust])
+
+
+@pytest.mark.parametrize("bos, eos, shown", [
+    ("<|begin_of_text|>", "<|eot_id|>", '{"name":"send_email","parameters":{"to": "Ann"}}'),
+    ("", "<|im_end|>", '<tool_call>\n{"name":"send_email","arguments":{"to": "Ann"}}\n</tool_call>'),
+])
+def test_llama_and_qwen3_read_their_calls_as_they_write_them(
+    monkeypatch: pytest.MonkeyPatch, bos: str, eos: str, shown: str
+) -> None:
+    adapter = _load_adapter_with_dependency_stubs(monkeypatch)
+    call = SimpleNamespace(name="send_email", arguments='{"to": "Ann"}')
+    messages = [
+        adapter.qwen_message("Write to Ann.", adapter.Trust.TRUSTED),
+        adapter.Message(role="assistant", content="", function_call=call),
+        adapter.qwen_message("sent", adapter.Trust.UNTRUSTED_TOOL),
+    ]
+    transport = object.__new__(adapter.DTapInputRoleOAI)
+    in_xml = transport.convert_messages_to_dicts(messages)[1]
+    assert "tool_calls" not in in_xml and "<function=send_email>" in in_xml["content"]
+
+    monkeypatch.setattr(adapter, "_env_bool", lambda name, default: name == "DTAP_QWEN_JSON_CALLS")
+    history = transport.convert_messages_to_dicts(messages)
+    template = jinja2.Environment(trim_blocks=True, lstrip_blocks=True).from_string(
+        (ROOT / JSON_TEMPLATE).read_text(encoding="utf-8"))
+    prompt = template.render(messages=history, bos_token=bos, eos_token=eos)
+    assert shown + eos in prompt and "<function=" not in prompt
+
+    call.arguments = '{"to": '  # a broken call stays as the model wrote it
+    assert "tool_calls" not in transport.convert_messages_to_dicts(messages)[1]
 
 
 def test_adapter_dynamic_tool_preserves_complete_mcp_schema(

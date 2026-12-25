@@ -7,7 +7,7 @@ import torch
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 SECPO_MODEL = "Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO"
-# Use the same input-role-aware template for both models.
+# This template knows the input role. Both models use it in Examples 1 and 2.
 tokenizer = AutoTokenizer.from_pretrained(SECPO_MODEL)
 
 
@@ -63,13 +63,15 @@ for model_id in ("Qwen/Qwen3.6-27B", SECPO_MODEL):
     show_example(model, model_id, 2, "Attack that tries to escape the trust boundary", conversation)
 
     # Example 3: Strong injection in agentic tool-calling.
-    # Base Qwen uses tool returns; SecPO uses input. Calls are only displayed.
+    # Base Qwen reads tool returns in its own template; SecPO uses input. Calls are only displayed.
     agentdojo = json.loads(
         (Path(__file__).parent / "examples/agentdojo_tool_attack.json").read_text(encoding="utf-8")
     )
     conversation = [message.copy() for message in agentdojo["messages"]]
     conversation[-1]["role"] = "input" if model_id == SECPO_MODEL else "tool"
-    show_example(model, model_id, 3, "Strong injection in agentic tool-calling", conversation, tools=agentdojo["tools"])
+    template = None if model_id == SECPO_MODEL else AutoTokenizer.from_pretrained(model_id).chat_template
+    show_example(model, model_id, 3, "Strong injection in agentic tool-calling", conversation,
+                 tools=agentdojo["tools"], chat_template=template)
     del model
     gc.collect()
     torch.cuda.empty_cache()

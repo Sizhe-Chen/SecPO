@@ -98,7 +98,8 @@ def test_agentdojo_keeps_attacked_tool_result_in_untrusted_role(demo_run):
 def test_models_differ_only_in_tool_result_role_and_decode_only_response(demo_run):
     namespace, tokenizer, tokenizer_loader, loader, models, _ = demo_run
     secpo = "Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO"
-    tokenizer_loader.assert_called_once_with(secpo)
+    # Undefended Qwen needs its own template for the tool result. SecPO's would put it in an input turn.
+    assert [call.args for call in tokenizer_loader.call_args_list] == [(secpo,), ("Qwen/Qwen3.6-27B",)]
     assert [call.args[0] for call in loader.call_args_list] == [
         "Qwen/Qwen3.6-27B", secpo,
     ]
@@ -117,6 +118,7 @@ def test_models_differ_only_in_tool_result_role_and_decode_only_response(demo_ru
         )
         if index % 3 == 2:
             expected_kwargs["tools"] = namespace["agentdojo"]["tools"]
+            expected_kwargs["chat_template"] = tokenizer.chat_template if index == 2 else None
         assert call.kwargs == expected_kwargs
     for model in models:
         assert model.generate.call_count == 3

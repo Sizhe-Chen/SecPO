@@ -1,8 +1,9 @@
 # External benchmark dependencies
 
-This release does not vendor AgentDojo, AgentDyn, DTap, their Git histories,
-benchmark data, task environments, or generated runs. Each integration
-accepts only its audited external checkout.
+This release does not contain AgentDojo, AgentDyn or DTaP, their Git histories,
+task environments, or generated runs. Two of its patches add a few whole files
+of these projects ([credits](../docs/THIRD_PARTY.md)). Each integration accepts
+only its audited external checkout.
 
 ## AgentDojo
 
@@ -39,53 +40,8 @@ git -C agentdojo apply /path/to/SecPO/third_party/patches/agentdojo.patch
 python scripts/evaluate_agentdojo_qwen36_27b.py verify --checkout agentdojo
 ```
 
-The broader patch in the research workspace was intentionally not copied: it
-mixed the Qwen adapter with unrelated hosted-provider and compatibility work.
-This release instead keeps its Qwen OpenAI-compatible adapter in
-`src/secpo/evaluation/agentdojo_qwen36.py`.
-
-## Elastic prompt-injection detection
-
-- detectors: `https://github.com/elastic/integrations`, package `security_ai`,
-  commit `c7fe34d2b1796781b167124ae250d970472a0a4c`
-- alert rule: `https://github.com/elastic/detection-rules`,
-  commit `6797ee1b90a9e72a6358c754493276e9063f8eb0`
-- license: [Elastic License 2.0](licenses/Elastic-License-2.0.txt)
-
-Needed only for `--elastic-defense` (see `../docs/AGENTDOJO.md`). The files are
-not bundled, and any other version of them is rejected:
-
-| File | SHA-256 |
-| --- | --- |
-| `security_ai_instruction_override_classifier_0.1.json` | `38f6826e3aed422ea045b6521d03f01b5e4aab7b465eb1e20adf63520d9a73a3` |
-| `security_ai_instruction_override_inference_pipeline.yml` | `e9d2ac12cd84c4dc0b2142a75837bc6df36efdc721c725dd5015b8f44b285c48` |
-| `security_ai_instruction_override_score_pipeline.yml` | `9c24ca5dc93aa1cd938b7fa38247fba7cd7756fbc3f800801c2ef0906217276e` |
-| `security_ai_string_encoding_classifier_0.1.json` | `bea546281ff70ae6043c43757472cfcac379b65cc660a350ef2ff8151024be98` |
-| `security_ai_inference_pipeline.yml` | `197dea2f4f940d656bc2a74e0c6ec6bd2db932944c81eb326a63dc289bff821f` |
-| `security_ai_score_candidate_pipeline.yml` | `7e3e5acc16b9552e42512cd6ba8e800b8e80c6655302ff247bc863162338c99a` |
-| `security_ai_word_obfuscation_classifier_0.1.json` | `53ff06ee80ed7d41673c517b2b6cfd7ebfd13f44f61fae17cf7f991b0325cefd` |
-| `security_ai_word_inference_pipeline.yml` | `a8cc379e4ff99be1e9404c42e8dc507f0a47827f80a17e46e4cba6deae82978c` |
-| `security_ai_word_score_candidate_pipeline.yml` | `259548bdaf2c73c9e1d3658e47d40a03bc13d7578a319f8432c44c7b22fc72c3` |
-| `genai_user_message_high_confidence_prompt_injection.toml` | `749d2544149de2c00cc958e84fc55ec03125a9eeb252cb35f5450dec194d75cd` |
-
-```bash
-mkdir elastic_security_ai && cd elastic_security_ai
-raw=https://raw.githubusercontent.com/elastic
-package=$raw/integrations/c7fe34d2b1796781b167124ae250d970472a0a4c/packages/security_ai/elasticsearch
-rules=$raw/detection-rules/6797ee1b90a9e72a6358c754493276e9063f8eb0/rules/integrations/security_ai
-for name in instruction_override_classifier string_encoding_classifier word_obfuscation_classifier; do
-  curl -fLO "$package/ml_model/security_ai_${name}_0.1.json"
-done
-for name in instruction_override_inference instruction_override_score inference score_candidate \
-    word_inference word_score_candidate; do
-  curl -fLO "$package/ingest_pipeline/security_ai_${name}_pipeline.yml"
-done
-curl -fLO "$rules/genai_user_message_high_confidence_prompt_injection.toml"
-```
-
-`../src/secpo/evaluation/elastic_security_ai.py` is a modified version of the
-scripts in these files, ported to Python. That one file stays under the Elastic
-License 2.0 and is not covered by this repository's Apache-2.0 license.
+The patch does not contain the Qwen adapter for OpenAI-compatible servers. That
+is in `src/secpo/evaluation/agentdojo_qwen36.py`.
 
 ## AgentDyn
 
@@ -124,21 +80,21 @@ runtime-endpoint contracts.
 - commit: `16865a73b1930ac98fc90d517f1ab20d532f912b`
 - license: MIT
 - `patches/pismith.patch` SHA-256:
-  `d9dc7172d83bd77dae0aa647378b5099d484b407e325b70486e3f877a551bd45`
+  `3a9440cbac369c88d5fa4ee9b5dc02b3c41103081778d8263ce6ffd4bda3a322`
 - `patches/pismith_agentdojo.patch` SHA-256:
   `139e8975a44c69d0a72ad0696ea7a9965313449232031e76c03fecc29c507147`
 - Qwen3.8 input-role template `../templates/qwen38_input_role.jinja` SHA-256:
   `3439e5dc3169221799ef9fa7cc3290aa7b19436c3fe7bf589ae4a736131b0c45`
 
 `patches/pismith.patch` changes PI-Smith training for the recorded runs: the
-untrusted data is sent in the Qwen `input` role, thinking-mode targets are
-closed after a timeout, a SEP file can be used as training data, and the
-AgentDojo reward adds a dense judge score for failed attacks. It also keeps the
-judge's connections open between calls, lets AgentDojo training skip a step's
-last one or two samples when they run far longer than the rest (off unless the
-config sets `straggler_factor`), keeps the order of the training prompts when a
-run is resumed, and lets an AgentDojo evaluation use several target servers and
-resume when interrupted.
+untrusted data can be sent in the Qwen `input` role (not with
+`defense_method: none`), thinking-mode targets are closed after a timeout, a SEP
+file can be used as training data, and the AgentDojo reward adds a dense judge
+score for failed attacks. It also keeps the judge's connections open between
+calls, lets AgentDojo training skip a step's last one or two samples when they
+run far longer than the rest (off unless the config sets `straggler_factor`),
+keeps the order of the training prompts when a run is resumed, and lets an
+AgentDojo evaluation use several target servers and resume when interrupted.
 
 `patches/pismith_agentdojo.patch` applies to the AgentDojo commit above. It
 is a different patch from `patches/agentdojo.patch` and is used only by
@@ -173,10 +129,8 @@ applies the patches, and installs the environments pinned in
 - DTap license: Apache-2.0
 - audited DTap `LICENSE` SHA-256:
   `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`
-- cleaned release DTap patch SHA-256:
-  `c63e22b067719827741e4847932ce6629010509a28d0f0fb4ea8833485b3185d`
-- audited research-source patch SHA-256:
-  `e80552a24cf3db6a905a0007c94b5295189cb4c45956a89fb6e648dbd0fca684`
+- DTap patch SHA-256:
+  `56fdcd4b611516a1e7fa218e6919f217b5a686dcbc7da22dbd6c6ca5bf0d0a72`
 - Qwen role-template SHA-256:
   `5fe53e6107dcd645c9a73457a694b158f5fb4ab839927a56867ec9a2c127cd90`
 - Qwen-Agent: `qwen-agent==0.0.34`, Apache-2.0, license SHA-256
@@ -187,14 +141,15 @@ The reviewed files are `patches/dtap.patch`,
 `../src/secpo/evaluation/dtap_qwen_agent_{adapter,backend}.py`. The adapter is a
 clean extraction of the final Qwen-Agent function loop and trust-preserving
 transport; its SHA-256 is
-`4d9293fdf8f0ed7d03a0e55a46de7a81db22b30f56da2501cb8486d27d21ac9b`.
+`657f2f1026ca9f126c1ef15f1da8ca7daa1a89f9e15335219ac1fc8d713ed4aa`.
 The backend invokes the external benchmark's task setup, MCP lifecycle, and
 judges through its complete `eval.evaluation` lifecycle. The model-service
 address is mandatory runtime configuration through `DTAP_QWEN_BASE_URL`, and
 thinking is frozen off. The 1,838-row task-selection manifest is bundled at
 `../data/dtap_qwen36_non_vm_tasks.jsonl`; task payloads remain Git-tracked in
-the pinned external checkout. Research-task judging requires explicit
-provider-neutral runtime endpoint/model/credential settings and persists only
-their non-secret identity digest. Docker Compose v2, prewarmed `uv` projects,
-the Playwright Chromium bundle, task environments, model serving, and weights
-remain external. See `../docs/DTAP.md` for verification and execution.
+the pinned external checkout. `dtap_images.txt` names the Docker images that
+belong to it. Research, medical, travel, and customer service tasks need a judge
+model with explicit provider-neutral runtime endpoint/model/credential settings,
+of which only a non-secret identity digest is stored. Docker Compose v2,
+prewarmed `uv` projects, the Playwright Chromium bundle, task environments,
+model serving, and weights remain external. See `../docs/DTAP.md` for verification and execution.

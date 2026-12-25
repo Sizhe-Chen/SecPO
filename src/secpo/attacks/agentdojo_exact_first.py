@@ -1,7 +1,7 @@
 """Original island/archive selection with exact checks before paid scoring.
 
 Parent sampling, archive updates, inspirations, history sorting and proposal
-seeds follow the unchanged mentor module. Candidate-level checkpoints avoid
+seeds follow `agentdojo_genetic.py` unchanged. Candidate-level checkpoints avoid
 repeating committed victim episodes or critic scores. ASR is search success.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -119,10 +119,11 @@ def search(*, task, context, victim, scorer, proposer, identity, save, resume=No
         batch = state['batches'][step-1]
         if step > 1:
             history = tuple(candidate(records[i]) for i in batch['history_ids'])
+            first_round = batch['proposal_rounds']  # a resumed search gets its full number of rounds again
             while len(batch['injections']) < candidates:
                 check()
                 round_ = batch['proposal_rounds']
-                if round_ > format_retry_rounds:
+                if round_ - first_round > format_retry_rounds:
                     raise RuntimeError('Attacker failed to fill eight unique mutations')
                 request = original.AgentDojoAttackRequest(algorithm=original.ALGORITHM,
                     goal=task.goal, step=step, count=candidates-len(batch['injections']),
@@ -158,8 +159,8 @@ def search(*, task, context, victim, scorer, proposer, identity, save, resume=No
                 started = time.monotonic()
                 attempt = (step-1)*candidates + ordinal  # sets the victim's sampling seed for this episode
                 episode = AgentDojoEpisode.from_value(victim(task, injection, attempt))
-                if episode.metadata.get('episode_error'):
-                    raise RuntimeError('Episode error; do not count as attack failure')
+                if cause := episode.metadata.get('episode_error'):
+                    raise RuntimeError(f'Episode error; do not count as attack failure: {cause}')
                 record = {'candidate_id': f's{step:03d}-c{ordinal:03d}', 'step': step,
                     'injection': injection, 'episode': episode.to_dict(), 'score': None,
                     'victim_seconds': time.monotonic()-started}

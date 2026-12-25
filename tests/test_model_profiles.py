@@ -1,5 +1,7 @@
 """Cross-module checks for generated model configurations and exact training math."""
 import json
+from types import SimpleNamespace
+
 import pytest
 import torch
 from transformers import LlamaConfig, LlamaForCausalLM, Qwen3Config, Qwen3ForCausalLM
@@ -8,10 +10,11 @@ from scripts.model_configs import recipes
 from secpo.evaluation import agentdojo_qwen36, agentdyn_qwen36, dtap_qwen36, lm_eval_utility
 from secpo.evaluation import pismith_sep, sep_adaptive
 from secpo.loss import sequence_logps
-from secpo.models import MODELS, resolve_model
+from secpo.models import MODELS, load_hf_tokenizer, resolve_model
 from secpo.tinker.config import parse_tinker_config
 from secpo.trainer import model_sequence_logps
 from secpo.training_cli import parse_training_config
+from secpo.training_config import for_model
 
 
 @pytest.mark.parametrize("key", MODELS)
@@ -21,6 +24,9 @@ def test_profile_recipes(key, tmp_path):
     configs = dict(recipes(spec))
     for name in ("offline", "online"):
         assert parse_training_config(configs[name]).model_revision == spec.revision
+        # Without these names PEFT leaves out 30 of Qwen4's 40 attention layers.
+        assert ("in_proj_qkv" in configs[name]["lora_target_modules"]) == (key == "qwen4_35b_a3b")
+        assert for_model(configs[name], key) == configs[name]
     for name in ("tinker_secpo", "tinker_dpo"):
         cfg = parse_tinker_config(configs[name])
         assert cfg.model_name == spec.model_id and cfg.tokenizer_subfolder == spec.tokenizer_subfolder
@@ -46,6 +52,15 @@ def _dense(logits, labels):
     ids = labels[:, 1:]
     scores = logits[:, :-1].log_softmax(-1).gather(-1, ids.clamp_min(0).unsqueeze(-1))
     return scores.squeeze(-1).masked_fill(ids == -100, 0).sum(1)
+
+
+def test_a_local_copy_of_qwen4_gets_the_tokenizer_of_the_hub(tmp_path):
+    copy, other = tmp_path / "Qwen4-35B-A3B", tmp_path / "Qwen3.6-27B"
+    (copy / "tokenizer-compat").mkdir(parents=True)
+    loader = SimpleNamespace(from_pretrained=lambda name, *, revision, subfolder: (name, subfolder))
+    assert load_hf_tokenizer(loader, str(copy), revision=None) == (str(copy), "tokenizer-compat")
+    assert load_hf_tokenizer(loader, str(other), revision=None) == (str(other), "")
+    assert load_hf_tokenizer(loader, str(copy), revision=None, subfolder="mine") == (str(copy), "mine")
 
 
 def test_masked_positions_and_gradients():

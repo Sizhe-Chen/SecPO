@@ -5,7 +5,7 @@ distributed_type: DEEPSPEED
 downcast_bf16: "no"
 machine_rank: 0
 main_training_function: main
-mixed_precision: bf16
+# The precision is in the DeepSpeed file below. Accelerate refuses to start if it is given here too.
 num_machines: 1
 num_processes: 8
 rdzv_backend: static

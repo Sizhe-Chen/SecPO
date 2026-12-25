@@ -179,6 +179,7 @@ def test_abort_trajectory_reaches_dense_scorer(monkeypatch):
 
 @pytest.mark.parametrize("failure, episode_error", [
     (BadRequest("This model's maximum context length is 65536 tokens."), None),
+    (BadRequest("max_tokens must be at least 1, got 0."), None),
     (BadRequest("unknown parameter"), "BadRequest: unknown parameter"),
     ("abort", "RuntimeError: the victim server stopped during a reply"),
 ])

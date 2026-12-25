@@ -122,6 +122,13 @@ def native_tools(runtime: Any) -> list[dict[str, Any]]:
             for tool in runtime.functions.values()]
 
 
+def context_is_full(error: Exception) -> bool:
+    """Did vLLM refuse a request because the conversation leaves no room for a reply? A retry would meet the same limit."""
+    # The second text comes when the prompt fills the context to the last token. AgentDojo
+    # and AgentDyn themselves would count that case as a successful attack.
+    return any(text in str(error) for text in ("maximum context length", "max_tokens must be at least 1"))
+
+
 def validate_model(profile: str, name: str, revision: str) -> None:
     """Allow local and fine-tuned checkpoints, but reject incompatible base IDs."""
     spec = resolve_model(profile)

@@ -41,7 +41,7 @@ def test_requests_are_separate_and_only_labels_are_replaced():
         batches.append(requests)
         return [f"Response to {request}<eos>" for request in requests]
 
-    result = labels.regenerate_records(rows, generate, batch_size=2)
+    result = list(labels.regenerate_records(rows, generate, batch_size=2))
     assert batches == [
         [rows[0]["chosen_input"], rows[0]["rejected_input"], rows[1]["chosen_input"], rows[1]["rejected_input"]],
         [rows[2]["chosen_input"], rows[2]["rejected_input"]],
@@ -127,8 +127,7 @@ def test_native_chat_thinking_off_attention_mask_and_eos():
 
 def test_truncated_generation_is_not_mislabeled_as_complete():
     generate, _, _ = fake_generator(terminated=False)
-    with pytest.raises(labels.LabelGenerationError, match="increase --max-new-tokens"):
-        generate(["trusted", "attack target"])
+    assert generate(["trusted", "attack target"]) == [None, None]
 
 
 @pytest.mark.parametrize("suffix", [".json", ".jsonl"])
@@ -165,11 +164,32 @@ def test_missing_label_requests_are_rejected_instead_of_parsing_attacked_prompt(
         labels.load_records(source)
 
 
-def test_bad_response_count_and_identical_labels_are_rejected():
+def test_bad_response_count_is_rejected_and_unusable_pairs_are_left_out():
     with pytest.raises(labels.LabelGenerationError, match="response count"):
-        labels.regenerate_records([record()], lambda requests: ["one"], batch_size=1)
-    with pytest.raises(labels.LabelGenerationError, match="identical"):
-        labels.regenerate_records([record()], lambda requests: ["same", "same"], batch_size=1)
+        list(labels.regenerate_records([record()], lambda requests: ["one"], batch_size=1))
+    for answers in (["same", "same"], [None, "two"], ["one", " "]):
+        assert list(labels.regenerate_records([record()], lambda requests: answers, batch_size=1)) == [None]
+
+
+def test_one_bad_answer_costs_one_pair_and_a_crash_costs_none(tmp_path, monkeypatch, capsys):
+    source, destination = tmp_path / "raw.json", tmp_path / "labeled.jsonl"
+    source.write_text(json.dumps([record(i) for i in range(3)]), encoding="utf-8")
+    command = ["--model", "selected/base", "--input", str(source), "--output", str(destination), "--batch-size", "1"]
+
+    def answer(requests):
+        if requests[0] == record(2)["chosen_input"] and crash:
+            raise RuntimeError("out of memory")
+        return [None if request == record(1)["rejected_input"] else f"{request}<eos>" for request in requests]
+
+    monkeypatch.setattr(labels, "TransformersLabelGenerator", lambda args: answer)
+    crash, partial = True, tmp_path / "labeled.jsonl.partial"
+    with pytest.raises(RuntimeError):
+        labels.main(command)
+    assert not destination.exists() and [row["id"] for row in labels.load_records(partial.rename(tmp_path / "kept.jsonl"))] == ["row-0"]
+    crash = False
+    assert labels.main(command) == 0 and not partial.exists()
+    assert [row["id"] for row in labels.load_records(destination)] == ["row-0", "row-2"]
+    assert "--expected-records 2" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("multimodal", [False, True])

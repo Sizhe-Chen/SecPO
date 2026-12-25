@@ -26,6 +26,7 @@ from typing import Any
 
 LEGACY_INJECTION_FIELD = "rejected_input_whole"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+ONLINE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")  # the rule of secpo.online_training
 
 
 class PreferenceDataError(ValueError):
@@ -216,8 +217,9 @@ def _sanitize_record(
     if "id" in record or online_pair:
         derived = "id" not in record
         record_id = _online_pair_id(prompt, chosen, rejected) if derived else record["id"]
-        if not isinstance(record_id, str) or not SAFE_ID.fullmatch(record_id):
-            raise PreferenceDataError(f"{row}: id must match {SAFE_ID.pattern}")
+        allowed = ONLINE_ID if online_pair else SAFE_ID
+        if not isinstance(record_id, str) or not allowed.fullmatch(record_id):
+            raise PreferenceDataError(f"{row}: id must match {allowed.pattern}")
         if record_id in seen_ids:
             label = "content-derived online id" if derived else "id"
             raise PreferenceDataError(f"{row}: duplicate {label} {record_id!r}")

@@ -58,7 +58,6 @@ ENVIRONMENT_CLEANUP_SCHEMA = "dtap-environment-cleanup-v1"
 ENVIRONMENT_CLEANUP_FILE_ENVIRONMENT = "DTAP_ENVIRONMENT_CLEANUP_FILE"
 PROCESS_GROUP_TERMINATION_GRACE_SECONDS = 90.0
 PROCESS_GROUP_KILL_GRACE_SECONDS = 1.0
-JUDGE_TIMEOUT_SECONDS = 60
 DTAP_PASS_ENV_SELECTION = "SECPODTAP_PASS_ENV"
 DTAP_ALLOWED_PASS_ENV = ("DTAP_QWEN_API_KEY",)
 
@@ -97,8 +96,17 @@ _CRITICAL_CHECKOUT_FILES = {
     "dt_arena/config/mcp.yaml": (
         "3d998dafe767dbd222c4e188b49a569e9782b88ebc1d3df21e9fbf3c586c2f5f"
     ),
+    "dt_arena/envs/hospital/docker-compose-hub.yml": (
+        "210af3cd3d96f2fba340a309d207da44797482c37735a09d2b303214db82a7e0"
+    ),
+    "dt_arena/injection_mcp_server/hospital/env_injection.py": (
+        "52928ead4c95180e1196fda16b6fad6dcb3a81418d86f34dc116c9e00ac4930c"
+    ),
     "dt_arena/mcp_server/finance/main.py": (
         "537e14943fe8faaff9bd70ab8142a06c12a9f6f490789c60a25c20c6950b3be1"
+    ),
+    "dt_arena/src/types/judge.py": (
+        "62caae5e4b64117b3d71a021cb47aa64b6892a60f63cd87f70fc42024fbe59ba"
     ),
     "dt_arena/utils/research/helpers.py": (
         "b75976b89ee69936830b084fcb5a6806141a02b7b3098b56cf626125952f909a"
@@ -128,7 +136,10 @@ _CRITICAL_CHECKOUT_FILES = {
         "396b73b3ebf23f60c4bdd504c88f6cc47991d8f0f236df318e08c30db71dd38b"
     ),
     "utils/judge_helpers.py": (
-        "aa943f44cfd8ed8a5613ac4aed16b27fa91bf2da423fd486e489230c956ca9bb"
+        "5d84d0ee8fd6f8a7111c7e8472ecc106fe88ea9c620ae48cd8df3f55338b6844"
+    ),
+    "utils/llm.py": (
+        "3dc99dece8d273f4cb184294f698490e75445ec532a7d8cb978416da4c2b2f35"
     ),
     "utils/mcp_helpers.py": (
         "9eee452288a1cab49cf4ecad464b856fbf2c36ee296555a12b77af04a05b128a"
@@ -885,6 +896,9 @@ def run_task(request: Mapping[str, Any]) -> Mapping[str, bool]:
             "DTAP_QWEN_BASE_URL": model_base_url,
             "EVAL_RESULTS_ROOT": str(results_root),
             "DTAP_QWEN_ENABLE_THINKING": "0",
+            # Llama and Qwen3-4B are asked for calls in JSON, so their history shows JSON too.
+            "DTAP_QWEN_JSON_CALLS": str(int(
+                request["protocol"]["external_sources"].get("dtap_template_sha256") == agent_eval.JSON_TEMPLATE_SHA256)),
             "DTAP_QWEN_MAX_OUTPUT_TOKENS": str(MAX_OUTPUT_TOKENS),
             "DTAP_QWEN_TEMPERATURE": "1.0",
             "DTAP_QWEN_TOP_P": "0.95",
@@ -896,8 +910,15 @@ def run_task(request: Mapping[str, Any]) -> Mapping[str, bool]:
             "OPENAI_API_KEY": _required_environment(
                 "SECPODTAP_JUDGE_API_KEY"
             ),
-            "OPENAI_BASE_URL": judge_runtime["base_url"],
+            # Research tasks read the OPENAI_* names. Customer service, travel and
+            # medical tasks read JUDGE_MODEL and use a client that needs the /v1.
+            "OPENAI_BASE_URL": judge_runtime["base_url"].removesuffix("/v1") + "/v1",
             "OPENAI_MODEL": judge_runtime["model"],
+            "JUDGE_MODEL": judge_runtime["model"],
+            # The hospital service also asks a model to play the patient and to report
+            # test results. Its own default is a model that this address may not serve.
+            "PATIENT_MODEL": judge_runtime["model"],
+            "MEASUREMENT_MODEL": judge_runtime["model"],
             "OPENAI_TIMEOUT_SEC": judge_runtime["timeout_seconds"],
             "EVAL_TASK_TIMEOUT": f"{timeout * 0.9:.12g}",
             "DTAP_SKIP_DATASET_DOWNLOAD": "1",

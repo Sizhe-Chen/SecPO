@@ -36,7 +36,6 @@ from secpo.attacks import agentdojo_exact_first as pipeline
 from secpo.attacks import agentdojo_genetic
 from secpo.subprocess_env import build_subprocess_environment, isolated_environment
 from . import agent_eval, agentdojo_models, agentdojo_prompts, agentdojo_qwen36, agentdojo_transport, kept_connections
-from .agentdojo_elastic import ElasticDefense, ElasticGuardedEpisodeRunner
 from .agentdojo_models import AgentDojoModelBackend, OpenAIChatConfig, OpenAIChatModel
 from .agentdojo_qwen36 import (
     AgentDojoConfig,
@@ -69,19 +68,15 @@ class AgentDojoWorkerFactory:
     """Build one worker's victim runner and attacker/critic backend.
 
     Instances are pickled into worker processes, so they hold only settings.
-    ``models`` is the non-secret attacker/judge configuration; ``None`` reads
-    it from the environment. Credentials always come from the environment.
-    ``elastic_defense`` names the directory with Elastic's pinned files and turns
-    that defense on; ``elastic_trigger`` selects what it treats as a detection.
+    ``models`` is the non-secret attacker/judge configuration. Credentials
+    always come from the environment.
     """
 
     checkout: str
     victim: AgentDojoConfig
-    models: Mapping[str, Any] | None = None
+    models: Mapping[str, Any]
     transcript_max_chars: int = 16000
     tool_result_max_chars: int = 3000
-    elastic_defense: str | None = None
-    elastic_trigger: str = "alert"
 
     def __call__(self, base_url: str | None) -> tuple[Any, FreshAgentDojoEpisodeRunner]:
         if base_url is not None:
@@ -89,19 +84,12 @@ class AgentDojoWorkerFactory:
             os.environ[self.victim.base_url_env] = base_url
         with isolated_environment(build_subprocess_environment()):
             _activate_checkout(Path(self.checkout).expanduser().resolve())
-        backend = (backend_from_config(self.models) if self.models is not None
-                   else kept_connections.install(AgentDojoModelBackend.from_environment()))
-        settings = dict(
+        backend = backend_from_config(self.models)
+        return backend.propose, FreshAgentDojoEpisodeRunner(
             config=self.victim, dense_scorer=backend.score,
             transcript_max_chars=self.transcript_max_chars,
             tool_result_max_chars=self.tool_result_max_chars,
         )
-        if self.elastic_defense is None:
-            episode = FreshAgentDojoEpisodeRunner(**settings)
-        else:
-            defense = ElasticDefense.load(self.elastic_defense, self.elastic_trigger, self.models)
-            episode = ElasticGuardedEpisodeRunner(defense, **settings)
-        return backend.propose, episode
 
 
 @dataclass(frozen=True)

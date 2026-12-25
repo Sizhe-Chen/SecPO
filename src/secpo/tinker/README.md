@@ -17,8 +17,9 @@ comparison, keep the data, seed, schedule and batch size identical. The local
 
 ## Run a preflight
 
-Use Python 3.12 in the [shared experiment environment](../../../requirements/README.md)
-and run commands from the repository root. All [five registered models](../README.md#prepare-pairs-for-another-model)
+Use Python 3.12 and `uv pip install -e '.[qwen4,tinker]'`, which needs no GPU, or the
+[shared experiment environment](../../../requirements/README.md).
+Run commands from the repository root. All [five registered models](../README.md#prepare-pairs-for-another-model)
 support local preflight. As of December 18, 2026, [Tinker's model catalog](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/)
 lists **Qwen3.8-27B** and **Qwen4-35B-A3B** for hosted training. It lists
 Qwen3-4B-Instruct-2507, Llama-3.1-8B-Instruct and Qwen3.6-27B as retired.
@@ -108,7 +109,7 @@ secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
 ```
 
 The recipe uses 64 preference pairs per optimizer update, rank 64, beta 0.1
-and a peak learning rate of 0.00008. Tinker's LoRA settings differ from local
+and a peak learning rate of 0.00006. Tinker's LoRA settings differ from local
 PEFT alpha and dropout. Tune the learning rate independently. The runner
 shuffles each epoch with `seed + epoch` and takes a frozen sampling snapshot
 before the first optimization step.
@@ -174,6 +175,16 @@ reuse a folder with existing artifacts. It does not resume a prior state.
 Set `save_every` for intermediate states and `checkpoint_ttl_seconds` to request
 a retention period. A one-step check can have a zero learning rate during
 warmup, so use it to verify the service connection and output files.
+
+**To evaluate the trained model**, merge the adapter into the base model. Tinker
+names the adapter's tensors in its own way, which the
+[local merge command](../README.md#merge-a-local-adapter) does not read. Use
+[Tinker's cookbook](https://github.com/thinking-machines-lab/tinker-cookbook)
+instead: `weights.download` fetches the sampler path, and `weights.build_hf_model`
+writes the merged model. The version that we used (commit `024e8db`) had no
+support for Qwen4, so we merged ours with a script of our own on top of its
+functions. Then put the input-role `chat_template.jinja` into the merged folder,
+as after a local merge.
 
 To check the local pipeline and offline clients, run
 `python -m pytest -q tests/test_tinker_training.py tests/test_training_refactor.py`
