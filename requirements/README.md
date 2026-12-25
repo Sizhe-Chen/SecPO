@@ -54,7 +54,9 @@ same sampler throughout comparisons. This switch only affects sampling.
 
 The [research checkout](../docs/RELEASE_SCOPE.md#research-source-and-public-export)
 also contains `gcg_agentdojo/README.md`. Use the shared interpreter and
-the clean AgentDojo checkout for that module.
+the clean AgentDojo checkout for that module. `moe_security/README.md` uses
+the shared environment too. In `agentdojo_defenses/README.md`, every adapter
+with extra dependencies gets an environment of its own.
 
 ## The one additional trainer environment
 

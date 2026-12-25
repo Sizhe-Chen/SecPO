@@ -131,8 +131,10 @@ See `REFERENCE_UTILITY.md` for hashes and commands.
 | DTap utility/security | No | Yes, through the pinned external benchmark and released backend |
 
 The research repository contains `gcg_agentdojo/` for white-box AgentDojo
-evaluation at ASR@200. The [filtered public export](RELEASE_SCOPE.md#research-source-and-public-export)
-omits that directory. Per-sample results and logs remain private.
+evaluation at ASR@200, and `agentdojo_defenses/` for the utility of 30 other
+defenses and the Genetic search against them. The
+[filtered public export](RELEASE_SCOPE.md#research-source-and-public-export)
+omits both directories. Per-sample results and logs remain private.
 
 This matrix describes scope, not a claim that external benchmarks or model
 backends are bundled. AgentDojo, AgentDyn, and DTap remain externally

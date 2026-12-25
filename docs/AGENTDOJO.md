@@ -288,3 +288,22 @@ classifier alone. Its own threshold is much lower (0.412), and no LLM is called.
   `--resume` rejects changing them. Each candidate's `elastic_defense` metadata
   records whether the agent was stopped, the highest score of each detector, and
   the reviewer's replies.
+
+### The 30 ported defenses
+
+The [research checkout](RELEASE_SCOPE.md#research-source-and-public-export) has 30
+system-level defenses in `agentdojo_defenses/`. Add `--defense ID` to the search
+command to put one of them around the victim, and run it in that defense's own
+environment. `agentdojo_defenses/ATTACKS.md` has the full commands, with the Qwen4
+victim that the ports are set up for, and says how to read the results.
+
+- `--attack` sets what the attacker knows. `generic`, the default, is the released
+  attack, which is not told about the defense. `feedback` adds what the defense
+  recorded about each try. `defense-aware` also adds a text about this defense,
+  which 17 of the 30 have. The search and its budget stay the same.
+- `--defense-route ROLE=URL` is the address of a model that the defense needs
+  besides the victim. Repeat it for every such model.
+- `--defense-comparison`, `--defense-library` and `--defense-state` give the
+  defense the settings, policies and saved state of its utility run.
+- The defense, its options and the attack are part of the run identity, so
+  `--resume` rejects changing them.

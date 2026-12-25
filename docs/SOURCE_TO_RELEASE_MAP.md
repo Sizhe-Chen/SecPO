@@ -67,8 +67,10 @@ Configuration files mirror the command that consumes them, for example
   weights, environments, caches, and out-of-scope attack implementations have
   no released path.
 - The research repository contains the white-box AgentDojo implementation
-  and configuration in `gcg_agentdojo/`. The filtered public export excludes
-  that directory, individual results and logs.
+  and configuration in `gcg_agentdojo/`, 30 ported AgentDojo defenses with
+  attacks on them in `agentdojo_defenses/`, and the training of security
+  experts for MoE models in `moe_security/`. The filtered public export
+  excludes these directories, individual results and logs.
 
 The deny-first rules in `release_manifest.json` enforce these boundaries even
 if the future `maintainer_source_backup` profile is expanded.

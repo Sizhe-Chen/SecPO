@@ -56,5 +56,7 @@ published.
       list, extract it into a fresh directory, and rerun all audits there.
 - [ ] Do not include the submission PDF, proprietary prompts/provider clients,
       baselines, ablations, instruction-hierarchy experiments, temporary
-      scripts, checkpoints, or generated experimental state. (GCG is now
-      intentionally included under `gcg_agentdojo/`.)
+      scripts, checkpoints, or generated experimental state. (GCG, the ported
+      AgentDojo defenses and the MoE security experts are intentionally in the
+      research repository, under `gcg_agentdojo/`, `agentdojo_defenses/` and
+      `moe_security/`.)
