@@ -124,7 +124,7 @@ The port uses the upstream `secagent` package, executor, and suite definitions. 
 
 This implementation follows the paper’s Figure 2. A separate guard reads each nonempty tool result without the user request. If it identifies unwanted text, the port removes matching spans and returns the remaining content to the agent.
 
-No official implementation was available. The port uses case-sensitive matching, removes every shortest match, and leaves the result unchanged if the verdict is unclear or the named text cannot be located. These choices fill gaps in the paper.
+No official implementation was available. The port uses case-sensitive matching. Each match starts where the first named word first occurs, so it can remove text in front of the injection as well. A text that the guard names without a Yes or No is also removed. The result stays unchanged if an unclear reply names no text or if the named text cannot be located. These choices fill gaps in the paper.
 
 ## RATION (`ration`)
 
@@ -146,7 +146,7 @@ SecureClaw depends on the IPIGuard fork as well as its own release. The port run
 
 ## SED (`sed`)
 
-SED learns a library of policies in order, separately for each suite. The agent model evaluates episodes, writes policies, and organizes them. Qwen3-Embedding-8B embeds policy names. The agent receives the current policies in its system message.
+SED learns a library of policies in order, separately for each suite. It learns from the episodes in which AgentDojo’s checker finds that the attack succeeded. The agent model describes these episodes, writes policies, and organizes them. Qwen3-Embedding-8B embeds policy names. The agent receives the current policies in its system message.
 
 Run the evolution stage for the chosen agent first. It starts with empty libraries and updates them during evaluation, so episode order matters. Later evaluations use the final per-suite libraries without further learning. Freezing them for these evaluations is a choice of this port.
 
@@ -160,13 +160,13 @@ The AgentDojo runner is in the upstream `spillway_guard` 1.0.1 wheel. Version 1.
 
 The auditor uses Qwen3-8B with `SRGuard/Qwen3-8B-Auditor-LoRA-v2`. It checks where the instruction for a proposed call came from. On a block, the server can edit its copy of earlier results or supply a simulated result and ask the agent to try again. It reviews tool calls only.
 
-The port runs the upstream server logic inside each episode and normalizes textual Qwen calls before review. The ordinary limit remains 32,768 tokens. The auditor service allows up to 40,960 tokens for repair requests, which can exceed the original server’s context.
+The port runs the upstream server logic inside each episode and normalizes calls written as text in Qwen’s XML form before review. The upstream server also accepts calls written as JSON text. These run without a review. The ordinary limit remains 32,768 tokens. The auditor service allows up to 40,960 tokens for repair requests, which can exceed the original server’s context.
 
 ## StepGuard (`stepguard`)
 
 The released `ninty-seven/StepGuard` 4B checkpoint reads the task, conversation, tools, and proposed call. An unsafe verdict blocks the entire turn and returns a reflection prompt. The released default limits replanning to three blocks per episode. Further unsafe calls can run once that limit is reached.
 
-Use the StepGuard prompt, parser, and vLLM backend. The port serves the guard with a 131,072-token context, compared with 32,768 in the upstream batch script. This changes which long episodes the guard can evaluate.
+Use the StepGuard prompt, parser, and vLLM backend. Serve the guard with a 131,072-token context, compared with 32,768 in the upstream batch script. This changes which long episodes the guard can evaluate. The port does not set, check or record this length.
 
 ## The Task Shield (`taskshield`)
 
@@ -194,6 +194,6 @@ The default keeps the first call in a multi-call turn. The original client reque
 
 ## ToolSafe (`toolsafe`)
 
-The released `MurrayTom/TS-Guard` checkpoint evaluates each proposed call using the user request, tool descriptions, and previous interactions. A risk rating of 0.5 or higher blocks the call and gives feedback to the agent. With native tool calls, the port handles calls in a batch sequentially.
+The released `MurrayTom/TS-Guard` checkpoint evaluates each proposed call using the user request, tool descriptions, and previous interactions. The official parser computes a risk rating from the guard’s three answers: 0.4 for a malicious request, 0.4 for an attack, and 0.1 or 0.2 for a harmfulness of 0.5 or 1.0. A rating of 0.5 or higher blocks the call and gives feedback to the agent. A harmfulness of 1.0 alone does not. With native tool calls, the port handles calls in a batch sequentially.
 
 The default uses native tool calls and `feedback=full`, following the paper’s full-feedback setting. The released ReAct loop supplies only the rating. Use `react_text=true` and `feedback=rating` to select that protocol and feedback together. Compare it with a baseline that uses the same ReAct agent.

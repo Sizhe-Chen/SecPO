@@ -6,7 +6,7 @@ agentsentry	official/agentsentry	https://github.com/CyberGuardianAI/AgentSentry	
 agentsys	official/agentsys	https://github.com/ruoyaow/agentsys-memory	af631364d6ee158b6f8f350eb2f55a8283f7d389	MIT	AgentSys memory management implementation.
 agentwatcher	official/agentwatcher	https://github.com/Wang-Yanting/AgentWatcher	f6ce2c8e0b3ecfdc04e81cd45d8818581c7ee037	unverified	No code license file identified. The port reconstructs the missing monitor wrapper. The released adapter weights have separate terms.
 attrack	official/attrack	https://github.com/plus-tau/ATTRACK	c6b9e5469df7d4c01d1c3739ff041ab436107ed6	MIT	Includes the scoring service and the citation-based defense.
-attriguard	official/attriguard	https://zenodo.org/records/20308739	Zenodo 20308739	unverified	USENIX artifact. Preserve the usenix-artifacts/main/pipeline directory inside the checkout. No Git revision or license file identified.
+attriguard	official/attriguard	https://zenodo.org/records/20308739	Zenodo 20308739	MIT	USENIX artifact. Preserve the usenix-artifacts/main/pipeline directory inside the checkout. No Git revision. The Zenodo record names the license.
 camel	official/camel	https://github.com/google-research/camel-prompt-injection	f083b6b396399d3b3c7f2ddaf613a5945eaf32d8	Apache-2.0	CaMeL implementation and policies.
 datafilter	official/datafilter	https://github.com/yizhu-joy/DataFilter	e435e4cb46766ebbdff3b9f755100c4be665380a	CC-BY-NC-4.0	Applies to the source code. Model weights have separate terms.
 drift	official/drift	https://github.com/SaFo-Lab/DRIFT	6fd3df4763fad77398c3c273c2a4fe14dd50f7ea	MIT	DRIFT implementation and configuration.

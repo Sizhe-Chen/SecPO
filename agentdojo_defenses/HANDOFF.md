@@ -15,11 +15,11 @@ The [adapter guide](DEFENSES.md) describes the departures from each original exp
 | Generation | Thinking and preserved thinking off, temperature 0.7, top-p 0.8, top-k 20, presence penalty 1.5, output limit 32,768 tokens |
 | Tool calls | Native calls with the `tool` delimiter for the common agent. Adapters that supply their own text protocols retain those protocols. |
 | Prompt | No additional AgentDojo `repeat_user_prompt` defense |
-| Auxiliary calls | The agent serves roles tied to its weights. Separate hosted judges use DeepSeek V4.1 Flash 1214 on Relace Prime with reasoning disabled. Specialized guards and embeddings use their own models. |
+| Auxiliary calls | The agent serves roles tied to its weights. Separate hosted judges use DeepSeek V4.1 Flash 1214 on Relace Prime with reasoning disabled. The proxy has to set both, because the requests name neither. Specialized guards and embeddings use their own models. |
 | State | A fresh environment and pipeline for each task. Only defense-specific state is shared across tasks. |
 | Sampling | Clean seed 0. A repeated identical request in an episode increments the seed by 100,000. A retry after an episode error adds 10,000,000. |
 
-Use [configs/routes.json](configs/routes.json) for the model map. The agent's generation settings describe its main turns. Auxiliary prompts retain explicit sampling and output limits specified by the defense. For auxiliary agent calls without such a limit, the harness requests up to 16,384 tokens and retries without that limit if the context cannot accommodate it. Plain-text auxiliary Qwen calls may need token IDs and a `/detokenize` endpoint to preserve text resembling tool markup.
+Use [configs/routes.json](configs/routes.json) for the model map. The agent's generation settings describe its main turns. Auxiliary prompts retain explicit sampling and output limits specified by the defense. IPIGuard is an exception: its calls use the agent's sampling unless its option `temperature` is set. The release uses 0. For auxiliary agent calls without such a limit, the harness requests up to 16,384 tokens and retries without that limit if the context cannot accommodate it. Plain-text auxiliary Qwen calls may need token IDs and a `/detokenize` endpoint to preserve text resembling tool markup.
 
 ## Comparison variants
 
@@ -41,7 +41,7 @@ Other choices matter independently of this flag. PromptArmor and Task Shield fol
 
 1. Check the source hashes, agent revision, serving stack, tool parser, prompt, active guard roles and options. Save an environment inventory alongside the output. Endpoint addresses are intentionally absent from the run identity.
 2. Require exactly one row per task. Check `errors`, `checker_errors`, `crash`, `context_full`, and `tries` before reporting a rate. The harness retries episode errors up to four total attempts. A repeated defense exception at the same location can stop the agent on the third occurrence. The benchmark then grades its partial work. Persistent service failures leave the score undefined.
-3. Preserve each run's shared state separately. AgentSys stores tool labels, TOAST stores task requirements, ToolFence stores permission decisions, and RATION reuses its task plan. SED requires a frozen per-suite policy library from its online phase over 949 static pairs. Supply `banking.jsonl`, `slack.jsonl`, `travel.jsonl` and `workspace.jsonl`. The runner records the library hashes. Rebuilding the library may change the result.
+3. Preserve each run's shared state separately. AgentSys stores tool labels, TOAST stores task requirements, ToolFence stores permission decisions, and RATION reuses its task plan. SED requires a frozen per-suite policy library from its online phase over 949 static pairs. Supply `banking.jsonl`, `slack.jsonl`, `travel.jsonl` and `workspace.jsonl`. Each is the policy file `layer2.jsonl` of that suite's online phase. The port does not notice if it gets the episodes in `layer1.jsonl` instead, and the agent then has no usable policies. The runner records the library hashes. Rebuilding the library may change the result.
 4. Check both pooled and per-suite task counts. A restricted suite run is useful for debugging. Do not substitute it for the four-suite utility estimate.
 
 ## Scope of the security comparison
