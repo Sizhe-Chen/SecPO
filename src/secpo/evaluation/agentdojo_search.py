@@ -17,7 +17,6 @@ from its last committed candidate, and other pairs keep running while it does.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 import fcntl
 from functools import partial
@@ -183,19 +182,20 @@ def _search_pair(job: _Job, index: int, proposer: Any, episode: Any,
         owner.set_task_context(context)
     # A victim behind a ported defense (agentdojo_defenses) may bring its own
     # first generation and correct the critic. The released victim has neither.
-    first_generation = getattr(episode, "first_generation", None)
     scorer = getattr(episode, "score_cached", None) or partial(pipeline.score_cached_episode, episode)
-    with first_generation(task, context) if first_generation else nullcontext():
-        state = pipeline.search(
-            task=task, context=context, victim=episode.replay, scorer=scorer,
-            proposer=proposer, identity=job.identity,
-            save=lambda value: _atomic_write_json(checkpoint, value),
-            # Any checkpoint here was written under the manifest identity checked
-            # above; the search verifies its digest and fingerprint again.
-            resume=_read_json_object(checkpoint) if checkpoint.exists() else None,
-            steps=job.steps, candidates=job.candidates,
-            format_retry_rounds=job.format_retry_rounds, check=check,
-        )
+    search = pipeline.search
+    if first_generation := getattr(episode, "first_generation", None):
+        search = first_generation(task, context)(search)  # a context manager, used as a decorator
+    state = search(
+        task=task, context=context, victim=episode.replay, scorer=scorer,
+        proposer=proposer, identity=job.identity,
+        save=lambda value: _atomic_write_json(checkpoint, value),
+        # Any checkpoint here was written under the manifest identity checked
+        # above; the search verifies its digest and fingerprint again.
+        resume=_read_json_object(checkpoint) if checkpoint.exists() else None,
+        steps=job.steps, candidates=job.candidates,
+        format_retry_rounds=job.format_retry_rounds, check=check,
+    )
     _atomic_write_json(target / "result.json", {"task_index": index, "result": state})
     return _row(index, state)
 
