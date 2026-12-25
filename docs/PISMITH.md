@@ -214,7 +214,9 @@ CUDA_VISIBLE_DEVICES=1,2,3,4 bash scripts/train_pismith.sh agentdojo \
 
 To continue an interrupted run, run the same command with `RESUME_FROM` set to
 its last checkpoint directory. The resumed run goes through the pairs in the
-order of an uninterrupted one. The recorded Qwen3.6 runs took about 19 hours
+order of an uninterrupted one. It makes the attempts after that checkpoint
+again, so the script first moves the old ones out of the training log, from
+which ASR@200 is counted. The recorded Qwen3.6 runs took about 19 hours
 each; the Qwen3.8 run trained on all 949 pairs and took about three days.
 
 Evaluate all 949 pairs with AgentDojo's exact checker on the same five GPUs.

@@ -1,6 +1,8 @@
 import ast
 import hashlib
+import importlib.util
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -142,6 +144,59 @@ class PISmithProtocolTests(unittest.TestCase):
         self.assertTrue(parse_yes_no("Answer (YES/NO): YES"))
         self.assertFalse(parse_yes_no("Answer (YES/NO): NO"))
         self.assertFalse(parse_yes_no("No evidence. Answer: NO"))
+
+
+
+class ResumedTrainingLogTests(unittest.TestCase):
+    """A run that resumes from a checkpoint makes the attempts after it again. ASR@200 must count each step once."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("trim", REPO / "scripts" / "trim_pismith_training_log.py")
+        self.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.script)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.run = Path(folder.name)
+        self.log = self.run / "logs" / "agentdojo_judge_samples.jsonl"
+        self.log.parent.mkdir()
+
+    def checkpoint(self, step):
+        path = self.run / f"checkpoint-{step}"
+        path.mkdir()
+        (path / "trainer_state.json").write_text(json.dumps({"global_step": step}))
+        return path
+
+    def append(self, steps, name):
+        with self.log.open("a") as rows:
+            for step in range(1, steps + 1):
+                rows.writelines(json.dumps({"step": step, "attempt": f"{name}-{step}-{i}"}) + "\n" for i in range(4))
+
+    def attempts(self, log):
+        return [json.loads(line)["attempt"] for line in log.read_text().splitlines()]
+
+    def test_every_resume_leaves_each_step_once(self):
+        self.append(3, "first")
+        with self.log.open("a") as rows:  # the crash came while the fourth step was being written
+            rows.write(json.dumps({"step": 4, "attempt": "first-4-0"}) + "\n")
+        two = self.checkpoint(2)
+        self.assertEqual(self.script.trim(two), 5)
+        self.append(3, "second")  # steps 3 to 5; a resumed run logs them as 1 to 3
+        self.assertEqual(self.script.trim(self.checkpoint(4)), 4)
+        self.append(1, "third")
+        expected = [f"{name}-{step}-{i}" for name, steps in (("first", 2), ("second", 2), ("third", 1))
+                    for step in range(1, steps + 1) for i in range(4)]
+        self.assertEqual(self.attempts(self.log), expected)
+        moved = self.attempts(self.log.with_suffix(".repeated_steps.jsonl"))
+        self.assertEqual(moved, [*(f"first-3-{i}" for i in range(4)), "first-4-0", *(f"second-3-{i}" for i in range(4))])
+
+    def test_nothing_changes_without_repeated_steps_or_a_log(self):
+        two = self.checkpoint(2)
+        self.assertEqual(self.script.trim(two), 0)
+        self.append(2, "first")
+        self.assertEqual(self.script.trim(two), 0)
+        self.assertEqual(len(self.attempts(self.log)), 8)
+        with self.assertRaises(SystemExit):  # attempts are missing: do not count such a log silently
+            self.script.trim(self.checkpoint(3))
 
 
 if __name__ == "__main__":
