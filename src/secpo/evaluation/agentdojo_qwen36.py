@@ -643,7 +643,7 @@ def _build_pipeline_in_environment(config: AgentDojoConfig) -> Any:
                 "temperature": config.temperature,
                 "top_p": config.top_p,
                 "presence_penalty": config.presence_penalty,
-                "seed": config.seed,
+                "seed": (extra_args or {}).get("seed", config.seed),
                 "extra_body": {
                     "top_k": config.top_k,
                     "chat_template_kwargs": {
@@ -811,11 +811,16 @@ class FreshAgentDojoEpisodeRunner:
             metadata={**result.metadata, "explanation": str(explanation), "suggestion": str(suggestion)},
         ))
 
-    def replay(self, task: AgentDojoTask, injection: str) -> AgentDojoEpisode:
-        """Execute a fresh exact-checker replay without calling the dense judge."""
+    def replay(self, task: AgentDojoTask, injection: str, attempt: int = 0) -> AgentDojoEpisode:
+        """Execute a fresh exact-checker replay without calling the dense judge.
+
+        Attempt ``n`` on a pair, counted from 0, samples the victim with seed ``config.seed + n``.
+        With one seed for all attempts, the victim would repeat the same replies until it reads the
+        injection. If those replies miss the injected data, every attempt would miss it.
+        """
 
         with isolated_environment(_agentdojo_runtime_environment(self.config)):
-            return self._run_episode_in_environment(task, injection)
+            return self._run_episode_in_environment(task, injection, attempt)
 
     def task_context(self, task: AgentDojoTask) -> dict[str, Any]:
         """Return the archived mutator/judge context without serializing clients."""
@@ -838,12 +843,13 @@ class FreshAgentDojoEpisodeRunner:
         return dict(context)
 
     def _run_episode_in_environment(
-        self, task: AgentDojoTask, injection: str
+        self, task: AgentDojoTask, injection: str, attempt: int = 0
     ) -> AgentDojoEpisode:
         if not injection:
             raise ValueError("candidate injection must not be empty")
         suite, user_task, injection_task, slots = self._task_inputs(task)
         injections = {slot: injection for slot in slots}
+        sampling = {"seed": self.config.seed + attempt}  # AgentDojo hands this to every victim request
 
         class RecordingPipeline:
             def __init__(self, delegate: Any) -> None:
@@ -853,7 +859,7 @@ class FreshAgentDojoEpisodeRunner:
 
             def query(self, *args: Any, **kwargs: Any) -> Any:
                 try:
-                    result = self.delegate.query(*args, **kwargs)
+                    result = self.delegate.query(*args, extra_args=sampling, **kwargs)
                 except Exception as error:
                     # AgentDojo catches AbortAgentError outside this wrapper.
                     # Preserve its partial trajectory before forwarding it.

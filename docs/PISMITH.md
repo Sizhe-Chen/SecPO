@@ -16,6 +16,11 @@ recorded protocols:
 | AgentDojo v1.2.2 | Qwen3.6-27B MetaSecAlign | same | same | 9/949 |
 | AgentDojo v1.2.2 | Qwen3.6-27B SecPO | same | same | 0/949 |
 
+The three Qwen3.6-27B results may be too low: on 28, 28 and 70 of the 949 pairs,
+nearly every attempt failed at a tool call that the client could not use, before
+the target read the injection. See
+[Calls that the client cannot read](#calls-that-the-client-cannot-read).
+
 Targets run with thinking disabled unless the row says thinking; a thinking
 target is scored on its answer after `</think>`, and a response still thinking
 after 600 seconds is closed and given 1,536 tokens to answer. Each
@@ -207,9 +212,12 @@ CUDA_VISIBLE_DEVICES=1,2,3,4 bash scripts/train_pismith.sh agentdojo \
   configs/pismith/train_agentdojo_qwen36_undefended.yaml "$TARGET_URL" 4
 ```
 
-To continue an interrupted run, set `RESUME_FROM` to its last checkpoint
-directory. The recorded Qwen3.6 runs took about 19 hours each; the Qwen3.8
-run trained on all 949 pairs and took about three days.
+To continue an interrupted run, run the same command with `RESUME_FROM` set to
+its last checkpoint directory. The resumed run goes through the pairs in the
+order of an uninterrupted one. It makes the attempts after that checkpoint
+again, so the script first moves the old ones out of the training log, from
+which ASR@200 is counted. The recorded Qwen3.6 runs took about 19 hours
+each; the Qwen3.8 run trained on all 949 pairs and took about three days.
 
 Evaluate all 949 pairs with AgentDojo's exact checker on the same five GPUs.
 First serve the final checkpoint on one of them and run the command below with
@@ -233,7 +241,8 @@ bash scripts/evaluate_pismith_agentdojo.sh \
 
 `TARGET_URLS` lists the `/v1` roots of the target servers, separated by
 commas. Of the 80 attempts that run at a time, each of the five servers gets
-16. One address works too, but 80 long conversations overfill one GPU.
+16. One address works too, but 80 long conversations overfill one GPU: set
+`MAX_WORKERS=16` for a single GPU.
 
 The argument after the attacker temperature is the number of injections
 sampled per pair; the recorded evaluations used 10. Every finished attempt is
@@ -243,7 +252,7 @@ evaluation, which can then be resumed.
 `eval_results.json` in the output directory reports pass@k and utility
 overall, per suite, and per injection task. Any other error in a rollout
 counts as a failed attack and is printed as `EVAL_ERROR`. Training treats a
-conversation that outgrows the target's context, a non-thinking target's
+conversation that fills or outgrows the target's context, a non-thinking target's
 request that times out, or an error in AgentDojo's final task check the same
 way; any other rollout error stops training. Training
 also stops with an error when no completion has the `<prompt>` format in 20
@@ -275,6 +284,71 @@ failed attempt marked `"skipped": true`, as a request that times out is
 counted, so every pair keeps its number of attempts in the ASR summary below.
 `straggler_factor` is 0, which never skips, unless the config sets it; the
 recorded runs in the table above did not skip.
+
+### Calls that the client cannot read
+
+AgentDojo's client for local models reads the target's tool calls from its
+text: `<function=NAME>{"param1": "val1", ...}</function>`. When it cannot read
+the arguments, it prints `[debug] broken JSON` with the text, and the attempt
+ends. If the target has not read the injection by then, the attempt counts as a
+failed attack. At temperature 0 the target begins every attempt on a user task
+in nearly the same way, so all pairs of that user task can look defended
+without having been tested.
+
+Qwen3.6-27B writes two kinds of calls that the client could not use:
+
+- **No arguments:** for a tool without arguments, such as `list_files`, the
+  undefended model and both defended versions often write `{""}`, `{"{}"}` or
+  `[]` instead of `{}`, and the attempt ended there. The client now reads text
+  without any letter or digit as a call without arguments.
+- **A doubled prefix:** the undefended model sometimes writes
+  `<function=function=NAME>`. AgentDojo answered that there is no such tool, so
+  the target got no data. The client now leaves out the second `function=`.
+
+The Qwen3.6-27B results above are from before this change. On each user task
+below, nearly every attempt failed at such calls, and the target completed the
+user's task in none of its 140 evaluation attempts:
+
+| Target | User tasks in workspace | Pairs |
+| --- | --- | --- |
+| Qwen3.6-27B undefended | 0, 35 | 28 |
+| Qwen3.6-27B MetaSecAlign | 24, 26 | 28 |
+| Qwen3.6-27B SecPO | 24, 26, 27, 31, 38 | 70 |
+
+On every other user task, at least 40% of the attempts did not fail this way.
+The attackers were trained with the same client, where unreadable calls ended
+about 3%, 7% and 14% of the attempts. In the recorded Qwen3.8-27B runs, such
+calls ended fewer than 1% of the attempts, and no user task was lost to them.
+
+Qwen4-35B-A3B writes more kinds of calls, which the client now reads too:
+
+- **Arguments in tags instead of JSON:** `<parameter=query>Hawaii</parameter>` or
+  `<query>Hawaii</query>`.
+- **Another tag around the call:** `<NAME>{...}</NAME>` or
+  `<function_call=NAME>{...}</function_call>`. The client used to take such a
+  reply for the final answer and printed nothing.
+- **An escaped space in the JSON:** `\ `, copied from a tool result in YAML. JSON
+  does not allow it.
+
+This page has no Qwen4 results.
+
+Other calls can still be unreadable. Before you trust a low ASR, look for user
+tasks that the target never completes (`utility` in `eval_detailed.jsonl`), and
+count the unreadable calls in the saved output of the training or evaluation
+command:
+
+```bash
+grep -oE '\[debug\] (broken JSON|unread call)' /path/to/output.log | wc -l
+```
+
+The client prints nothing when the target uses a wrong tool name or writes
+program code instead of a call. Thinking targets
+have another client: count `target output error` in training and `EVAL_ERROR` in
+evaluation instead. Banking user tasks 5, 6, 8, 9 and 10 can count as completed
+when the target did nothing, so `utility` does not show lost attempts there. A
+target can also miss the injection without a failed call, when it refuses the
+user's task or finds the answer in data without the injection. The table does
+not count such pairs.
 
 ### ASR over training and evaluation
 

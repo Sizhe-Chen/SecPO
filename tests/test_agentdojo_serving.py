@@ -219,3 +219,13 @@ def test_run_stops_the_attack_when_a_replica_exits(tmp_path):
     assert "replica 1 exited" in output
     assert record["signals"] == [signal.SIGINT]
     assert record["gpus_while_stopping"] == ["0", None]
+
+
+def test_stop_ends_an_engine_that_outlives_its_server():
+    engine = ("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+              "print('up', flush=True); time.sleep(120)")
+    server = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {engine!r}]); time.sleep(120)"
+    process = subprocess.Popen([sys.executable, "-c", server], stdout=subprocess.PIPE, start_new_session=True)
+    assert process.stdout.readline() == b"up\n"
+    serve._stop([process])
+    process.communicate(timeout=20)  # the output ends only when the engine, which shares it, is gone

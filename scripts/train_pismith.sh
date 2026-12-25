@@ -40,6 +40,9 @@ case "$BENCHMARK" in
     strip=1
     if grep -Eq '^target_model_id: (qwen3_4b|llama31_8b)-agentdojo$' "$CONFIG"; then strip=0; fi
     export AGENTDOJO_QWEN_STRIP_THINKING="${AGENTDOJO_QWEN_STRIP_THINKING:-$strip}"
+    if [[ -n "${RESUME_FROM:-}" ]]; then
+      "$PYTHON" "$REPO_ROOT/scripts/trim_pismith_training_log.py" "$RESUME_FROM"
+    fi
     ;;
   *) echo "BENCHMARK must be piarena or agentdojo" >&2; exit 2 ;;
 esac

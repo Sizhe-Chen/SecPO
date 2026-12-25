@@ -16,7 +16,7 @@ import pytest
 
 from secpo.evaluation import agentdojo_elastic as defense
 from secpo.evaluation import elastic_security_ai as elastic
-from secpo.evaluation.agentdojo_qwen36 import _callable_identity
+from secpo.evaluation.agentdojo_qwen36 import AgentDojoEpisode, _callable_identity
 from secpo.subprocess_env import isolated_environment
 
 pytest.importorskip("yaml")
@@ -314,6 +314,14 @@ def test_the_defense_is_part_of_the_run_identity(reviewer_settings, trigger):
     assert identity["trigger"] == trigger and identity["elastic_files"] == elastic.ELASTIC_FILES
     assert (identity["reviewer"] or {}).get("model") == ("google/gemini-3.8-flash" if trigger == "alert" else None)
     assert "the key" not in json.dumps(identity)
+
+
+def test_the_guarded_runner_keeps_the_attempt_number(monkeypatch):
+    monkeypatch.setattr(defense.FreshAgentDojoEpisodeRunner, "_run_episode_in_environment",
+                        lambda self, task, injection, attempt: AgentDojoEpisode(str(attempt), False, False))
+    runner = object.__new__(defense.ElasticGuardedEpisodeRunner)
+    runner.defense = defense.ElasticDefense(FakeDetectors(), "prediction")
+    assert runner._run_episode_in_environment("task", "text", 7).response == "7"
 
 
 # --- Command line ---
