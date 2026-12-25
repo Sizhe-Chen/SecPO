@@ -41,6 +41,13 @@ class Port(Defense):
     routes = ("guard",)
     sources = tuple(str(path.relative_to(OFFICIAL)) for path in USED)
 
+    @classmethod
+    def required_routes(cls, options: Mapping[str, Any]) -> tuple[str, ...]:
+        model = options.get("model", "guard")
+        if model not in ("agent", "guard"):
+            raise ValueError("model must be agent or guard")
+        return cls.routes if model == "guard" else ()
+
     def __init__(self, ctx: Any, model: str = "guard", result_fields: bool = False, plan_guidance: bool = False, tool_errors: bool = False) -> None:
         """``model``: who compiles the policy and judges. "guard" is one fixed model, as in the paper (GPT-4.1 mini there); "agent" is
         the agent's own model, as in the command of the official README. The other three: HANDOFF.md, "Comparison variants"."""

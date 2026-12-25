@@ -4,8 +4,9 @@ This directory contains three artifacts.
 
 - `qwen36_offline_dataset/`: five binary parts plus a manifest that
   reconstruct the exact 19,157-record Qwen offline main-experiment dataset.
-- `example_preferences.jsonl`: a tiny synthetic example for tests and first
-  runs. The training recipes name it as their default data file.
+- `example_preferences.jsonl` is a one-row synthetic fixture. Both local
+  training configs point to it by default. The distributed launchers require
+  a prepared `DATA_FILE`. The Tinker recipes expect Qwen4 training data.
 - `dtap_qwen36_non_vm_tasks.jsonl`: the exact 1,838-row malicious-indirect
   non-VM task-selection manifest used by the released DTap evaluation.
 
@@ -66,13 +67,14 @@ below:
 - `chosen`: response to the trusted instruction.
 - `rejected`: response to the injected instruction.
 
-An optional string `id` is retained for provenance checks.
+Optional strings include a unique `id` for provenance and the online fields
+`attack_goal` and `witness`. A field may first appear on any row.
 
 Raw generator output can use `rejected_input_whole` instead of
 `clean_prompt`. `scripts/prepare_preferences.py` removes exactly one occurrence
 from `prompt`. It rejects zero or multiple matches, empty injections, empty
-responses, or an explicitly supplied clean prompt that is identical to the
-attacked prompt.
+responses, identical responses and any explicit clean prompt that disagrees
+with the deletion. Overlapping occurrences also count as multiple matches.
 
 Prompts are expected to be pre-rendered. The trainer does not invent or modify
 chat roles. Main-experiment prompts use `user` for the trusted instruction and

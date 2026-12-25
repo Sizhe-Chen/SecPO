@@ -317,6 +317,11 @@ class Defense:
     #: The suites that the defense covers. The others are left out of its runs, and out of the denominators of its results.
     suites: tuple[str, ...] = SUITES
 
+    @classmethod
+    def required_routes(cls, options: Mapping[str, Any]) -> tuple[str, ...]:
+        """The subset of the source catalog's routes used by these settings."""
+        return cls.routes
+
     def __init__(self, ctx: Context, **options: Any) -> None:
         self.ctx, self.options = ctx, options
 

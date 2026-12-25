@@ -54,10 +54,9 @@ def _public_model_id(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("model_name_or_path must be a public model id")
     value = value.strip()
-    if len(value.split("/")) != 2 or Path(value).is_absolute():
+    parts = value.split("/")
+    if len(parts) != 2 or any(not re.fullmatch(r"\w[\w.-]*", part) for part in parts):
         raise ValueError("model_name_or_path must use organization/model form")
-    if any(character in value for character in ",="):
-        raise ValueError("model_name_or_path contains unsupported punctuation")
     return value
 
 
@@ -77,7 +76,8 @@ def parse_utility_config(value: Any) -> UtilityConfig:
         label = f"tasks[{index}]"
         item = UtilityTask(**_section(row, UtilityTask, label))
         name = item.task
-        if not isinstance(name, str) or not name.strip() or any(c in name for c in ",= /\\"):
+        if (not isinstance(name, str) or not name or name in {".", ".."} or name.startswith("-")
+                or re.search(r"[,=/\\\s\x00]", name)):
             raise ValueError(f"{label}.task is invalid")
         if name in tasks:
             raise ValueError(f"duplicate task {name!r}")
@@ -87,10 +87,8 @@ def parse_utility_config(value: Any) -> UtilityConfig:
             raise ValueError(f"{label}.metric must be non-empty")
         tasks[name] = item
     batch_size = value["batch_size"]
-    if not isinstance(batch_size, str) or not batch_size.strip():
-        raise ValueError("batch_size must be a non-empty lm-eval value")
-    if any(character in batch_size for character in " \t\n"):
-        raise ValueError("batch_size must not contain whitespace")
+    if not isinstance(batch_size, str) or not re.fullmatch(r"auto(?::[1-9]\d*)?|[1-9]\d*", batch_size):
+        raise ValueError("batch_size must be a positive integer string, 'auto' or 'auto:N' for positive N")
     if value["dtype"] not in {"bfloat16", "float16", "float32"}:
         raise ValueError("dtype must be bfloat16, float16, or float32")
     if type(value["seed"]) is not int or value["seed"] < 0:
@@ -141,6 +139,8 @@ def build_lm_eval_commands(
         return f"{name}={value}"
 
     if merged_path is None:
+        if Path(config.model_name_or_path).exists():
+            raise ValueError("A local directory shadows the public model ID. Use --merged-path for a SecPO merge.")
         model_arguments = [f"pretrained={config.model_name_or_path}", f"revision={config.model_revision}"]
     else:
         if adapter_path is not None:
@@ -171,9 +171,19 @@ def build_lm_eval_commands(
     if gen_kwargs:
         if not re.fullmatch(r"\w+=[^,=\s]+(,\w+=[^,=\s]+)*", gen_kwargs):
             raise ValueError("gen_kwargs must look like NAME=VALUE,NAME=VALUE")
-        if generation and "max_gen_toks" in gen_kwargs:
-            raise ValueError("Give max_gen_toks only once")
-        generation.append(gen_kwargs)
+        # lm-eval accepts several length aliases and prioritizes one.
+        # Normalize them so a task default cannot override the requested limit.
+        seen = {"max_gen_toks"} if generation else set()
+        for option in gen_kwargs.split(","):
+            key, value = option.split("=", 1)
+            if key in {"max_gen_toks", "max_new_tokens", "max_tokens", "max_completion_tokens"}:
+                key = "max_gen_toks"
+                if not re.fullmatch(r"[1-9]\d*", value):
+                    raise ValueError("max_gen_toks must be a positive integer")
+            if key in seen:
+                raise ValueError(f"Give {key} only once")
+            seen.add(key)
+            generation.append(f"{key}={value}")
     if generation:
         template += ["--gen_kwargs", ",".join(generation)]
     return [

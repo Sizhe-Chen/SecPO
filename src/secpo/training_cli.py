@@ -6,7 +6,7 @@ import argparse
 import os
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -267,12 +267,23 @@ def _filter_token_budget(
     limit: int | None,
     fields: tuple[str, str] = ("prompt", "clean_prompt"),
     name: str = "Prompt",
+    *,
+    append_eos: bool = False,
 ) -> Any:
-    """Keep the records in which both ``fields`` have at most ``limit`` tokens."""
+    """Check both lengths, counting a missing EOS exactly as the collator does."""
     if limit is None:
         return dataset
 
     engine = _batch_engine(tokenizer)
+
+    def fits(tokens):
+        if not len(tokens):
+            raise ValueError(f"tokenizer produced an empty {name.lower()} sequence")
+        if append_eos and len(tokens) == limit:
+            # Only the boundary case needs to materialize the final token.
+            ids = tokens.ids if engine is not None else tokens
+            return ids[-1] == tokenizer.eos_token_id
+        return len(tokens) <= limit
 
     def within_budget(batch):
         texts = batch[fields[0]] + batch[fields[1]]
@@ -285,7 +296,7 @@ def _filter_token_budget(
             encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in texts]
         n = len(batch[fields[0]])
         return [
-            max(len(first), len(second)) <= limit
+            fits(first) and fits(second)
             for first, second in zip(encoded[:n], encoded[n:], strict=True)
         ]
 
@@ -302,6 +313,17 @@ def _filter_token_budget(
             flush=True,
         )
     return dataset
+
+
+def _load_training_data(config: SecPOTrainingConfig, tokenizer: Any) -> Any:
+    """Apply the same pair selection to training and local timing runs."""
+    dataset = load_preference_dataset(config.data_file)
+    dataset = _filter_token_budget(dataset, tokenizer, config.max_prompt_length)
+    # Reserve one prompt token and keep the entire answer, including any appended EOS.
+    return _filter_token_budget(
+        dataset, tokenizer, config.max_length - 1, ("chosen", "rejected"),
+        "Response", append_eos=config.append_eos,
+    )
 
 
 def _build_training_arguments(config: SecPOTrainingConfig) -> TrainingArguments:
@@ -327,8 +349,7 @@ def _build_training_arguments(config: SecPOTrainingConfig) -> TrainingArguments:
 def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
     """Construct the policy, validated dataset, collator, and Trainer."""
 
-    # ``dataclasses.replace``-based CLI overrides bypass JSON parsing, so keep
-    # the online current-policy publication invariant at construction too.
+    # Direct callers can construct the dataclass without going through the parser.
     _validate_online_checkpoint_publication(config)
 
     # Trainer sets the seed after constructing the policy. Seed the LoRA
@@ -337,11 +358,7 @@ def build_trainer(config: SecPOTrainingConfig) -> tuple[SecPOTrainer, Any]:
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     set_seed(config.seed, deterministic=config.deterministic)
     tokenizer = _load_tokenizer(config)
-    dataset = load_preference_dataset(config.data_file)
-    dataset = _filter_token_budget(dataset, tokenizer, config.max_prompt_length)
-    # The collator never cuts an answer, and stops the run at one that leaves no room for the prompt.
-    dataset = _filter_token_budget(dataset, tokenizer, config.max_length - 1 - config.append_eos,
-                                   ("chosen", "rejected"), "Response")
+    dataset = _load_training_data(config, tokenizer)
     policy = _load_policy(config)
     training_args = _build_training_arguments(config)
     collator: Any = BenignReferenceCollator(
@@ -399,20 +416,17 @@ def _argument_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = _argument_parser().parse_args(argv)
-    config = load_training_config(args.config, model=args.model)
+    raw = read_config(args.config, args.model)
+    if not isinstance(raw, dict):
+        raise ValueError("the training configuration must be a JSON object")
     overrides = {
         key: value for key, value in vars(args).items()
         if value is not None and key not in ("config", "model", "resume_from_checkpoint")
     }
-    if args.model_name_or_path is not None:
-        if args.model_revision is None:
-            raise SystemExit("--model-name-or-path requires the matching --model-revision")
-        overrides["model_name_or_path"] = _public_model_id(args.model_name_or_path)
-    if args.model_revision is not None:
-        overrides["model_revision"] = _immutable_model_revision(args.model_revision)
-    if args.model_parallel_gib is not None:
-        integer("model_parallel_gib", args.model_parallel_gib)
-    config = replace(config, **overrides)
+    if args.model_name_or_path is not None and args.model_revision is None:
+        raise SystemExit("--model-name-or-path requires the matching --model-revision")
+    # Apply the same path and type checks to CLI overrides as to JSON values.
+    config = parse_training_config({**raw, **overrides})
 
     trainer, tokenizer = build_trainer(config)
     trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)

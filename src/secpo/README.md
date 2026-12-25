@@ -38,7 +38,8 @@ DATA_FILE=outputs/data/qwen36_offline_preferences.jsonl.gz \
   bash scripts/train_qwen36_27b_offline.sh
 ```
 
-Expect 19,157 records **before** prompt filtering. The [offline recipe](../../configs/train_qwen36_27b_offline.json)
+Expect 19,157 records **before** prompt filtering and 19,145 after it.
+The [offline recipe](../../configs/train_qwen36_27b_offline.json)
 uses one epoch, beta 0.1, learning rate 0.00012, rank 64, alpha 8, dropout
 0.1 and seed 42. Its effective batch contains 64 pairs, computed from one
 pair per process, eight processes and eight accumulation steps. The final
@@ -73,8 +74,13 @@ Labelled sets that need only `prepare_preferences.py` are public for
 [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
 (18,951 rows, for a `max_length` of 6,144) and
 [Qwen4-35B-A3B](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset)
-(19,089 rows, for a `max_length` of 9,216). Pass the row count as
-`--expected-records`, and set that `max_length` in the recipe.
+(19,089 rows, for a `max_length` of 9,216). Pass the published row count to
+`prepare_preferences.py --expected-records`. Set the matching `max_length` in
+a copy of the generated training recipe. For [Tinker](tinker/README.md#prepare-an-eligible-hosted-model),
+pass the same count to `secpo-train-tinker --expected-records`.
+
+For a new label set, start with all 19,157 raw rows. The generator writes one
+JSON line per usable pair. Check its final count before preparing the file.
 
 ```bash
 MODEL=qwen3_4b
@@ -91,10 +97,11 @@ python scripts/generate_response_labels.py --model "$MODEL" \
   --input "outputs/data/${MODEL}_rendered.jsonl" \
   --output "outputs/data/${MODEL}_labels.jsonl" --batch-size 2
 
+LABELS="outputs/data/${MODEL}_labels.jsonl"
 python scripts/prepare_preferences.py \
-  --input "outputs/data/${MODEL}_labels.jsonl" \
+  --input "$LABELS" \
   --output "outputs/data/${MODEL}_offline_preferences.jsonl.gz" \
-  --expected-records 19157
+  --expected-records "$(wc -l < "$LABELS")"
 ```
 
 1. Rendering preserves the trusted instruction, input text, whitespace and
@@ -104,13 +111,13 @@ python scripts/prepare_preferences.py \
    `rejected_input` (the attacker's request) separately as ordinary user
    messages. A batch of two rows contains four requests. Generation runs
    on local GPUs. It leaves out a pair if an answer reaches the token limit,
-   is empty or equals the other one, and prints how many pairs remain. Use that
-   number for `--expected-records`. Lower `--batch-size` if memory is tight.
-   If the run stops, `OUTPUT.partial` holds the finished pairs. New labels can
-   differ from the archive. An answer can have up to 8,192 tokens. Training
-   leaves out pairs with an answer that does not fit into the recipe's
-   `max_length` (4,608 offline, 2,048 online), so raise that for a model that
-   writes more.
+   is empty or equals the other one, and prints how many pairs remain.
+   Lower `--batch-size` if memory is tight. If the run stops, `OUTPUT.partial`
+   holds the finished pairs. Choose a fresh output name for a new run.
+   New labels can differ from the archive. The generation limit is 8,192
+   tokens. Local training skips pairs whose answers leave no room for a
+   prompt token within `max_length` (4,608 offline, 2,048 online). Tinker
+   preflight stops on such a pair. Increase the limit for longer answers.
 3. Preparation keeps only documented fields. A row needs `prompt`, `chosen`,
    `rejected` and either `clean_prompt` or `rejected_input_whole`. The latter
    must occur exactly once. If both are present they must agree. Optional
@@ -141,9 +148,9 @@ use `--model "$MODEL"` with the original offline recipe to derive the paths at
 runtime. Explicit `--data-file` and `--output-dir` override those defaults.
 For the bundled data, pass `--data-file outputs/data/qwen36_offline_preferences.jsonl.gz`.
 Use `--resume-from-checkpoint /path/to/checkpoint-N` to restore optimizer and
-trainer state from a local checkpoint. The offline recipe saves only at the end.
-For a run that you can resume, set `"save_strategy": "steps"` and
-`"save_steps": 50` in it first.
+trainer state from a local checkpoint. The offline recipe saves at the end
+of each epoch. For checkpoints within an epoch, set `"save_strategy": "steps"`
+and `"save_steps": 50` in the recipe before launching.
 
 ### What if the weights exceed one GPU?
 
@@ -191,8 +198,10 @@ pair if either prompt exceeds 512 tokens. When a prompt and response together
 exceed 4,608 tokens, the [collator](data.py) removes tokens from the **left
 of that prompt**. It preserves the whole response and at least one context
 token. A pair whose response alone takes 4,608 tokens or more is left out, and
-the trainer prints how many pairs remain. Inspect the longest examples to check
-that truncation leaves the task intact.
+the trainer prints how many pairs remain. With `append_eos` enabled, the length
+includes the end token. An answer that ends in that token already needs no
+extra space. Inspect the longest examples to check that truncation leaves the
+task intact.
 
 The fast tokenizers for all five profiles encode the two prompts and both
 answers in one batch. The collator uses true lengths to construct attention

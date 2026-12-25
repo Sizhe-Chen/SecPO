@@ -31,7 +31,19 @@ before allocating devices. Limit concurrency to fit the service quota.
 the SEP attacks and SEP Utility read.
 
 Use [runtime measurements](../docs/timing/README.md) to compare two
-checkouts with `measure_runtime.py`. Before publishing, maintainers
-run `validate_release_manifest.py` and `audit_public_release.sh` on a fresh clone.
-The first checks that `release_manifest.json` lists every file, and both look for
-keys, private paths and outputs.
+checkouts with `measure_runtime.py`.
+
+## Check a release
+
+Run these checks at the root of a fresh checkout, before creating a virtual
+environment or any output directories inside it. Use Python 3 and install
+[ripgrep](https://github.com/BurntSushi/ripgrep) for the shell audit.
+
+```bash
+python3 scripts/validate_release_manifest.py
+bash scripts/audit_public_release.sh
+```
+
+The first command checks the files against `release_manifest.json`. The
+second reruns that check, verifies the bundled dataset and looks for
+generated files, credentials and private paths.

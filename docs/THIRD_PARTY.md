@@ -92,9 +92,6 @@ vocabulary. The search script is not part of this release.
   role for untrusted text. `qwen4_agent_input_role.jinja` uses the tool-call
   format of [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B). All three
   models are under Apache-2.0, Copyright 2026 Alibaba Cloud.
-- `moe_security/templates/ling3_agent_input_role.jinja` is adapted from the chat
-  template of [Ling-3.0-tiny](https://huggingface.co/inclusionAI/Ling-3.0-tiny)
-  by inclusionAI, which is under the MIT License according to its model card.
 - The PAIR attacker prompts in
   `src/secpo/backends/llama31_current_policy_pair.py` are adapted from
   [JailbreakingLLMs](https://github.com/patrickrchao/JailbreakingLLMs), MIT

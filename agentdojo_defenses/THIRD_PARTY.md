@@ -38,7 +38,7 @@ cd ../..
 python -m pytest -q -p no:cacheprovider tests/test_elastic.py
 ```
 
-With the files in place, the tests also compare the port with the scores in Elastic's documentation.
+With the files in place, the tests also compare the port with the scores in Elastic's documentation. The [clean utility example](README.md#elastic-security-ai) covers both trigger settings.
 
 `defenses/elastic/elastic_security_ai.py` is a modified version of the scripts in these files, translated to Python. That one file stays under the [Elastic License 2.0](defenses/elastic/LICENSE.txt). The Apache-2.0 license of this repository does not cover it.
 
@@ -54,7 +54,7 @@ Use the model IDs and recorded revisions in `configs/routes.json`. For gated wei
 
 | Role | Inputs or service |
 | --- | --- |
-| `guard`, `embedding` | An OpenAI-compatible proxy with the hosted models in the route map, such as [gateway.py](gateway.py). The Task Shield adapter declares a guard route for its optional separate verifier even though the default uses the agent. |
+| `guard`, `embedding` | An OpenAI-compatible proxy with the hosted models in the route map, such as [gateway.py](gateway.py). For clean utility, Task Shield uses the agent unless you specify `--option shield=guard`. |
 | `datafilter`, `stepguard`, `ts_guard` | Serve the corresponding released checkpoints. DataFilter needs raw completions. |
 | `agentwatcher`, `srguard` | Serve the specified LoRA on its matching Qwen base. SRGuard also loads its tokenizer from `models/Qwen3-8B`. |
 | `citer`, `scorer` | ATTRACK needs prompt log probabilities and compatible local tokenizers under `models/Qwen3.8-27B` and `models/Qwen4-35B-A3B/tokenizer-compat`. The scorer uses the evaluated agent weights. |

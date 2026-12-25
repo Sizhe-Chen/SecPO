@@ -12,8 +12,7 @@
       "scripts/serve_agentdojo_victim.py",
       "third_party/patches/dtap.patch",
       "third_party/patches/pismith_agentdojo.patch",
-      "agentdojo_defenses/tests/test_attack.py",
-      "moe_security/moesec/evaluation.py"
+      "agentdojo_defenses/tests/test_attack.py"
     ],
     "content_match_exceptions": [
       {
@@ -615,34 +614,6 @@
         "gcg_agentdojo/tests/test_secpo_input_role.py",
         "gcg_agentdojo/tests/test_turn_budget.py",
         "gcg_agentdojo/tests/test_whitebox_profiles.py",
-        "moe_security/README.md",
-        "moe_security/configs/ling_3_0_tiny.json",
-        "moe_security/configs/olmoe_1b_7b.json",
-        "moe_security/configs/qwen4_35b_a3b.json",
-        "moe_security/moesec/__init__.py",
-        "moe_security/moesec/__main__.py",
-        "moe_security/moesec/answers.py",
-        "moe_security/moesec/architectures.py",
-        "moe_security/moesec/calibrate.py",
-        "moe_security/moesec/config.py",
-        "moe_security/moesec/describe.py",
-        "moe_security/moesec/evaluation.py",
-        "moe_security/moesec/experts.py",
-        "moe_security/moesec/export.py",
-        "moe_security/moesec/pairs.py",
-        "moe_security/moesec/phases.py",
-        "moe_security/moesec/policy.py",
-        "moe_security/moesec/rank_layers.py",
-        "moe_security/moesec/reference.py",
-        "moe_security/moesec/routing.py",
-        "moe_security/moesec/tokens.py",
-        "moe_security/moesec/train.py",
-        "moe_security/templates/ling3_agent_input_role.jinja",
-        "moe_security/templates/olmoe_input_role.jinja",
-        "moe_security/tests/conftest.py",
-        "moe_security/tests/test_methods.py",
-        "moe_security/tests/test_tools.py",
-        "moe_security/tests/test_vllm.py",
         "agentdojo_defenses/gateway.py",
         "gcg_agentdojo/tests/test_incomplete_pairs.py"
       ],
@@ -1162,11 +1133,10 @@
     {
       "id": "research_folders",
       "classification": "include",
-      "scope": "White-box GCG on AgentDojo, 30 ported defenses with the attacks on them, and security experts for mixture-of-experts models. The paper's main results do not depend on them.",
+      "scope": "White-box GCG on AgentDojo and 30 ported defenses with the attacks on them. The paper's main results do not depend on these projects.",
       "release_paths": [
         "gcg_agentdojo/",
-        "agentdojo_defenses/",
-        "moe_security/"
+        "agentdojo_defenses/"
       ]
     }
   ]

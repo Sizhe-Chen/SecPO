@@ -99,7 +99,7 @@ class DefendedEpisodeRunner:
         llm = next(element for element in self.pipeline.elements if getattr(element, "native_tool_calling", False))
         self.context = Context(self.config, llm, routes, responders, shared)
         port = load_defense(defense)
-        missing = [name for name in port.routes if name not in self.context.routes]
+        missing = [name for name in port.required_routes(self.defense_options) if name not in self.context.routes]
         if missing:
             raise ValueError(f"defense {defense!r} needs the routes {missing}")
         self.defense = port(self.context, **self.defense_options)

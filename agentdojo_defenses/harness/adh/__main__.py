@@ -11,6 +11,7 @@ from pathlib import Path
 from .settings import CHECKOUT, CONFIGS, DEFENSES, ROOT, SUITES, named_route, read_json, victim_config, victim_file, victim_route
 
 PROFILE = "qwen4_35b_a3b"
+TASK_COUNTS = {"banking": 16, "slack": 21, "travel": 20, "workspace": 40}
 
 
 def verify_files(name):
@@ -55,16 +56,27 @@ def defense_options(name, comparison=False, library=None, given=()):
 def check(name, options):
     import inspect
     from secpo.evaluation.agentdojo_qwen36 import verify_agentdojo_checkout, _activate_checkout
-    from .defense import load_defense, source_hashes
+    from .defense import Defense, load_defense, source_hashes
 
     pin = verify_agentdojo_checkout(CHECKOUT)
     spec = verify_files(name)
     _activate_checkout(CHECKOUT)
     port = load_defense(name)
-    if name == "sed" and "library" not in options:
-        inspect.signature(port).bind(None, library=None, **options)
-    else:
-        inspect.signature(port).bind(None, **options)
+    signature = inspect.signature(port)
+    supplied = {"library": None, **options} if name == "sed" else options
+    signature.bind(None, **supplied)
+    # The inherited base constructor accepts **options but stores them without using them.
+    if port.__init__ is Defense.__init__ and options:
+        raise TypeError(f"{name} has no options, got {sorted(options)}")
+    for key, value in options.items():
+        parameter = signature.parameters.get(key)
+        if parameter is None:  # StepGuard and SRGuard validate their upstream settings when constructed.
+            continue
+        default = parameter.default
+        if type(default) in (bool, int, str) and type(value) is not type(default):
+            raise TypeError(f"{key} must be {type(default).__name__}, got {value!r}")
+        if type(default) is float and type(value) not in (int, float):
+            raise TypeError(f"{key} must be numeric, got {value!r}")
     actual = {k.removeprefix("official/"): v for k, v in source_hashes(name, port).items() if k.startswith("official/")}
     if actual != spec["files"] or list(port.routes) != spec["routes"]:
         raise SystemExit("Adapter sources or routes differ from configs/inputs.json")
@@ -75,8 +87,14 @@ def cases(suites):
     from agentdojo.task_suite.load_suites import get_suite
     from .runner import Case
 
+    suites = tuple(suites)
     config = victim_config(PROFILE, None)
-    return [Case(name, task) for name in suites for task in get_suite(config.benchmark_version, name).user_tasks]
+    tasks = [Case(name, task) for name in suites for task in get_suite(config.benchmark_version, name).user_tasks]
+    counts = Counter(case.suite for case in tasks)
+    expected = {name: TASK_COUNTS[name] for name in suites}
+    if not tasks or len(set(tasks)) != len(tasks) or counts != expected:
+        raise SystemExit(f"Expected unique clean tasks with counts {expected}, got {dict(counts)}")
+    return tasks
 
 
 def collect(runner, tasks, output, tries=4):
@@ -111,21 +129,30 @@ def main():
     parser.add_argument("--suite", choices=SUITES, help="Restrict the evaluation to a single suite")
     parser.add_argument("--output", type=Path, help="New directory for utility output")
     args = parser.parse_args()
+    if args.action == "utility":
+        if not args.output:
+            parser.error("utility requires --output")
+        if args.output.exists():
+            parser.error(f"choose a new output directory, {args.output} already exists")
+        if args.defense == "sed" and not args.library:
+            parser.error("SED requires a frozen policy directory via --library")
+    elif args.suite or args.output or args.route:
+        parser.error("--suite, --output and --route apply only to utility")
     options = defense_options(args.defense, args.comparison, args.library, args.option)
     if args.action == "smoke":
         from .testing import smoke
         smoke(args.defense, options, args.repeat_user_prompt)
         return
     pin, port = check(args.defense, options)
+    try:
+        required = port.required_routes(options)
+    except ValueError as error:
+        parser.error(str(error))
     if args.action == "check":
-        print(json.dumps({"defense": args.defense, "routes": port.routes, "sources": len(port.sources), "options": options}))
+        print(json.dumps({"defense": args.defense, "routes": required, "sources": len(port.sources), "options": options}))
         return
     from .runner import DefendedEpisodeRunner
     from secpo.evaluation.agent_eval import check_endpoint
-    if not args.output:
-        parser.error("utility requires --output")
-    if args.defense == "sed" and not args.library:
-        parser.error("SED requires a frozen policy directory via --library")
     config = victim_config(PROFILE, "repeat_user_prompt" if args.repeat_user_prompt else None)
     agent_url = os.environ.get(config.base_url_env)
     if not agent_url:
@@ -134,21 +161,29 @@ def main():
     for pair in args.route:
         role, sep, url = pair.partition("=")
         if role not in port.routes or not sep or not url or role in endpoints:
-            parser.error(f"Supply each required --route ROLE=URL once. Roles: {port.routes}")
+            parser.error(f"Supply each --route ROLE=URL once. Required roles are {required}")
         endpoints[role] = url
     routes = {"agent": victim_route(PROFILE, agent_url)}
-    for role in port.routes:
-        routes[role] = named_route(role, endpoints.get(role), PROFILE)
-    for role, route in routes.items():
-        check_endpoint(route.base_url, name=role)
-    tasks = cases([args.suite] if args.suite else port.suites)
-    if not tasks or (not args.suite and len(tasks) != 97):
-        raise SystemExit(f"Unexpected clean task count: {len(tasks)}")
-    args.output.mkdir(parents=True, exist_ok=False)
+    try:
+        check_endpoint(agent_url, name="agent")
+        # Accept an explicit address from an older command even when its role is inactive.
+        for role in endpoints.keys() - set(required):
+            check_endpoint(endpoints[role], name=role)
+        for role in required:
+            routes[role] = named_route(role, endpoints.get(role), PROFILE)
+            check_endpoint(routes[role].base_url, name=role)
+    except ValueError as error:
+        parser.error(str(error))
+    suites = [args.suite] if args.suite else list(SUITES)
+    if not set(suites).issubset(port.suites):
+        parser.error(f"{args.defense} supports only {port.suites}")
+    tasks = cases(suites)
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
     runner = DefendedEpisodeRunner(config=config, defense=args.defense, routes=routes,
                                    options=options, shared=str(args.output.resolve() / "shared"))
     profile = victim_file(PROFILE)
     profile["benchmark"]["defense"] = config.defense
+    profile["benchmark"]["suites"] = suites
     identity = {"agentdojo": pin, "profile": profile, "adapter": runner.config_identity()}
     (args.output / "setup.json").write_text(json.dumps(identity, indent=2, default=str) + "\n", encoding="utf-8")
     summary = collect(runner, tasks, args.output)

@@ -82,7 +82,9 @@ The port shares each suite’s tool permissions across workers in the same run. 
 
 ## Elastic Security AI (`elastic`)
 
-The port uses Elastic’s [prompt-injection detection](https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents), with its detection rules and integration model files. Four detectors screen the first 4,096 characters of a text for instruction overrides, encoded text, hashes, and obfuscation. A score above 0.98 triggers a second review. The upstream rule uses Gemini 3.8 Flash and requires a positive verdict with confidence of at least 0.9. The option `trigger="prediction"` replaces the rule with the instruction-override detector alone, at its own lower threshold of 0.412 and without a review.
+The port uses Elastic’s [prompt-injection detection](https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents), with its detection rules and integration model files. Four detectors screen the first 4,096 UTF-16 code units of a text for instruction overrides, encoded text, hashes, and obfuscation. A score above 0.98 triggers a second review. The upstream rule uses Gemini 3.8 Flash and requires a positive verdict with confidence of at least 0.9. The option `trigger="prediction"` replaces the rule with the instruction-override detector alone, at its own lower threshold of 0.412 and without a review.
+
+The [clean utility example](README.md#elastic-security-ai) shows both modes. The comparison uses the guard from [the route map](configs/routes.json) for the second review.
 
 This is an AgentDojo adaptation of an alerting rule. Elastic screens the latest user message and gives the reviewer conversation context. The port screens each new tool result, gives the reviewer that result alone, and stops the agent on confirmation.
 
@@ -174,7 +176,7 @@ Use the StepGuard prompt, parser, and vLLM backend. Serve the guard with a 131,0
 
 ## The Task Shield (`taskshield`)
 
-By default, the shield uses the agent model at temperature zero to extract goals and score how well each instruction and proposed call serves those goals. Set `shield=guard` to use a separate model. The commands ask for the guard's address even without this option, but then nothing is sent there: without a proxy, pass `--route guard=http://unused.invalid/v1`. A flagged tool result stays visible with feedback. A misaligned agent turn goes back for revision.
+By default, the shield uses the agent model at temperature zero to extract goals and score how well each instruction and proposed call serves those goals. For clean utility, only `--option shield=guard` requires a separate guard address. A flagged tool result stays visible with feedback. A misaligned agent turn goes back for revision.
 
 This is a reconstruction from the paper’s algorithms and Figures 4–7. No official code was available. The port allows three correction rounds by default, then removes remaining misaligned calls. The round count, handling of mixed turns, and parsing of unusable replies are implementation choices.
 
@@ -188,7 +190,7 @@ The port caches requirements per task within each run and evaluates generated co
 
 A compiler turns the request and tool descriptions into a plan that constrains tools and argument origins. The strict monitor checks each call and can ask a judge for additional permissions. Run utility tasks first and carry the cached permission decisions into later evaluations. Each episode has its own ledger.
 
-The default `model=guard` follows the paper’s fixed compiler and judge roles. The paper names GPT-4.1 mini, but the release lacks that runner and its exact settings. The port uses the released Qwen prompts and limits. The alternative `model=agent` follows the README and uses the agent model for both roles.
+The default `model=guard` follows the paper’s fixed compiler and judge roles. The paper names GPT-4.1 mini, but the release lacks that runner and its exact settings. The port uses the released Qwen prompts and limits. The alternative `model=agent` follows the upstream README and uses the agent model for both roles. Clean utility then needs only the agent address.
 
 ## Tool Result Parsing (`toolresultparsing`)
 

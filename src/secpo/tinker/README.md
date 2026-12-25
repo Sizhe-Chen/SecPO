@@ -42,16 +42,24 @@ secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
 
 ### Prepare an eligible hosted model
 
-For a hosted run, first [render the native prompts and regenerate the responses](../README.md#prepare-pairs-for-another-model).
-Then choose its matching file. For example, after preparing Qwen4 data, run
+Use the [published labels or generate new ones](../README.md#prepare-pairs-for-another-model)
+with the model you plan to train. The example below uses the published Qwen4
+file after preparation. Set `ROWS` to the number of pairs written by
+`prepare_preferences.py` if you regenerated the labels.
 
 ```bash
 MODEL=qwen4_35b_a3b
 DATA="outputs/data/${MODEL}_offline_preferences.jsonl.gz"
+ROWS=19089
 python scripts/model_configs.py --model "$MODEL"
 secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
-  --data-file "$DATA" --preflight-only
+  --data-file "$DATA" --expected-records "$ROWS" --preflight-only
 ```
+
+The published Qwen3.8 file has 18,951 pairs. Use `MODEL=qwen38_27b` and
+`ROWS=18951`. For the Qwen3.8 settings, set `max_length` to 6,144 and
+`learning_rate` to 0.00008 in a copy of the generated recipe. The generator
+retains the Qwen4 defaults of 9,216 and 0.00006.
 
 You can also use `--model "$MODEL"` directly on either original
 [SecPO](../../../configs/train_qwen4_35b_a3b_secpo_tinker.json) or
@@ -63,14 +71,15 @@ model inference or a separately prepared labeled file.
 
 ### Read the preflight report
 
-* `loaded_records` is the count before filtering. The example recipes expect
-  19,157. For your own dataset, update `expected_records` and, if set,
-  `data_sha256` to match the prepared file.
+* `loaded_records` counts pairs before filtering. The original recipes expect
+  19,157. Override `expected_records` on the command line or in the recipe
+  for a different file. If set, `data_sha256` must also match the file.
 * `filtered_records` counts rows with either prompt over `max_prompt_length`.
   `training_records` counts the survivors. A run fails if none survive.
 * `max_sequence_tokens` is the largest prompt-plus-response sequence. A long
   prompt can be left-truncated to fit. A response must fit in full with
-  at least one preceding token.
+  at least one preceding token. If a response is too long, preflight
+  reports the source row and stops.
 * `total_steps` includes the final partial batch and any `--max-steps` cap.
   The policy and reference token totals describe **one full epoch** even if
   the run is capped. Use them to estimate workload before committing funds.
@@ -88,13 +97,13 @@ Supply `TINKER_API_KEY` through your environment or secret manager. Removing
 Before opening a training session, the SDK checks the exact requested ID
 against the account's model list. If either training or reference sampling
 is unavailable, the run stops without substituting a model. For a one-step
-check with **Qwen4-specific labels**, use a separate output folder.
+check with **Qwen4-specific labels**, reuse the `MODEL`, `DATA` and `ROWS`
+values from your successful preflight and choose a separate output folder.
 
 ```bash
-MODEL=qwen4_35b_a3b
-DATA="outputs/data/${MODEL}_offline_preferences.jsonl.gz"
 secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
-  --data-file "$DATA" --max-steps 1 --output-dir "outputs/${MODEL}_tinker_smoke"
+  --data-file "$DATA" --expected-records "$ROWS" \
+  --max-steps 1 --output-dir "outputs/${MODEL}_tinker_smoke"
 ```
 
 Run the full SecPO recipe when ready. To compare against MetaSecAlign-style
@@ -102,10 +111,8 @@ DPO, choose `tinker_dpo.json` in the same directory. Each recipe has a separate
 output directory.
 
 ```bash
-MODEL=qwen4_35b_a3b
-DATA="outputs/data/${MODEL}_offline_preferences.jsonl.gz"
 secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
-  --data-file "$DATA"
+  --data-file "$DATA" --expected-records "$ROWS"
 ```
 
 The recipe uses 64 preference pairs per optimizer update, rank 64, beta 0.1

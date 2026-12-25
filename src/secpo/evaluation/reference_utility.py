@@ -153,9 +153,10 @@ def parse_reference_utility_config(value: Any) -> ReferenceUtilityConfig:
         raise ValueError(f"annotators config env must be {DEFAULT_ANNOTATORS_CONFIG_ENV}")
     if _keys(alpaca["input_keys"], "alpaca_eval.input_keys") != keys:
         raise ValueError("alpaca_eval.input_keys must equal identity_keys")
-    if alpaca["annotation_kwargs"] != {"is_ordered": True}:
+    options = alpaca["annotation_kwargs"]
+    if not isinstance(options, Mapping) or set(options) != {"is_ordered"} or options["is_ordered"] is not True:
         raise ValueError("annotation_kwargs must freeze ordered comparison")
-    evaluator = AlpacaEvalSpec(env, dict(alpaca["annotation_kwargs"]), keys)
+    evaluator = AlpacaEvalSpec(env, dict(options), keys)
     return ReferenceUtilityConfig(suite, count, keys, reference, _RAW_WIN_RATE, evaluator)
 
 

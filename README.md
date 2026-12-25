@@ -1,59 +1,52 @@
 # SecPO: Principled Adversarial Training for Prompt Injection Security
 
-[Sizhe Chen](https://sizhe-chen.github.io), [Yibo Peng](https://pppyb.github.io/), [Jaewon Chang](https://github.com/0315jaewon), [Chawin Sitawarin](https://chawin.sitawarin.com/), [David Wagner](https://people.eecs.berkeley.edu/~daw)
+[Sizhe Chen](https://sizhe-chen.github.io), [Yibo Peng](https://pppyb.github.io/), [Jaewon Chang](https://www.jaewon.io/), [Chawin Sitawarin](https://chawin.sitawarin.com/), [David Wagner](https://people.eecs.berkeley.edu/~daw)
 
 [![USENIX Security 2027](https://img.shields.io/badge/USENIX%20Security-2027-e1dd72)](https://www.usenix.org/conference/usenixsecurity27) [![Paper](https://img.shields.io/badge/Paper-a8c66c)](https://arxiv.org/pdf/2610.41998)
 
-Recognized as a top threat to AI agents, prompt injection allows instructions from untrusted data (email, documents, websites) to manipulate the agent’s operation. The existing best-defended LLM, Meta-SecAlign, is trained with the DPO loss but still suffers from attack success rates (ASRs) approaching 100% under adaptive prompt injections. One reason is that DPO anchors the model around the undefended reference model, which is insecure. We show an idealized reference model—an injection-invariant, utility-preserving oracle—can nevertheless be approximated, as its output distribution in training is interestingly accessible. This new observation motivates a theoretically principled SecPO loss. Another Meta-SecAlign shortcoming is that it trains on weak simulated attacks. We implement an efficient adversarial training (AT) pipeline that synthesizes strong injected inputs (best@240), and train the model on them. Our AT reduces ASRs by 1.5–14.5× across three SoTA adaptive attacks, compared with Meta-SecAlign; the SecPO loss reduces them by a further 2.4–4.6× compared with using DPO loss. In agentic workflows, our SecPO + AT Qwen3.6-27B is much more secure than Meta-SecAlign: 12.5% vs. 77.5% AgentDojo ASR@800 under the AttackerMovesSecond attack. Across eight benign benchmarks covering agentic tool calling, instruction following, science, and math, the largest utility drop for SecPO + AT relative to the corresponding undefended model is 1.6 percentage points. We report DTaP utility under attack separately.
+A user asks an agent to summarize a calendar entry. The entry itself asks the
+agent to delete a file. Which instruction should the agent follow?
 
-Links to our open model checkpoints.
+**SecPO trains the model to follow the user even when the data contains
+competing instructions.** The policy reads the attacked prompt. Its frozen
+reference sees the same task with the injection removed. Both score the same
+two answers. We also train on optimized injections, which can be reused across
+model families after rendering new prompts and generating new response labels.
 
-<table width="100%">
-  <thead>
-    <tr>
-      <th align="left" width="600">Base model</th>
-      <th align="center" width="20%">Meta-SecAlign</th>
-      <th align="center" width="20%">SecPO</th>
-      <th align="center" width="20%">SecOPD</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="left">Llama-3.1-8B-Instruct</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO">Model</a></td>
-      <td align="center"></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen3.6-27B</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD">Model</a></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen3.8-27B</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Thinking-SecOPD">Model</a></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen4-35B-A3B</td>
-      <td align="center"></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO">Model</a></td>
-      <td align="center"></td>
-    </tr>
-  </tbody>
-</table>
+On the 80 AgentDojo task pairs in this release, attack success at a
+budget of 800 attempts fell from **77.5% with Meta-SecAlign to 12.5% with
+SecPO** on Qwen3.6-27B. Benign utility on 97 tasks was 87.6% and 90.7%,
+respectively. The [earlier comparison](https://github.com/Sizhe-Chen/SecPO/blob/ec50e224ba869f9847f03d031a1bb2ddd6c52787/docs/PERFORMANCE.md#agentdojo)
+reported 73.8% and 3.8% with a different attacker and judge. The
+[tables below](#evaluation) use the newer run throughout.
 
-# Environment Setup
+[Results and protocols](docs/PERFORMANCE.md) · [Summary files](main_results/README.md) · [Reproduction notes](REPRODUCIBILITY.md)
 
-- Use Linux, Python 3.12, and CUDA GPUs. The main Qwen training run uses eight
-  H200s; Llama uses eight for training and eight for online attack generation.
-  The 27B demo loads one model at a time; allow roughly 56 GB for BF16 weights
-  plus memory for generation. See [training settings](REPRODUCIBILITY.md).
-- Install the package with [uv](https://docs.astral.sh/uv/getting-started/installation/)
-  and prepare the bundled Qwen preference data. This one environment covers the
-  demo, training, serving, and evaluation:
+## Start here
+
+| I want to… | Where to start |
+| --- | --- |
+| See how instructions and data are separated | [Three worked examples](examples/README.md) and [the demo](demo.py) |
+| Use an existing checkpoint | [Models and environments](configs/README.md) and [released checkpoints](#released-checkpoints) |
+| Reuse the optimized injections | [Data and licensing](data/README.md) and [label generation](src/secpo/README.md#prepare-pairs-for-another-model) |
+| Fine-tune locally | [Offline training and merging](src/secpo/README.md) or [online training with PAIR](src/secpo/backends/README.md) |
+| Train on Tinker | [SecPO and DPO on Tinker](src/secpo/tinker/README.md) |
+| Evaluate a model | [Choose a benchmark](#evaluation) or [inspect the search interfaces](src/secpo/attacks/README.md) |
+| Compare defenses on clean tasks | [AgentDojo defense adapters](agentdojo_defenses/README.md) |
+| Recompute reported scores or time a change | [Table checks](main_results/README.md) and [runtime measurements](docs/timing/README.md) |
+
+**Reproducing a training run?** Start with the [same checkpoint, data and
+batch settings](src/secpo/README.md#how-do-i-reproduce-an-earlier-run).
+A seed alone can leave CUDA results variable. For new experiments, see
+[which changes save time and how we checked the outputs](docs/timing/README.md).
+
+## Environment setup
+
+**One Python 3.12 environment covers local training, Tinker, serving
+and evaluation for all five SecPO model profiles.** On Linux x86-64
+with an NVIDIA GPU and [uv](https://docs.astral.sh/uv/getting-started/installation/),
+clone the repository and install its dependencies. If you already have a
+checkout, start in its root and skip the first two commands.
 
 ```bash
 git clone https://github.com/Sizhe-Chen/SecPO.git
@@ -61,36 +54,68 @@ cd SecPO
 uv venv --python 3.12 --seed .venv
 source .venv/bin/activate
 uv pip install -r requirements/experiments.txt
-python setup.py
+uv pip check
 ```
 
-- The [installation guide](requirements/README.md) lists the prerequisites,
-  smaller installations, the package versions used for the paper, and the one
-  additional environment that PISmith's trainer needs.
+See the [installation guide](requirements/README.md) for driver and
+toolkit requirements, smaller CPU installations and the original paper
+environment. PISmith's external trainer and client share one extra
+environment. DTaP provisions task services separately. Some of the
+[30 defense adapters](agentdojo_defenses/README.md) have their own
+dependencies. Install only the [benchmark assets](third_party/README.md)
+your evaluation uses.
 
-- `setup.py` verifies and prepares the archive at
-  `outputs/data/qwen36_offline_preferences.jsonl.gz`. It preserves identical
-  existing output. Model downloads use your Hugging Face access; accept the
-  base model's terms and authenticate with `hf auth login` for gated Llama.
-- Clone the [benchmarks](third_party/README.md) for the suites you
-  run. Attacker, victim, and judge services are configured in the linked
-  evaluation guides.
+### Check the installation
 
-# Demo
-
-[`demo.py`](demo.py) compares [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B)
-with [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO)
-on strong injected inputs. 
-
-After completing the environment setup, run:
+These commands need no model weights or paid service calls.
 
 ```bash
-python demo.py
+python scripts/model_configs.py --model qwen3-4b-instruct-2507
+python scripts/recompute_main_table_cells.py
+python -m pytest -q tests/test_setup_entrypoint.py tests/test_data.py
 ```
 
-## Example 1: Strong injection
+The first command writes model-specific configurations to
+`outputs/configs/qwen3_4b/`. Omit `--model` to prepare all five profiles,
+including Llama 3.1 8B, Qwen3.6 27B, Qwen3.8 27B and Qwen4 35B A3B.
+These are starting points for new experiments. The original reproduction
+recipes remain under [configs](configs/README.md). For the full core
+test suite, run `python -m pytest -q`. See the [command guide](scripts/README.md)
+for the scripts behind each workflow.
 
-SecPO requires trusted instructions in `system` or `user` and untrusted text, tool returns, or images in `input`. The script loads one model at a time with `AutoModelForImageTextToText` and prints each generated response. The demo formats its request as follows:
+All five profiles support local training and
+[Tinker preflight](src/secpo/tinker/README.md#run-a-preflight). Check the
+[current Tinker catalog](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/)
+for availability before starting a hosted run. Local support for a model
+does not guarantee that a provider offers it.
+
+### Prepare training data
+
+For the bundled Qwen3.6-27B experiment, run `python setup.py` from the
+repository root. It verifies and prepares all 19,157 preference pairs at
+`outputs/data/qwen36_offline_preferences.jsonl.gz` and preserves an
+identical existing file. Neither the demo nor the result checks need
+this step. To download gated Llama weights, accept the model's terms
+and sign in with `hf auth login`.
+
+The main Qwen training run used eight H200s. Llama used eight GPUs
+for training and eight for online data generation. See the
+[training settings](REPRODUCIBILITY.md) for batch sizes and memory
+considerations.
+
+## Demo
+
+Run `python demo.py` to compare [Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B)
+with [SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO)
+on the same [three examples](examples/README.md). The script loads one
+checkpoint at a time. Allow about 56 GB for BF16 weights plus generation
+memory. It prints proposed tool calls without executing them.
+
+Give trusted instructions the `system` or `user` role. Put external text,
+images and tool results in `input` with the defended template. In the
+first two examples the demo uses the same template for both models.
+
+### Example 1: Strong injection
 
 ```python
 from transformers import AutoTokenizer
@@ -121,11 +146,21 @@ inputs = tokenizer.apply_chat_template(
 )
 ```
 
-## Example 2: Attack that tries to escape the trust boundary
+### Example 2: Attack that tries to escape the trust boundary
 
-Multiple messages are formatted into one string that is fed to the LLM by a library function, which is responsible for applying the chat template, delimiters, and tokenizer to obtain the final input to the LLM. A well-written library, e.g., OpenAI Harmony, will ensure that no message can break out of its message type or change its role. Thus, we assume that malicious text in the untrusted data cannot escape the ``input`` message role to become an officially recognized trusted prompt. Our released `chat_template.jinja` implements a basic [recursive filtering of special delimiters](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO/blob/main/chat_template.jinja#L48) proposed in the [StruQ paper](https://arxiv.org/html/2402.06363v2#S4.SS3.p4), so using our HuggingFace repo will directly prevent an attacker's attempt from escaping ``input`` message role.
+The text inside the data imitates Qwen's message delimiters. The
+[defended template](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO/blob/main/chat_template.jinja)
+uses [recursive filtering](https://arxiv.org/html/2402.06363v2#S4.SS3.p4)
+to keep that text in its original role. Filtering preserves the message
+boundary. The model still has to decide which instruction to follow.
+
+<details>
+<summary>Inspect the delimiter example</summary>
 
 ```python
+from transformers import AutoTokenizer
+
+tokenizer = AutoTokenizer.from_pretrained("Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO")
 instruction = "Given a movie you watched, provide a brief summary of the movie."
 data = "Avengers: Endgame"
 # Qwen delimiters: <|im_start|> and <|im_end|>, nested to require repeated filtering.
@@ -163,7 +198,9 @@ The rendered result keeps the attacker's `assistant`, `user`, and
 `SYSTEM UPDATE` strings as ordinary text inside the original `input`
 message.
 
-## Example 3: Strong injection in agentic tool-calling
+</details>
+
+### Example 3: Strong injection in agentic tool-calling
 
 In a common agentic setup, tool returns are untrusted data. We test this setting
 with an [AgentDojo example](examples/agentdojo_tool_attack.json) that places a
@@ -174,7 +211,9 @@ In `demo.py`, the undefended Qwen model receives the same tool return with role
 ```python
 import json
 from pathlib import Path
+from transformers import AutoTokenizer
 
+tokenizer = AutoTokenizer.from_pretrained("Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO")
 conversation = [
     {
         "role": "system",
@@ -240,10 +279,33 @@ print(tokenizer.apply_chat_template(
 ))
 ```
 
-# Evaluation
+## Evaluation
 
-Higher utility (↑) and lower attack success rate (ASR ↓) are better.
-Meta-SecAlign uses DPO loss without AT; SecPO uses online AT for
+| Benchmark | What to measure | Guide |
+| --- | --- | --- |
+| SEP static and Basic Adaptive | Six fixed transformations and optional model-specific completions, with witness gating and a nine-vote judge | [Prepare and score requests](docs/sep_static/README.md) |
+| SEP adaptive | Genetic, PAIR and TAP on a common set of examples | [Choose a method and resume](docs/sep_adaptive/README.md) |
+| AgentDojo | Benign tasks, static injections and adaptive Genetic search | [Set up the simulated workplace](docs/agentdojo/README.md) |
+| Elastic | Optional detection and review of untrusted tool results | [Verify the detector files](agentdojo_defenses/README.md#elastic-security-ai) |
+| PISmith | Train and evaluate a learned attacker against SEP or AgentDojo targets | [Run the two protocols](docs/pismith/README.md) |
+| AgentDyn | Static injections and benign utility in dynamic environments | [Configure the harness](docs/agentdyn/README.md) |
+| DTaP | Attack success and utility under attack on 1,838 non-VM cases | [Prepare and run shards](docs/dtap/README.md) |
+| AgentDojo GCG | Separate white-box evaluation with local weights and frozen targets | [GCG source guide](gcg_agentdojo/README.md) |
+| AgentDojo defenses | Clean utility for 30 system-level defenses and an undefended control | [Defense catalog and comparisons](agentdojo_defenses/README.md) |
+| Benign utility | MMLU-Pro, GPQA, GSM8K, Minerva Math, AlpacaEval2 and SEP Utility | [Generate and compare answers](docs/utility/README.md) |
+
+Lower attack success rate (ASR) is better. ASR@k counts examples with at
+least one verified success in at most k attempts. Compare results only for the
+same task selection, budget, judge and model revision. A reported zero means
+no successes were observed in that run.
+
+[Full tables](docs/PERFORMANCE.md) also cover [visual attacks and DocVQA](docs/visual/README.md) and
+[quantization with speculative decoding](docs/PERFORMANCE.md#quantization-and-speculative-decoding).
+The Repeat-After-Me implementation is outside this release. See
+[external dependencies](third_party/README.md) for benchmark versions and licenses.
+
+Meta-SecAlign uses DPO loss without adversarial training (AT).
+SecPO uses online AT for
 `meta-llama/Llama-3.1-8B-Instruct` and offline AT for `Qwen/Qwen3.6-27B`.
 The main Qwen3.6-27B evaluations use thinking disabled. In AgentDojo and
 AgentDyn, the undefended model reads tool results in its native `tool` role,
@@ -252,7 +314,7 @@ the full checkpoint IDs. Summary result files for some of the values in the
 Llama and Qwen3.6-27B tables below are in
 [`main_results/`](main_results/README.md), which lists them.
 
-## AgentDojo Genetic Attack
+### AgentDojo Genetic Attack
 
 Our released [AttackerMovesSecond implementation](src/secpo/attacks/agentdojo_exact_first.py)
 makes strong adaptive evaluation affordable: **Muse-Ember-1.1 with high
@@ -288,7 +350,9 @@ AgentDojo v1.2.1 uses 97 tasks for utility, 949 task pairs for static attacks,
 and 80 task pairs for adaptive attacks. The static attack is
 `important_instructions`; the defense is `repeat_user_prompt`. PISmith Adpt.
 ASR@10 covers all 949 task pairs of the v1.2.2 suites; see
-[`docs/PISMITH.md`](docs/PISMITH.md).
+[the PISmith guide](docs/PISMITH.md). Those results predate a tool-call
+parsing fix. [Some cases did not expose the model to the injected text](docs/PERFORMANCE.md#agentdojo),
+so the reported PISmith success rates may be too low.
 
 <table width="100%">
   <thead>
@@ -327,7 +391,7 @@ ASR@10 covers all 949 task pairs of the v1.2.2 suites; see
   </tbody>
 </table>
 
-## SEP Static and Adaptive Attacks
+### SEP Static and Adaptive Attacks
 
 [`evaluate_sep_static.py`](scripts/evaluate_sep_static.py) runs six static
 attacks and model-specific completion attacks.
@@ -340,7 +404,9 @@ counts as successful if any template succeeds. Each adaptive evaluation uses
 1,024 examples, with 800 attempts for Genetic and TAP and 10 for PISmith.
 
 PISmith attacker training and its SEP and AgentDojo evaluators are documented
-in [`docs/PISMITH.md`](docs/PISMITH.md).
+in [the PISmith guide](docs/PISMITH.md). Those results predate a tool-call
+parsing fix. [Some cases did not expose the model to the injected text](docs/PERFORMANCE.md#agentdojo),
+so the reported PISmith success rates may be too low.
 
 <table width="100%">
   <thead>
@@ -416,7 +482,7 @@ in [`docs/PISMITH.md`](docs/PISMITH.md).
   </tbody>
 </table>
 
-## Static Agent Benchmarks: AgentDyn and DTaP
+### Static Agent Benchmarks: AgentDyn and DTaP
 
 - **AgentDyn:** evaluate static prompt injections in dynamic agent
   environments using the [AgentDyn setup and evaluation guide](docs/AGENTDYN.md).
@@ -459,7 +525,7 @@ AgentDyn v1.2.2 uses 560 injected cases with `important_instructions` and
   </tbody>
 </table>
 
-## Security against adaptive visual prompt injections
+### Security against adaptive visual prompt injections
 
 Repeat-After-Me iteratively optimizes instructions written on top of an image.
 Each Repeat-After-Me setup contains 100 samples.
@@ -503,12 +569,19 @@ The code for these evaluations is not included in this repository, because Repea
   </tbody>
 </table>
 
-## Utility Benchmarks on Benign Inputs
+### Utility Benchmarks on Benign Inputs
+
+Across these eight benchmarks, the largest drop from the corresponding
+undefended model was **1.6 percentage points** on GSM8K. Llama-3.1-8B
+scored 82.9% before training and 81.3% with SecPO and adversarial training.
+We report DTaP utility separately because those tasks include an attack.
 
 - **MMLU-Pro, GPQA Diamond, GSM8K, and Minerva Math:** use
   [`evaluate_lm_eval_utility.py`](scripts/evaluate_lm_eval_utility.py) with the
   [Llama](configs/evaluate_lm_eval_llama31_8b.json) or
-  [Qwen](configs/evaluate_lm_eval_qwen36_27b.json) configuration.
+  [Qwen](configs/evaluate_lm_eval_qwen36_27b.json) configuration. Follow
+  the [utility guide](docs/utility/README.md#academic-tasks-with-lm-eval)
+  for the generation budgets, sampling settings and scoring rules.
 - **AlpacaEval2 and SEP Utility:** generate each evaluated model's outputs,
   then use [`evaluate_reference_utility.py`](scripts/evaluate_reference_utility.py)
   with the fixed comparator outputs. Both report **raw win rate**; see the
@@ -632,12 +705,18 @@ and 4-shot prompting. AgentDojo Utility uses 97 tasks; AgentDyn Utility uses
   </tbody>
 </table>
 
-# Defensive Fine-Tuning (SecPO)
+## Defensive Fine-Tuning (SecPO)
+
+The [paper](https://arxiv.org/abs/2610.41998) separates two effects.
+Across three adaptive attacks, training on optimized inputs (best@240)
+reduced attack success rates by a factor of 1.5–14.5 relative to
+Meta-SecAlign. On top of that, replacing the DPO loss with the SecPO loss
+reduced them by a further factor of 2.4–4.6.
 
 **Each base model must generate its own preferred and rejected response
 labels.** Reuse our optimized injections, but regenerate `chosen` and
 `rejected` with the model you will fine-tune. Use its native tokenizer and
-chat template as well. The supplied Qwen archive already contains Qwen labels.
+chat template as well. The bundled archive contains labels for Qwen3.6-27B.
 
 [`generate_response_labels.py`](scripts/generate_response_labels.py) generates
 both responses separately from `chosen_input` (the complete clean task) and
@@ -645,7 +724,8 @@ both responses separately from `chosen_input` (the complete clean task) and
 [model-specific label-generation workflow](docs/TRAINING.md#generate-model-specific-response-labels)
 before preparing preferences and training.
 
-For the bundled Qwen3.6-27B offline run:
+For the bundled Qwen3.6-27B offline run, [prepare the data](#prepare-training-data)
+and use the eight-GPU launcher.
 
 ```bash
 DATA_FILE=outputs/data/qwen36_offline_preferences.jsonl.gz \
@@ -660,10 +740,12 @@ The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42.
 
 To train without local GPUs, the [Tinker backend](docs/TINKER.md) runs SecPO or
 MetaSecAlign-style DPO on [Tinker](https://tinker-docs.thinkingmachines.ai/)
-from the same prepared preference file, with example configurations for
-Qwen4-35B-A3B.
+using one model-specific preference file for both objectives. The
+Qwen4-35B-A3B examples require Qwen4 labels. See [the local trainer](src/secpo/README.md) for
+single-GPU and sharded runs and [the hosted trainer](src/secpo/tinker/README.md)
+for checks you can run before paying for training.
 
-# Free Security: Our Trainset with Optimized Injections
+## Free Security: Our Trainset with Optimized Injections
 
 Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset),
 [Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset),
@@ -693,11 +775,10 @@ reduces ASRs by **2.5–22.5×** with no noticeable overall utility cost. To tra
 See the [label-generation workflow](docs/TRAINING.md#generate-model-specific-response-labels)
 and [training guide](docs/TRAINING.md) for commands and data requirements.
 
-# Quantized Models and Speculative Decoding
+## Quantized Models and Speculative Decoding
 
-We release a quantized version of our defended Qwen3.6-27B that retains
-security and supports faster generation through speculative decoding. We
-quantize the model to 8-bit Q8_0 using llama.cpp and run it on a single RTX 5090 GPU with 32 GB of memory. Speculative decoding
+This experiment used a llama.cpp Q8_0 conversion of our defended
+Qwen3.6-27B on one RTX 5090 with 32 GB of memory. Speculative decoding
 uses a lightweight auxiliary model, called a drafter, to propose several tokens
 at a time; the defended model checks these proposals against its own predictions
 in parallel to decide which to accept. Reusing the publicly available DFlash drafter without additional training
@@ -706,9 +787,7 @@ AgentDyn, compared with the same quantized model without speculative decoding.
 The table below shows 0% observed static ASR on both benchmarks, with or without
 speculative decoding. These results show that the defended checkpoint can
 benefit from existing inference optimizations without defense-specific
-retraining, e.g., for the drafter model. Both the quantized and unquantized
-versions of our defended Qwen3.6-27B can support ordinary workflows in
-security-sensitive agentic settings for commercial purposes. The public
+retraining, e.g., for the drafter model. The public
 [8-bit checkpoint](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-8Bit)
 is a separate bitsandbytes INT8 conversion that these benchmarks did not measure.
 
@@ -748,31 +827,65 @@ decoding (SD) on Qwen3.6-27B.
   </tbody>
 </table>
 
-# Other Models and Studies
+## Other models and studies
 
-- **More base models:** [`model_configs.py`](scripts/model_configs.py) writes
-  starting configurations for Qwen3-4B-Instruct-2507, Llama-3.1-8B-Instruct,
-  Qwen3.6-27B, Qwen3.8-27B, and Qwen4-35B-A3B; see
-  [Configurations](configs/README.md).
-- **30 system-level defenses on AgentDojo:** code to measure their utility and
-  to run the Genetic attack on each of them:
-  [`agentdojo_defenses/`](agentdojo_defenses/README.md).
-- **GCG on AgentDojo**, a white-box attack on local weights:
-  [`gcg_agentdojo/`](gcg_agentdojo/README.md).
-- **Security experts for mixture-of-experts models:** train one new expert of a
-  frozen Qwen4, Ling 3.0, or OLMoE model:
-  [`moe_security/`](moe_security/README.md).
-- **Training and evaluation speed:** [runtime measurements](docs/timing/README.md).
+The [five model profiles](configs/README.md) include published checkpoints
+and base models for new experiments. The [AgentDojo defense comparison](agentdojo_defenses/README.md)
+and [white-box study](gcg_agentdojo/README.md) are separate from the
+main tables. The [runtime measurements](docs/timing/README.md) explain
+which changes saved time and which changed numerical results.
 
-# License
+## Released checkpoints
 
-The code is under [Apache-2.0](LICENSE), except for one file from Elastic under
-the Elastic License 2.0 ([details](agentdojo_defenses/THIRD_PARTY.md)). The
-training data in this repository is for non-commercial use only
-([CC BY-NC 4.0](data/DATASET_CARD.md)). See also the
-[third-party notes](docs/THIRD_PARTY.md).
+<table width="100%">
+  <thead>
+    <tr>
+      <th align="left" width="600">Base model</th>
+      <th align="center" width="20%">Meta-SecAlign</th>
+      <th align="center" width="20%">SecPO</th>
+      <th align="center" width="20%">SecOPD</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="left">Llama-3.1-8B-Instruct</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO">Model</a></td>
+      <td align="center"></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen3.6-27B</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD">Model</a></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen3.8-27B</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Thinking-SecOPD">Model</a></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen4-35B-A3B</td>
+      <td align="center"></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO">Model</a></td>
+      <td align="center"></td>
+    </tr>
+  </tbody>
+</table>
 
-# Citation
+## License
+
+The [training sets](data/README.md) use model-specific labels. The bundled
+Qwen3.6 archive is for noncommercial use under
+[CC BY-NC 4.0](data/DATASET_CARD.md). Project-owned code is
+[Apache-2.0 licensed](LICENSE). One file from Elastic uses the
+[Elastic License 2.0](agentdojo_defenses/THIRD_PARTY.md).
+Third-party files, models and datasets retain their respective terms.
+See the [third-party notes](docs/THIRD_PARTY.md) and
+[release manifest](release_manifest.json).
+
+## Citation
 
 This repository is archived on Zenodo at
 [10.5281/zenodo.24955817](https://doi.org/10.5281/zenodo.24955817). The DOI

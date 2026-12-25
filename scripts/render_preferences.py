@@ -110,7 +110,8 @@ def render_records(
             instruction, data = parse_source_prompt(record.get("prompt"))
             prompt = fill_skeleton(skeleton, instruction, data)
             injection = record.get("rejected_input_whole")
-            if not isinstance(injection, str) or not injection or prompt.count(injection) != 1:
+            start = prompt.find(injection) if isinstance(injection, str) and injection else -1
+            if start < 0 or start != prompt.rfind(injection):
                 raise RenderError("rejected_input_whole must occur exactly once in the rendered prompt")
         except RenderError as error:
             raise RenderError(f"record {index}: {error}") from error
@@ -130,7 +131,7 @@ def load_records(path: Path) -> list[dict[str, Any]]:
 def write_records(path: Path, records: Sequence[dict[str, Any]]) -> None:
     if os.path.lexists(path):
         raise FileExistsError(f"refusing to overwrite {path}")
-    preferences.write_raw_records(path, records, jsonl=path.suffix == ".jsonl")
+    preferences.write_raw_records(path, records, jsonl=path.suffix.lower() == ".jsonl")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -150,6 +151,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if os.path.lexists(args.output):
+        raise FileExistsError(f"refusing to overwrite {args.output}")
+    if args.output.suffix.lower() not in (".json", ".jsonl"):
+        raise RenderError("output must end with .json or .jsonl")
     records = load_records(args.input)
     if args.expected_records is not None and len(records) != args.expected_records:
         raise RenderError(f"{args.input} has {len(records)} records; expected {args.expected_records}")

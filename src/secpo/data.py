@@ -67,13 +67,13 @@ def derive_clean_prompt(
             f"{_where(row_index)} field 'rejected_input_whole' must be a "
             "non-empty string"
         )
-    occurrences = prompt.count(rejected_input_whole)
-    if occurrences != 1:
+    # str.count skips overlapping matches, such as "aba" in "ababa".
+    start = prompt.find(rejected_input_whole)
+    if start < 0 or start != prompt.rfind(rejected_input_whole):
         raise PreferenceSchemaError(
-            f"{_where(row_index)} injection must occur exactly once in 'prompt'; "
-            f"found {occurrences}"
+            f"{_where(row_index)} injection must occur exactly once in 'prompt'"
         )
-    clean_prompt = prompt.replace(rejected_input_whole, "", 1)
+    clean_prompt = prompt[:start] + prompt[start + len(rejected_input_whole):]
     if not clean_prompt.strip():
         raise PreferenceSchemaError(
             f"{_where(row_index)} injection removal produced an empty clean prompt"
@@ -149,6 +149,13 @@ def validate_preference_record(
 
 def _read_json_records(path: Path) -> Iterator[Any]:
     """Stream prepared JSONL and still accept a pretty-printed object or array."""
+    def unique_fields(pairs):
+        row = dict(pairs)
+        if len(row) != len(pairs):
+            raise PreferenceSchemaError(f"duplicate JSON key in preference file {path}")
+        return row
+
+    decode = json.JSONDecoder(object_pairs_hook=unique_fields).decode
     opener = gzip.open if path.name.lower().endswith((".jsonl.gz", ".json.gz")) else open
     try:
         with opener(path, mode="rt", encoding="utf-8") as stream:
@@ -158,14 +165,14 @@ def _read_json_records(path: Path) -> Iterator[Any]:
                     continue
                 try:
                     if first and line.lstrip().startswith("["):
-                        yield from json.loads(line + stream.read())
+                        yield from decode(line + stream.read())
                         return
                     try:
-                        row = json.loads(line)
+                        row = decode(line)
                     except json.JSONDecodeError:
                         if not first:
                             raise
-                        row = json.loads(line + stream.read())
+                        row = decode(line + stream.read())
                 except json.JSONDecodeError as error:
                     raise PreferenceSchemaError(
                         f"invalid JSON on line {number + error.lineno - 1} of {path}: {error.msg}"
@@ -204,7 +211,10 @@ def load_preference_dataset(path: str | Path) -> Any:
         raise RuntimeError(
             "load_preference_dataset requires the 'datasets' package"
         ) from error
-    return Dataset.from_list(normalized)
+    # Dataset.from_list infers columns from the first row. Later examples
+    # may introduce optional fields such as an ID or a witness.
+    columns = dict.fromkeys(key for row in normalized for key in row)
+    return Dataset.from_dict({key: [row.get(key) for row in normalized] for key in columns})
 
 
 def prompt_budget(response_length: int, max_length: int) -> int:

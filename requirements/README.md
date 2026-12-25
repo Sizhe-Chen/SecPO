@@ -19,12 +19,23 @@ uv venv --python 3.12 --seed .venv
 source .venv/bin/activate
 uv pip install -r requirements/experiments.txt
 uv pip check
-python -m pytest -q
+secpo-train --help
+secpo-train-tinker --help
+secpo-evaluate-utility --help
 ```
 
 In each new shell, run `source .venv/bin/activate` from this checkout.
 The editable install uses your current source files. If a command is
-missing, compare `which python` with `which secpo-train`.
+missing, compare `which python` with `which secpo-train`. The `--help`
+commands check the installed entry points without downloading model
+weights or contacting a provider.
+
+Run `python setup.py` in the repository root to verify and prepare the
+19,157 bundled Qwen3.6 preference pairs. It writes
+`outputs/data/qwen36_offline_preferences.jsonl.gz` and preserves identical
+output on subsequent runs. The scripts, dataset, templates and experiment
+configs live in the checkout. Installing the Python package alone provides
+the library and command-line entry points.
 
 [experiments.txt](experiments.txt) pins PyTorch 2.14.0 and a specific
 vLLM development wheel by URL and SHA-256. This build recognizes the
@@ -49,16 +60,23 @@ you compare or for none.
 
 ## Smaller installations
 
-The full environment has about 290 packages. These cover less and need no
-vLLM. Run one of them in place of `uv pip install -r requirements/experiments.txt`.
+For a smaller environment, choose one row in place of
+`uv pip install -r requirements/experiments.txt`. These options omit vLLM.
 
-| Purpose | Command | Packages |
-| --- | --- | ---: |
-| Demo, data preparation, local training and merging | `uv pip install -e '.[qwen4,distributed]'` | 76 |
-| Training on Tinker, also without a GPU | `uv pip install -e '.[qwen4,tinker]'` | 88 |
-| Writing configs only | `uv pip install pyyaml` and `export PYTHONPATH=src` | 1 |
+| Purpose | Command |
+| --- | --- |
+| Prepare the bundled Qwen3.6 data only | `python setup.py` with Python 3.11 or newer and no extra packages |
+| Write configs only | `uv pip install pyyaml` and `export PYTHONPATH=src` |
+| Demo, local training and merging | `uv pip install -e '.[qwen4,distributed]'` |
+| Training on Tinker, also without a GPU | `uv pip install -e '.[qwen4,tinker]'` |
 
-Add `test` to the brackets to run the tests with pytest.
+The `qwen4` extra selects the model libraries for all five profiles.
+On a CPU-only host, use `uv pip install --torch-backend cpu -e '.[qwen4,tinker]'`
+to skip the CUDA packages for Tinker. Use the full environment to serve
+Qwen4 or execute the utility benchmarks.
+
+For a local check of the data and packaging code, add `test` to the
+editable install, then run `python -m pytest -q tests/test_setup_entrypoint.py tests/test_data.py`.
 
 ## What else does each experiment need?
 
@@ -71,11 +89,10 @@ Add `test` to the brackets to run the tests with pytest.
 | [DTaP](../docs/dtap/README.md) | Verify and install the external SDK into this environment. DTaP also provisions its own isolated task services, browsers, containers and per-project dependencies. |
 | [PI-Smith](../docs/pismith/README.md) | Use this environment for vLLM and SEP evaluation. The external trainer and its AgentDojo client need the older stack below. |
 
-[White-box GCG](../gcg_agentdojo/README.md) and the
-[security experts for MoE models](../moe_security/README.md) use this
-environment too. The [30 ported defenses](../agentdojo_defenses/README.md)
-have their own: one for the control and 28 adapters, and one each for CaMeL
-and PFI, which need older packages.
+[White-box GCG](../gcg_agentdojo/README.md) uses the shared environment.
+The [30 ported defenses](../agentdojo_defenses/README.md) use a separate
+environment for the control and 28 adapters. CaMeL and PFI each need
+their own environment with older packages.
 
 ## The one additional trainer environment
 

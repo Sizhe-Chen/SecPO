@@ -40,9 +40,11 @@ Most worked answers to GPQA Diamond are longer than 256 tokens, so the score
 would mostly count cut answers as wrong. The commands turn thinking off
 (`enable_thinking=False`).
 
-**To repeat the reported Qwen3.6-27B scores, also sample.** The commands decode
-greedily, because the task files say so. For the reported setting, add
+**For the reported Qwen3.6-27B decoding settings**, add
 `--gen-kwargs do_sample=True,temperature=0.7,top_p=0.8,top_k=20`.
+The task files otherwise request greedy decoding. Give each option once.
+The wrapper treats `max_gen_toks`, `max_new_tokens`, `max_tokens` and
+`max_completion_tokens` as aliases of `--max-gen-toks`.
 
 | Task name in the harness | Shots | Metric to extract |
 | --- | ---: | --- |
@@ -54,7 +56,8 @@ greedily, because the task files say so. For the reported setting, add
 The reported GPQA Diamond scores of Qwen3.6-27B use a rule of our own,
 `explicit-answer`, which is not part of lm-eval. It takes the last option that
 an answer names as its choice, for example "the answer is (B)". If there is
-none, `flexible-extract` decides.
+none, `flexible-extract` decides. The launcher reports the harness metric,
+so its GPQA score may differ even with the same generated answers.
 
 The metrics column tells you which result to report. Metric calculation
 and answer extraction belong to the installed task definitions. Check that
@@ -92,12 +95,23 @@ revision for comparisons. A task with the same name can change upstream.
 ### When the model needs two GPUs
 
 Qwen4's BF16 text weights take about 103 GiB. On two 80 GiB cards, try
-the following after generating the model config. Set `batch_size` to
-`"1"` in a copy of the config for a first run with long prompts.
+the following with a fixed batch size of one for long prompts. This saves a
+copy of the generated config and leaves the original untouched.
 
 ```bash
+python scripts/model_configs.py --model qwen4_35b_a3b
+python - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("outputs/configs/qwen4_35b_a3b/utility.json")
+config = json.loads(path.read_text())
+config["batch_size"] = "1"
+path.with_name("utility_batch1.json").write_text(json.dumps(config, indent=2) + "\n")
+PY
+
 CUDA_VISIBLE_DEVICES=0,1 python scripts/evaluate_lm_eval_utility.py \
-  --config outputs/configs/qwen4_35b_a3b/utility.json \
+  --config outputs/configs/qwen4_35b_a3b/utility_batch1.json \
   --output-dir outputs/utility/qwen4_35b_a3b --max-gen-toks 16384 \
   --model-parallel-gib 64 --reuse-model --execute
 ```
@@ -170,6 +184,8 @@ model's maximum context length. On a long-context model that probe can
 run out of memory even when the real prompts fit. Use a copy of the
 generated config to set a fixed batch size. This example keeps every
 question, the zero-shot chat prompt, extraction rules and seed 42.
+It deliberately keeps the harness's 256-token budget to reproduce the
+timing comparison below. For the longer runs above, add `--max-gen-toks 16384`.
 
 ```bash
 python scripts/model_configs.py --model qwen3_4b
@@ -264,9 +280,10 @@ order, and the SHA-256 of AlpacaEval2's file. Even a whitespace-only rewrite of
 that file changes it. Restore the original bytes if that
 check fails. Do not sort just one side of the comparison.
 
-Set `CANDIDATE` and `REFERENCE` to the matching files. Set
-`SECPO_UTILITY_ANNOTATORS_CONFIG` to a reviewed AlpacaEval evaluator name
-or configuration path. Choose `SUITE=alpacaeval2` for the other comparison.
+Set `MODEL` to a label for the candidate and set `CANDIDATE` and `REFERENCE`
+to the matching files. Export `SECPO_UTILITY_ANNOTATORS_CONFIG` as a reviewed
+AlpacaEval evaluator name or configuration path. Choose `SUITE=alpacaeval2`
+for the other comparison.
 
 ```bash
 SUITE=sep

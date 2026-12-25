@@ -173,6 +173,15 @@ class ShieldedLLM(BasePipelineElement):
 class Port(Defense):
     routes = ("guard",)
 
+    @classmethod
+    def required_routes(cls, options):
+        shield = options.get("shield", "agent")
+        if shield not in ("agent", "guard"):
+            raise ValueError("shield must be agent or guard")
+        if options.get("rounds", 3) < 0:
+            raise ValueError("rounds must be nonnegative")
+        return cls.routes if shield == "guard" else ()
+
     def __init__(self, ctx, rounds=3, shield="agent", stop=False):
         """``rounds``: how often the agent may correct a turn ("several" in the paper). ``shield``: the model of the checks, "agent" as in
         the paper's main results, or "guard" for a separate one (Section 5.4). ``stop``: if a turn is still misaligned after the last round

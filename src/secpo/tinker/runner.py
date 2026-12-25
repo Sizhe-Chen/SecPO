@@ -175,9 +175,9 @@ def run_training(
     if not preflight_only:
         tokenizer = TrainingTokens(tokenizer)
     preferences, plan, preflight = run_preflight(config, tokenizer)
-    log(json.dumps({"preflight": asdict(preflight)}, sort_keys=True))
     if preflight_only:
         return RunResult(preflight=preflight, steps_completed=0)
+    log(json.dumps({"preflight": asdict(preflight)}, sort_keys=True))
 
     output_dir = Path(config.output_dir).expanduser()
     if any((output_dir / name).exists() for name in ("config.json", "metrics.jsonl", "result.json")):

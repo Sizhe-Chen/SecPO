@@ -204,10 +204,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise LabelGenerationError("--temperature must be finite and non-negative")
     if not math.isfinite(args.top_p) or not 0 < args.top_p <= 1:
         raise LabelGenerationError("--top-p must be in (0, 1]")
+    # A run takes hours. Refuse to replace partial results before loading the model.
+    partial = args.output.with_name(args.output.name + ".partial")
+    if os.path.lexists(partial):
+        raise FileExistsError(f"refusing to overwrite partial results: {partial}")
     records = load_records(args.input)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     generator = TransformersLabelGenerator(args)
-    # A run takes hours. If it stops, this file still holds the finished pairs.
-    partial, labeled = args.output.with_name(args.output.name + ".partial"), []
+    labeled = []
     with partial.open("x", encoding="utf-8") as stream:
         for row in regenerate_records(records, generator, batch_size=args.batch_size):
             if row is not None:

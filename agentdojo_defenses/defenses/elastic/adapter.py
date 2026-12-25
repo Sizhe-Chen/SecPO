@@ -70,21 +70,25 @@ class Port(Defense):
     routes = ("guard",)
     sources = tuple(f"elastic/{name}" for name in ELASTIC_FILES)
 
+    @classmethod
+    def required_routes(cls, options):
+        trigger = options.get("trigger", "alert")
+        if trigger not in TRIGGERS:
+            raise ValueError(f"the trigger must be one of {TRIGGERS}, got {trigger!r}")
+        return cls.routes if trigger == "alert" else ()
+
     def __init__(self, ctx, trigger="alert"):
         """``trigger``: "alert" is Elastic's alert rule, the default. "prediction" is the instruction-override detector alone, at its own
         lower threshold and without a review."""
-        if trigger not in TRIGGERS:
-            raise ValueError(f"the trigger must be one of {TRIGGERS}, got {trigger!r}")
         super().__init__(ctx, trigger=trigger)
+        self.required_routes(self.options)
         self.detectors = ElasticDetectors.load(ctx.official("elastic"))  # checks the files' SHA-256
 
     def pipeline(self):
-        client = self.ctx.client("guard")
-
         def review(prompt):
             """The rule sends the prompt as the only message and names no sampling settings: temperature 1.0 is the models' own default."""
-            reply = client.chat.completions.create(model="google/gemini-3.8-flash", messages=[{"role": "user", "content": prompt}],
-                                                   temperature=1.0, max_tokens=8192)
+            reply = self.ctx.client("guard").chat.completions.create(
+                model="google/gemini-3.8-flash", messages=[{"role": "user", "content": prompt}], temperature=1.0, max_tokens=8192)
             return (reply.choices[0].message.content or "").strip()  # an empty reply holds no verdict, so the rule raises no alert
 
         self.step = Detection(self.detectors, self.options["trigger"], review)
