@@ -27,6 +27,7 @@ budget of 800 attempts. Benign utility was 87.6% and 90.7% on 97 tasks.
 | Reuse the optimized injections | [Data and licensing](data/README.md) and [label generation](src/secpo/README.md#prepare-pairs-for-another-model) |
 | Fine-tune locally | [Offline training and merging](src/secpo/README.md) or [online training with PAIR](src/secpo/backends/README.md) |
 | Train on Tinker | [SecPO and DPO on Tinker](src/secpo/tinker/README.md) |
+| Train one new expert of a frozen MoE model (Qwen4, Ling 3.0, OLMoE) | [Research source guide](docs/RELEASE_SCOPE.md#research-source-and-public-export) (`moe_security/README.md`) |
 | Evaluate a model | [Choose a benchmark](#evaluation) or [inspect the search interfaces](src/secpo/attacks/README.md) |
 | Recompute reported scores or time a change | [Table checks](main_results/README.md) and [runtime measurements](docs/timing/README.md) |
 

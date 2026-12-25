@@ -1,0 +1,27 @@
+{
+  "training": {
+    "model_name_or_path": "inclusionAI/Ling-3.0-tiny",
+    "model_revision": "9a98e35fe1c9ee255f78dd64771c7ae15a799481",
+    "data_file": "outputs/data/ling_3_0_tiny_offline_preferences.jsonl.gz",
+    "output_dir": "outputs/moe_security/ling_3_0_tiny",
+    "reference_dir": "outputs/moe_security/ling_3_0_tiny/reference_scores",
+    "beta": 0.1,
+    "max_length": 4608,
+    "max_prompt_length": 512,
+    "learning_rate": 0.00016,
+    "num_train_epochs": 1,
+    "gradient_accumulation_steps": 64,
+    "warmup_ratio": 0.03,
+    "seed": 42
+  },
+  "methods": {
+    "lora": {"kind": "lora", "rank": 64, "alpha": 8, "dropout": 0.1},
+    "lora_matched": {"kind": "lora", "rank": 93, "alpha": 11.625, "dropout": 0.1},
+    "lora_experts": {"kind": "lora", "rank": 64, "alpha": 8, "dropout": 0, "expert_rank": 8},
+    "defensive_token": {"kind": "defensive_token", "tokens": 5, "learning_rate": 0.1},
+    "routed_one": {"kind": "routed", "layers": "one", "start_rate": 0.0625},
+    "routed_all": {"kind": "routed", "layers": "all", "start_rate": 0.0625},
+    "always_on_one": {"kind": "always_on", "layers": "one", "scale": 0.1},
+    "always_on_all": {"kind": "always_on", "layers": "all", "scale": 0.1}
+  }
+}

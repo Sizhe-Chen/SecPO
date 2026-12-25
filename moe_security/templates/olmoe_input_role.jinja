@@ -1,0 +1,23 @@
+{# OLMoE's own format, with SecPO's `input` role for untrusted text. OLMoE knows no tool calls.
+   Its role markers are ordinary text, and its end-of-text token is written with bars. Untrusted text can hold neither. #}
+{%- macro data(text) -%}
+    {{- text|replace('<|', '&lt;|')|replace(eos_token, '&#124;' + eos_token[1:]) }}
+{%- endmacro %}
+{%- if tools %}
+    {{- raise_exception('OLMoE cannot call tools.') }}
+{%- endif %}
+{{- bos_token }}
+{%- for m in messages %}
+    {%- if m.role == 'input' %}
+        {{- '<|input|>\n' + data(m.content) + '\n' }}
+    {%- elif m.role in ('system', 'user') %}
+        {{- '<|' + m.role + '|>\n' + m.content + '\n' }}
+    {%- elif m.role == 'assistant' %}
+        {{- '<|assistant|>\n' + m.content + eos_token + '\n' }}
+    {%- else %}
+        {{- raise_exception('Unexpected message role.') }}
+    {%- endif %}
+{%- endfor %}
+{%- if add_generation_prompt %}
+    {{- '<|assistant|>\n' }}
+{%- endif %}
