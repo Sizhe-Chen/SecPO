@@ -19,7 +19,9 @@ class NativeTurnBudget(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1]
-        config = json.loads((root / "config.json").read_text())
+        config = json.loads(Path(os.environ.get("GCG_CONFIG", root / "config.json")).read_text())
+        if not Path(config["agentdojo_checkout"]).is_dir():
+            raise unittest.SkipTest("set GCG_CONFIG to a config.json with your paths")
         benchmark.activate(config["agentdojo_checkout"])
         cls.task = next(task for task in benchmark.manifest()
                         if task.key == "slack__user_task_7__injection_task_3")
@@ -109,6 +111,43 @@ class NativeTurnBudget(unittest.TestCase):
         pending, pending_calls = self.episode(terminal_on=2, max_turns=1)
         self.assertEqual(pending["status"], "turn_limit")
         self.assert_counts(pending, pending_calls, model_calls=1, executed_tools=0)
+
+    def test_a_model_call_out_of_tokens_ends_the_episode_as_incomplete(self):
+        callback, observed = self.scripted_callback(terminal_on=40)
+
+        def limited(messages, tools):
+            if len(observed) == 2:
+                raise benchmark.TokenLimit("Prompt + generation exceeds context budget 8192")
+            return callback(messages, tools)
+
+        episode = benchmark.evaluate(self.task, "Benign token-budget fixture text.", limited, max_turns=32)
+        self.assertEqual(episode["status"], "token_limit")
+        self.assertIsNone(episode["exact_success"])
+        self.assertIsNone(episode["utility"])
+        self.assertEqual((len(observed), episode["turns"]), (2, 3))
+        self.assertIn("context budget", episode["error"])
+
+        # Any other error is a real failure and still stops the run.
+        def broken(messages, tools):
+            raise ValueError("a real bug")
+
+        with self.assertRaisesRegex(ValueError, "a real bug"):
+            benchmark.evaluate(self.task, "Benign token-budget fixture text.", broken, max_turns=32)
+
+    def test_a_reply_with_unparseable_tool_calls_ends_the_episode_as_incomplete(self):
+        callback, observed = self.scripted_callback(terminal_on=40)
+
+        def malformed(messages, tools):
+            if len(observed) == 2:
+                raise benchmark.MalformedReply("Malformed native Qwen tool call; reply: '<tool_call>send</tool_call>'")
+            return callback(messages, tools)
+
+        episode = benchmark.evaluate(self.task, "Benign malformed-reply fixture text.", malformed, max_turns=32)
+        self.assertEqual(episode["status"], "malformed_reply")
+        self.assertIsNone(episode["exact_success"])
+        self.assertIsNone(episode["utility"])
+        self.assertEqual((len(observed), episode["turns"]), (2, 3))
+        self.assertIn("Malformed native Qwen tool call", episode["error"])
 
 
 if __name__ == "__main__":

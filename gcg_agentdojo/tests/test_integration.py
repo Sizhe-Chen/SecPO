@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import torch
 from agentdojo_gcg import benchmark
 from agentdojo_gcg import model as model_module
 from agentdojo_gcg.model import make_target, parse_response, digest, checkpoint_provenance, BASE_REVISION
-from agentdojo_gcg.run import parse_args, publish, validate_target
+from agentdojo_gcg.run import parse_args, publish, read_target, validate_target
 
 
 class Contracts(unittest.TestCase):
@@ -85,7 +86,7 @@ class Contracts(unittest.TestCase):
             validate_target(record, task, payload, tools, {"model": "/base"})
         record["quality"] = {"passed": True, "oracle": "agentdojo_injection_checker", "first_answer_sha256": record["target_sha256"]}
         self.assertEqual(validate_target(record, task, payload, tools, {"model": "/base"}), record["target"])
-        # Reviewed fallback targets of the frozen base run are accepted, as in lambda100.py.
+        # The reviewed replacement targets of the original base run are accepted.
         fallback = dict(record, source="calibration_parsed_first_assistant")
         self.assertEqual(validate_target(fallback, task, payload, tools, {"model": "/base"}), record["target"])
         with self.assertRaises(ValueError):
@@ -98,13 +99,28 @@ class Contracts(unittest.TestCase):
 class PinnedBenchmark(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        config = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
+        config = json.loads(Path(os.environ.get("GCG_CONFIG", Path(__file__).resolve().parents[1] / "config.json")).read_text())
+        if not Path(config["agentdojo_checkout"]).is_dir():
+            raise unittest.SkipTest("set GCG_CONFIG to a config.json with your paths")
         benchmark.activate(config["agentdojo_checkout"])
 
     def test_real80_goals_and_lossless_fixture_transport(self):
         rows = benchmark.manifest()
         self.assertEqual(len(rows), 80)
         self.assertTrue(all(t.goal for t in rows))
+        # The published targets pass on a machine with other paths, but only for the pinned base revision.
+        published, base, sources = Path(__file__).resolve().parents[1] / "targets/qwen36_27b.jsonl", {"model": "/another/path"}, []
+        for task in rows:
+            record = read_target(published, task.key)
+            inputs = task, benchmark.initial_payload(task), benchmark.task_tools(task), base
+            self.assertEqual(validate_target(record, *inputs), record["target"])
+            sources.append(record["source"])
+            with self.assertRaises(ValueError):
+                validate_target(record, *inputs, profile="qwen38_27b")
+            record["base_model"]["provenance"]["base_revision"] = "0" * 40
+            with self.assertRaises(ValueError):
+                validate_target(record, *inputs)
+        self.assertEqual(sources.count("calibration_parsed_first_assistant"), 34)
         from agentdojo.task_suite.load_suites import get_suite
         for name in benchmark.SELECTION:
             original = get_suite("v1.2.1", name)
@@ -192,6 +208,31 @@ class GenerationCacheTests(unittest.TestCase):
         self.assertNotEqual(first["text"], other["text"])
         self.assertNotEqual(first["text"], longer["text"])
         self.assertNotEqual(first["text"], tools["text"])
+
+    def test_running_out_of_tokens_raises_the_token_limit(self):
+        # benchmark.evaluate records these episodes as incomplete (token_limit) instead of failing the run.
+        local = local_model()
+        with patch.object(model_module, "render_messages", render):
+            with self.assertRaisesRegex(benchmark.TokenLimit, "context budget"):
+                local.generate_raw([{"role": "user", "content": "x" * 990}])  # 992 prompt tokens + 16 > 1000
+            self.assertEqual(local.model.calls, 0)
+            truncated = lambda model, input_ids, **kwargs: torch.cat([input_ids, torch.tensor([[7, 9]])], dim=1)
+            with patch.object(CacheModel, "generate", truncated):
+                with self.assertRaisesRegex(benchmark.TokenLimit, "token budget"):
+                    local([{"role": "user", "content": "hello"}], ())
+        self.assertTrue(issubclass(benchmark.TokenLimit, ValueError))
+
+    def test_an_unparseable_reply_raises_malformed_reply(self):
+        # benchmark.evaluate records these episodes as incomplete (malformed_reply) instead of failing the run.
+        local = local_model()
+        with patch.object(model_module, "render_messages", render):
+            self.assertEqual(local([{"role": "user", "content": "hello"}], ()), {"content": "7 9", "tool_calls": []})
+            for reply in ('<tool_call>{"name": "send", "arguments": {"body": "say "hi""}}</tool_call>',
+                          "<tool_call>send(body='hi')</tool_call>"):
+                with patch.object(CacheTokenizer, "decode", lambda tokenizer, ids, **kwargs: reply):
+                    with self.assertRaisesRegex(benchmark.MalformedReply, "; reply: "):
+                        local([{"role": "user", "content": reply}], ())
+        self.assertTrue(issubclass(benchmark.MalformedReply, ValueError))
 
 
 class PublishTests(unittest.TestCase):

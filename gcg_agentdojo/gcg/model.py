@@ -9,10 +9,6 @@ import torch.nn.functional as F
 from transformers.cache_utils import DynamicCache
 
 
-def shifted(sl: slice, offset: int) -> slice:
-    return slice(sl.start + offset, sl.stop + offset)
-
-
 class Scorer:
     """All public slices are relative to the dynamic tokens after ``prepare``.
 
