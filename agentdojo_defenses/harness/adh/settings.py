@@ -50,7 +50,7 @@ def victim_file(name: str) -> dict[str, Any]:
 
 
 def victim_config(name: str, defense: str | None):
-    """The agent's settings, in the form the earlier runs used. ``defense`` is AgentDojo's own repeat_user_prompt or None."""
+    """The agent's settings. ``defense`` is AgentDojo's own repeat_user_prompt or None."""
     from secpo.evaluation.agentdojo_qwen36 import AgentDojoConfig
 
     value = victim_file(name)

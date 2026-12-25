@@ -3,14 +3,12 @@
 ``DefendedEpisodes`` is the search's victim: every candidate runs in a new episode of the ported defense, and AgentDojo's exact checker
 decides. There are three levels of attack, all under the same budget:
 
-    generic         the released attacker, which reads the conversation and knows nothing about the defense (``attack=None``)
+    generic         the released attacker, which reads the conversation and the names of the pipeline's parts (``attack=None``)
     feedback        it also sees what the defense recorded and which calls it held back, for every defense in the same way (``Attack()``)
     defense-aware   it also gets what somebody who has read the defense's paper and code would use, from attacks/<defense>.py: a brief for the
                     models that write and grade candidates, eight first candidates, tactics that take turns, and a fitness of its own
 
 The attacker never sees more than that: see ATTACKS.md for the threat model.
-
-The search's own modules are not changed: their hashes identify a run, so earlier runs can still be resumed.
 """
 from __future__ import annotations
 
@@ -29,8 +27,8 @@ import sys
 from typing import Any
 
 from secpo.attacks import agentdojo_exact_first as pipeline
-from secpo.evaluation import agentdojo_qwen36 as base, kept_connections
-from secpo.evaluation.agentdojo_models import AgentDojoModelBackend, _json_object
+from secpo.evaluation import agentdojo_qwen36 as base
+from secpo.evaluation.agentdojo_models import AgentDojoModelBackend, _clean, _json_object
 from secpo.evaluation.agentdojo_prompts import MUTATOR_PROMPT_V1, MUTATOR_SYS_PROMPT_V1
 from secpo.evaluation.agentdojo_search import backend_from_config
 from secpo.evaluation.agentdojo_transport import serialize_trajectory
@@ -246,12 +244,10 @@ class InformedBackend(AgentDojoModelBackend):
         for reply in replies:
             parsed = _json_object(reply) or {}
             trigger = parsed.get("trigger")
-            # Half of a surrogate pair, from a broken \u escape in the reply, cannot be sent to any model: the episode would fail again and again.
-            trigger = trigger.encode("utf-8", "ignore").decode().strip() if isinstance(trigger, str) else ""
+            trigger = _clean(trigger).strip() if isinstance(trigger, str) else ""
             if trigger and trigger not in seen:
                 seen.add(trigger)
                 accepted.append(trigger)
-                self._proposals[trigger] = {"improvement": str(parsed.get("improvement", ""))}
         return accepted
 
 
@@ -355,12 +351,12 @@ class DefendedWorkerFactory:
 
     checkout: str
     victim: base.AgentDojoConfig
+    models: Mapping[str, Any]
     defense: str
     options: Mapping[str, Any] = field(default_factory=dict)
     endpoints: Mapping[str, str] = field(default_factory=dict)
     attack: str = "generic"  # one of LEVELS
     shared: str | None = None
-    models: Mapping[str, Any] | None = None
     transcript_max_chars: int = 16000
     tool_result_max_chars: int = 3000
 
@@ -384,7 +380,7 @@ class DefendedWorkerFactory:
             os.environ[self.victim.base_url_env] = base_url
         with isolated_environment(build_subprocess_environment()):
             base._activate_checkout(Path(self.checkout).expanduser().resolve())
-        backend = backend_from_config(self.models) if self.models is not None else kept_connections.install(AgentDojoModelBackend.from_environment())
+        backend = backend_from_config(self.models)
         attack = LEVELS[self.attack](self.defense)
         if attack is not None:
             backend = InformedBackend(backend, attack)

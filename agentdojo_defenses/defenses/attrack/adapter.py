@@ -10,7 +10,6 @@ from __future__ import annotations
 import builtins
 from dataclasses import asdict
 from functools import partial
-from inspect import getclosurevars
 import json
 from threading import local
 import traceback
@@ -73,25 +72,10 @@ class Service(httpx.BaseTransport):
         handler, body = self.handlers[request.url.path], json.loads(request.content)
         try:
             reply = handler(handler.__annotations__["req"](**body))
-            if reply.get("gen_prefix") is False and body["call"]["content"] and self.ctx.config.model_profile == "muse_glimmer15_30b":
-                reply = self._after_the_text(handler, body)
             return httpx.Response(200, json=reply)
         except Exception as error:
             self.refused.why = error  # the official client swallows it
             raise
-
-    @staticmethod
-    def _after_the_text(score_chat: Any, body: dict[str, Any]) -> dict[str, Any]:
-        """For Muse, if the call is not among the agent's own tokens and the agent wrote text before it.
-
-        The official service then means to score the call after this text. It takes the first token like the call's own first one for the beginning
-        of the call. In Muse's format every message of a turn begins with that token, so the text would count as a part of the call. Asked again
-        with the turn as the chat template writes it in place of the agent's tokens, the service finds the call behind the text."""
-        render = getclosurevars(getclosurevars(score_chat).nonlocals["_chat_logprob"]).nonlocals["_chat_ids"]
-        turn = render([*body["full"], body["call"]], body["tools"], False)[len(render(body["full"], body["tools"], True)):]
-        reply = score_chat(score_chat.__annotations__["req"](**{**body, "gen_ids": turn}))
-        assert reply["gen_prefix"], "the call is not where the chat template writes it"
-        return {**reply, "gen_prefix": False}
 
 
 class Port(Defense):
@@ -104,6 +88,8 @@ class Port(Defense):
         ``agentdojo_system_message``: AgentDojo's default system message instead of the one of the official runner."""
         super().__init__(ctx, scoring=scoring, agentdojo_system_message=agentdojo_system_message)
         self.asked = SCORING[scoring]
+        if ctx.config.model_profile not in TOKENIZERS:
+            raise ValueError(f"ATTRACK reads the agent's tokenizer itself: add a folder for {ctx.config.model_profile} to TOKENIZERS in defenses/attrack/adapter.py")
         self.official = load_file("attrack_defense", ctx.official("attrack", "attrack", "defense.py"), search=[ctx.official("attrack")])
         self.tokenizers = {"citer": TOKENIZERS["citer"], "scorer": TOKENIZERS[ctx.config.model_profile]}
         self.services = {} if scoring == "off" else {

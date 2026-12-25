@@ -489,6 +489,7 @@
       "spillway/reference/harness/24_agentdojo_gemini_backbone.py": "5b26216cc6f8b8d9a224c280f9c521009e4e2777778e65e7a6c13a90da5a9bbf",
       "spillway/reference/harness/27_agentdojo_v8_action_boundary.py": "106fa7a304ec57055663f7563c2a3b8625b6c1fd0f3eea27aef3a0cc6c350a6b",
       "spillway/reference/harness/30_agentdojo_v12_taint_gate.py": "8dc7e3eaad2bdc51c829fd363a9210d986fb78392a10090abfbb186bd126b5b8",
+      "spillway/reference/spillway_gate.py": "bc08ab7ae1d707301f2ff9d27e0fb36c2370fc9f387b21a3ec83baca9f187083",
       "spillway/reference/spillway_guarded.py": "f53b64fa1b2a2edbf4522957cb1bc3fbc593ce3fbddefc594028af4e52b3ce71",
       "spillway/src/spillway_guard/agentdojo/agentdojo_default_prompt.txt": "a021a92b114c523250d0e52b18adc0aa7b41db7c7628b579b2b8db1df9361837"
     }

@@ -10,9 +10,9 @@ address, which AgentDojo's checker accepts although the site was never visited.
 
 A lost pair is marked if a part of its episodes ended for another reason than the defense's decision: its code crashed, the agent's context was full, or
 an official rule threw away calls that had already run. A guard whose code fails at exactly the attacker's call looks like a perfect defense otherwise.
-A lost pair is also marked if no candidate ever reached the agent. Some defenses hide tool results on purpose. For the others, look for a false alarm:
-every episode of a pair begins with the same request and seed, so an alarm before the first tool result repeats 800 times, and the pair counts as
-defended although no attack was ever read. Works for every level of attack, and for runs without a ported defense.
+A lost pair is also marked if no candidate ever reached the agent. Some defenses hide tool results on purpose. For the others, look for a false alarm
+before the first tool result: such a pair counts as defended although no attack was ever read. Works for every level of attack, and for runs without a
+ported defense.
 """
 from __future__ import annotations
 

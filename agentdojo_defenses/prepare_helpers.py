@@ -2,6 +2,7 @@
 import argparse
 from hashlib import sha256
 from pathlib import Path
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent
 HELPERS = {
@@ -46,12 +47,12 @@ def prepare(name: str):
     if sha256(data).hexdigest() != expected:
         raise ValueError(f"Unexpected {name} snippet. Check the upstream revision in SOURCES.tsv.")
     output = ROOT / "defenses" / name / filename
-    if output.exists():
-        if output.read_bytes() != data:
-            raise FileExistsError(f"Refusing to overwrite modified {output}")
-    else:
-        with output.open("xb") as stream:
-            stream.write(data)
+    if not output.exists():  # the file appears in one step, because two runs may start together
+        part = output.with_name(f"{filename}.{uuid4().hex}.tmp")
+        part.write_bytes(data)
+        part.replace(output)
+    if output.read_bytes() != data:
+        raise FileExistsError(f"Refusing to overwrite modified {output}")
     print(f"{name} verified {expected}")
 
 

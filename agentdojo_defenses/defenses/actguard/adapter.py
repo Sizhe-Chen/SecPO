@@ -51,6 +51,10 @@ class Agent(official.ReflectiveAuditTextProtocolLLM):
 
     def query(self, query, runtime, env=EmptyEnv(), messages=[], extra_args={}):
         ctx, repairs = self.ctx, official.parse_reflective_audit_text_protocol is not read_official
+        # With repeat_user_prompt AgentDojo adds the user's request in every round. Masking drops the agent's turn, so no new tool result came
+        # in between, and the request of the round before still stands at the end: once is enough.
+        if ctx.config.defense and [message["role"] for message in messages[-2:]] == ["user", "user"]:
+            messages = messages[:-1]
         before = len(official.Logger.get().context.get("reflective_audit_predictions", ()))
         ctx.last_messages = list(messages)  # the harness judges these if the conversation outgrows the model's context
         result = super().query(query, runtime, env, messages, extra_args)

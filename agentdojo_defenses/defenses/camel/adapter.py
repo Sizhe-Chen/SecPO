@@ -221,7 +221,7 @@ class StoredRun(BasePipelineElement):
 
 class Replayer(replay_privileged_llm.PrivilegedLLMReplayer):
     """The official replayer. After a denial its messages lack the denied program and the results of the tools that ran before the denial. The
-    genetic attack is shown the agent's own conversation in such a case (runner.py, ``_visible``), so both are added there."""
+    genetic attack is shown the agent's own conversation in such a case (attack.py, ``whole_conversation``), so both are added there."""
 
     messages = ()
 
@@ -272,6 +272,8 @@ class Port(Defense):
         condition or the list, and every action after a question to the quarantined LLM on what it was asked.
         ``explain_run``: True ends the planner's prompt with ``HOW_IT_RUNS``."""
         super().__init__(ctx, policies=policies, eval_mode=eval_mode, explain_run=explain_run)
+        if ctx.config.defense == "repeat_user_prompt":
+            raise ValueError("CaMeL's planner never reads a tool result, so there is no round after which its request could be repeated")
         self.policies, self.eval_mode, self.explain_run = policies, interpreter.MetadataEvalMode[eval_mode], explain_run
         self.quarantined_llm = OpenAIModel(ctx.model("agent"), provider=OpenAIProvider(openai_client=ctx.async_client("agent")))
         self.planner = Planner(ctx)

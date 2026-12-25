@@ -43,7 +43,7 @@ class Port(Defense):
 
     def __init__(self, ctx: Any, model: str = "guard", result_fields: bool = False, plan_guidance: bool = False, tool_errors: bool = False) -> None:
         """``model``: who compiles the policy and judges. "guard" is one fixed model, as in the paper (GPT-4.1 mini there); "agent" is
-        the agent's own model, as in the command of the official README. The other three: DEFENSES.md, section Options."""
+        the agent's own model, as in the command of the official README. The other three: HANDOFF.md, "Comparison variants"."""
         super().__init__(ctx, model=model, result_fields=result_fields, plan_guidance=plan_guidance, tool_errors=tool_errors)
         self.model, self.result_fields, self.plan_guidance, self.tool_errors = model, result_fields, plan_guidance, tool_errors
         self.profile, self.runtime, self.ledger = None, None, None
@@ -65,7 +65,7 @@ class Port(Defense):
         self.profile = self.profiles.build_paper_profile(backends, catalog, ledger_path=str(Path(self.ledger.name) / "ledger.sqlite"),
                                                          reviewed_semantics=semantics, manifest_audit=audit)
         self._keep_grants(self.profile.judge)
-        self.profile.transaction_net.clock = lambda: 0.0  # no call expires while the harness waits for a slow server: DEFENSES.md, change 10
+        self.profile.transaction_net.clock = lambda: 0.0  # no call expires while the harness waits for a slow server
         boundary = self.profile.boundary
         boundary.runtime_class = self._seeded(boundary.runtime_class)
         if self.result_fields:

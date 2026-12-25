@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Elastic-2.0
 # Copyright Elasticsearch B.V. and/or licensed to Elasticsearch B.V. under one or more
 # contributor license agreements. This file is licensed under the Elastic License 2.0
-# (third_party/licenses/Elastic-License-2.0.txt), not under this repository's license.
+# (LICENSE.txt in this folder), not under this repository's license.
 # MODIFIED: the SecPO authors translated Elastic's Painless scripts to Python.
 """Elastic's prompt-injection detectors and alert rule, ported to Python.
 
@@ -12,8 +12,8 @@ https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents.
 
 Models, vocabularies, character tables, parameters, and the review prompt are read
 from Elastic's own pinned files, which are not bundled (see
-``third_party/README.md``). The functions here are ported from the Painless scripts
-in those files.
+``agentdojo_defenses/THIRD_PARTY.md``). The functions here are ported from the
+Painless scripts in those files.
 
 Painless indexes strings by UTF-16 unit. Inside this module, text is therefore held
 with one character per unit (``_units``) and joined again (``_text``) on the way out.
@@ -661,7 +661,7 @@ class ElasticDetectors:
         for name, expected in ELASTIC_FILES.items():
             path = Path(directory).expanduser() / name
             if not path.is_file():
-                raise ValueError(f"missing Elastic file {path}; see third_party/README.md")
+                raise ValueError(f"missing Elastic file {path}; see agentdojo_defenses/THIRD_PARTY.md")
             files[name] = path.read_bytes()
             if hashlib.sha256(files[name]).hexdigest() != expected:
                 raise ValueError(f"{path} does not match its pinned SHA-256")

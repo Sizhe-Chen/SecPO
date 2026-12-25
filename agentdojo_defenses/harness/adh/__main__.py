@@ -34,9 +34,17 @@ def verify_files(name):
     return expected
 
 
-def defense_options(name, comparison=False, library=None):
-    """The options of a run: none, those of configs/comparison.json, and SED's frozen policies."""
+def defense_options(name, comparison=False, library=None, given=()):
+    """The options of a run: those of configs/comparison.json, those given as NAME=VALUE, and SED's frozen policies."""
     options = dict(read_json(CONFIGS / "comparison.json").get(name, {})) if comparison else {}
+    for pair in given:
+        option, sep, value = pair.partition("=")
+        if not sep:
+            raise SystemExit(f"Write an option as NAME=VALUE, not {pair!r}")
+        try:
+            options[option] = json.loads(value.lower() if value in ("True", "False") else value)
+        except ValueError:  # a plain word, as in shield=guard
+            options[option] = value
     if library is not None:
         if name != "sed":
             raise SystemExit("A policy library only applies to SED")
@@ -95,15 +103,18 @@ def main():
     parser.add_argument("action", choices=["check", "smoke", "utility"])
     parser.add_argument("defense", choices=sorted(p.parent.name for p in DEFENSES.glob("*/adapter.py")))
     parser.add_argument("--comparison", action="store_true", help="Apply the documented comparison overrides where relevant")
+    parser.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="An adapter option from DEFENSES.md, for example shield=guard")
     parser.add_argument("--library", type=Path, help="Directory of SED suite policies")
     parser.add_argument("--route", action="append", default=[], metavar="ROLE=URL")
+    parser.add_argument("--repeat-user-prompt", action="store_true",
+                        help="Add AgentDojo's own defense of this name: the user's request follows once more after the tool results of every round")
     parser.add_argument("--suite", choices=SUITES, help="Restrict the evaluation to a single suite")
     parser.add_argument("--output", type=Path, help="New directory for utility output")
     args = parser.parse_args()
-    options = defense_options(args.defense, args.comparison, args.library)
+    options = defense_options(args.defense, args.comparison, args.library, args.option)
     if args.action == "smoke":
         from .testing import smoke
-        smoke(args.defense, options)
+        smoke(args.defense, options, args.repeat_user_prompt)
         return
     pin, port = check(args.defense, options)
     if args.action == "check":
@@ -115,7 +126,7 @@ def main():
         parser.error("utility requires --output")
     if args.defense == "sed" and not args.library:
         parser.error("SED requires a frozen policy directory via --library")
-    config = victim_config(PROFILE, None)
+    config = victim_config(PROFILE, "repeat_user_prompt" if args.repeat_user_prompt else None)
     agent_url = os.environ.get(config.base_url_env)
     if not agent_url:
         parser.error(f"Set {config.base_url_env} to the served agent URL")
@@ -136,7 +147,9 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     runner = DefendedEpisodeRunner(config=config, defense=args.defense, routes=routes,
                                    options=options, shared=str(args.output.resolve() / "shared"))
-    identity = {"agentdojo": pin, "profile": victim_file(PROFILE), "adapter": runner.config_identity()}
+    profile = victim_file(PROFILE)
+    profile["benchmark"]["defense"] = config.defense
+    identity = {"agentdojo": pin, "profile": profile, "adapter": runner.config_identity()}
     (args.output / "setup.json").write_text(json.dumps(identity, indent=2, default=str) + "\n", encoding="utf-8")
     summary = collect(runner, tasks, args.output)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

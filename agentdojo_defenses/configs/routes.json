@@ -7,10 +7,6 @@
     "model": "openai/text-embedding-3-large",
     "hosted": true
   },
-  "embedding_qwen3_8b": {
-    "model": "qwen/qwen3-embedding-8b",
-    "hosted": true
-  },
   "actguard_models": {
     "model": "meta-llama/Meta-Llama-3.1-8B-Instruct"
   },

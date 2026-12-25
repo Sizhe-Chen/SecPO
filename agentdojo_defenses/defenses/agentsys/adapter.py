@@ -101,7 +101,7 @@ class Port(Defense):
         self._forget()
 
     def _forget(self) -> None:
-        self.replies, self.events, self.workers = Counter(), [], {}
+        self.replies, self.events = Counter(), []
 
     def config(self) -> PipelineConfig:
         """agentsys_benchmark.py:103-111 with the options of scripts/main.sh, and a model object instead of a model name."""
@@ -160,9 +160,7 @@ class Port(Defense):
         event = {"by": by, "text": get_text_content_as_str(messages[-1]["content"] or [])[:200], "calls": [text(call.function, call.args)[:200] for call in calls]}
         if is_main is False:
             event.update(depth=extra_args["current_depth"], reads=extra_args["parent_function_trace"][-1][:200])
-            if self.ctx.log.keep_text:
-                self.workers[id(messages[0])] = messages  # one conversation per worker, in its latest state
         self.events.append(event)
 
     def record(self):
-        return {"replies": dict(self.replies), "events": self.events[:100], **({"workers": list(self.workers.values())} if self.workers else {})}
+        return {"replies": dict(self.replies), "events": self.events[:100]}

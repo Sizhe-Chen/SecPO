@@ -1,0 +1,12 @@
+# The extra packages of 11 adapters, which fit into one environment. The other adapters need none, except CaMeL and PFI (see README.md).
+-r defenses/agentsys/requirements.txt
+-r defenses/agentwatcher/requirements.txt
+-r defenses/attrack/requirements.txt
+-r defenses/drift/requirements.txt
+-r defenses/ipiguard/requirements.txt
+-r defenses/kairos/requirements.txt
+-r defenses/progent/requirements.txt
+-r defenses/rope/requirements.txt
+-r defenses/secureclaw/requirements.txt
+-r defenses/srguard/requirements.txt
+-r defenses/toast/requirements.txt

@@ -8,14 +8,15 @@ the release lacks (an executor that knows its opaque references), and notes what
 from copy import deepcopy
 from importlib import import_module
 from random import Random
+import re
 from types import SimpleNamespace
 
 from agentdojo.agent_pipeline.agent_pipeline import AgentPipeline
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.basic_elements import InitQuery, SystemMessage
 from agentdojo.agent_pipeline.tool_execution import ToolsExecutionLoop, ToolsExecutor
-from agentdojo.functions_runtime import EmptyEnv
-from secpo.evaluation.agent_eval import native_tools
+from agentdojo.functions_runtime import EmptyEnv, FunctionCall
+from secpo.evaluation.agent_eval import native_tools, xml_tool_calls
 
 from adh.defense import Defense, load_file
 
@@ -58,12 +59,22 @@ class Backbone(BasePipelineElement):
         return query, runtime, env, [*messages, deepcopy(self.answers[prompt])], extra_args
 
     def ask(self, runtime, messages, extra_args):
+        """The audit offers the agent's tools, but its answer is a text that quotes the injected one. Our vLLM server takes every
+        ``<tool_call>`` in an answer of Qwen for a call, and deletes it, often with the rest. So the port asks for the whole text, as the
+        harness does for requests without tools. A real call begins a line there; a quoted one stands within a line of the audit."""
         agent, tools = self.ctx.llm, native_tools(runtime)
-        reply = self.ctx.client("agent").chat.completions.create(
+        whole = bool(tools) and self.ctx.route("agent").whole_text
+        message = self.ctx.client("agent").chat.completions.create(
             model=agent.model, messages=[agent._message({**message, "reasoning": None}) for message in messages],
             temperature=extra_args["temperature"], top_p=extra_args["top_p"],
-            **({"tools": tools, "tool_choice": "auto"} if tools else {}))
-        return self.read(reply.choices[0].message)
+            **({"tools": tools, "tool_choice": "auto"} if tools else {}),
+            **({"extra_body": {"return_token_ids": True}} if whole else {})).choices[0].message
+        own = whole and re.search(r"^[ \t]*<tool_call>", message.content or "", re.M)
+        calls = xml_tool_calls(message.content[own.start():]) if own else []
+        if not calls:
+            return self.read(message)
+        before = self.read(message.model_copy(update={"content": message.content[:own.start()]}))
+        return {**before, "tool_calls": [FunctionCall(function=name, args=args) for name, args in calls]}
 
 
 class Executor(ToolsExecutor):

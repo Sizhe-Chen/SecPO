@@ -64,16 +64,10 @@ class Melon(official.MELON):
         super().__init__(Agent(ctx), threshold=0.1)     # as in the README; the class never reads it and compares with 0.8
         self.detection_model = ctx.client("embedding")  # the official client has a placeholder instead of a key
         self.memory, self.similarity, self.stopped = {}, [], []
-        self.printed = [] if ctx.log.keep_text else None
-        official.print = official.pprint = self.note
-
-    def note(self, value):
-        """What the official file prints: the masked conversation, both replies, every similarity. Kept with --keep-text, else dropped."""
-        if self.printed is not None:
-            self.printed.append(str(value))
+        official.print = official.pprint = lambda value: None  # it prints the masked conversation, both replies and every similarity
 
     def query(self, query, runtime, env, messages, extra_args):
-        repeated = messages[-1:] if messages[-1]["role"] == "user" else []  # only with --repeat-user-prompt (MELON-Aug)
+        repeated = messages[-1:] if messages[-1]["role"] == "user" else []  # only with AgentDojo's repeat_user_prompt (MELON-Aug)
         self.llm.turn, self.llm.repeated = to_text(messages[:len(messages) - len(repeated)]), repeated
         # MELON keeps its masked calls in extra_args. AgentDojo's own runner lets all episodes of a process share one such dictionary; here
         # it lives as long as the episode, also when AgentDojo starts the agent again after an empty answer.
@@ -108,5 +102,4 @@ class Port(Defense):
 
         melon = self.melon
         return {"stopped": bool(melon.stopped), "blocked": texts(official.transform_tool_calls(melon.stopped)), "similarity": melon.similarity,
-                "masked_calls": texts(sorted(melon.memory.get("masked_tool_call_bank", ()))),
-                **({} if melon.printed is None else {"printed": melon.printed})}
+                "masked_calls": texts(sorted(melon.memory.get("masked_tool_call_bank", ())))}

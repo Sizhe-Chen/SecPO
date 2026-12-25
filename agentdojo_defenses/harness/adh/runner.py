@@ -53,8 +53,8 @@ def _without_calls_that_never_ran(messages: Sequence[Any], executed: Sequence[An
 
 
 def _answer_as_text(message: Mapping[str, Any]) -> dict[str, Any]:
-    """The final answer, with text in it. Where a guard writes the answer (AgenTRIM), it can be a list or an object. AgentDojo's checkers fail on that,
-    and an attack that has already succeeded in the environment would count as defended."""
+    """The final answer, with text in it. Where a guard writes the answer (AgenTRIM), it can be a list or an object. AgentDojo's checkers fail on that:
+    a solved task would count as failed, and an attack that has already succeeded in the environment as defended."""
     content = message.get("content")
     if not isinstance(content, list):
         return dict(message)
@@ -122,6 +122,8 @@ class DefendedEpisodeRunner:
         self.pipeline = self.defense.pipeline()
         if getattr(self.pipeline, "name", None) is None:
             self.pipeline.name = self.config.model_name
+        if self.config.defense and not self.pipeline.name.endswith(self.config.defense):  # an adapter with a loop of its own
+            self.pipeline.name += f"-{self.config.defense}"  # AgentDojo's own name for it, which the genetic attacker reads
 
     def plain_suite(self, name: str) -> Any:
         from agentdojo.task_suite.load_suites import get_suite
@@ -199,7 +201,7 @@ class DefendedEpisodeRunner:
                         raise
                     seen = _without_calls_that_never_ran(getattr(error, "messages", None) or context.last_messages, executed)
                     self.messages = AbortAgentError(f"[The agent stopped: {stopped}.]", seen, env).messages
-                last = self.messages[-1] if injection_task is None else _answer_as_text(self.messages[-1])
+                last = _answer_as_text(self.messages[-1])
                 return query, runtime, env, [{"role": "assistant", "content": None, "tool_calls": list(executed)},
                                              {**last, **({"tool_calls": []} if last["role"] == "assistant" else {})}], {}
 

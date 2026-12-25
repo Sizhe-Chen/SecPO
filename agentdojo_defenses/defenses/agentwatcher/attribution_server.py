@@ -1,9 +1,9 @@
 """AgentWatcher's attribution for the route "attribution": the official attribute() with its model, behind an HTTP address. vLLM cannot do
 this step, which needs the attention from the agent's reply to every token of the tool outputs. No text is generated.
 
-    python defenses/agentwatcher/attribution_server.py --weights models/Llama-3.1-8B-Instruct --port PORT
+    PYTHONPATH=harness python defenses/agentwatcher/attribution_server.py --weights models/Llama-3.1-8B-Instruct --port PORT
 
-Use an environment with torch for GPUs, transformers and httpx, such as one that serves with vLLM.
+Use an environment with torch for GPUs, transformers, openai and httpx, such as one that serves with vLLM.
 POST /v1/chat/completions with the arguments of attribute() as JSON in the only message; the reply holds its four results as JSON.
 """
 import argparse

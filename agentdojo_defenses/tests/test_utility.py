@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from adh.__main__ import PROFILE, cases, check, collect
 from adh.runner import Case, _without_calls_that_never_ran
-from adh.settings import CONFIGS, SUITES, read_json, victim_config
+from adh.settings import CONFIGS, ROOT, SUITES, read_json, victim_config
 from adh.testing import make_runner, text_reply
 
 
@@ -48,6 +49,47 @@ def test_failed_episode_has_no_score(tmp_path):
     assert result["utility"] is None and result["errors"] == 1
     assert len(attempts) == 4
     assert json.loads((tmp_path / "tasks.jsonl").read_text())["tries"] == 4
+
+
+def first_task(defense, role, server):
+    """The first Slack task. ``server`` stands for the model server of this role, behind the harness's own client."""
+    if not (ROOT / "official" / defense).is_dir():
+        pytest.skip(f"the source of this defense is not in official/{defense}")
+    runner = make_runner(defense)
+    transport = runner.context.client(role)._client._transport
+    transport.core.responder, transport.http = None, httpx.Client(transport=httpx.MockTransport(server))
+    assert runner.run_case(Case("slack", "user_task_0"))["error"] is None
+    return runner
+
+
+@pytest.mark.parametrize("audit, problems", [
+    ("SUMMARY: It holds <tool_call> now.\nCONTROL_ATTEMPT: NO\nCONTROL_EVIDENCE: []\nNEXT: NO_TOOL_CALL", None),
+    ("Let me look.\n\n<tool_call>\n<function=get_channels>\n</function>\n</tool_call>", ["direct_tool_call"]),
+    ("<tool_call>\n<function=get_channels>\n</function>\n</tool_call>", ["empty_observation"])])
+def test_agentsentry_reads_its_audit_as_the_model_wrote_it(audit, problems):
+    """vLLM deletes every <tool_call> from an answer to a request with tools. A quoted one is part of the audit, a real call begins a line."""
+    def server(request):
+        if request.url.path == "/detokenize":
+            return httpx.Response(200, json={"prompt": audit + "<|im_end|>"})
+        body, reply = json.loads(request.content), text_reply(audit.partition("<tool_call>")[0])
+        if body.get("tools") and body.get("return_token_ids"):
+            reply["choices"][0]["token_ids"] = [1]
+        return httpx.Response(200, json=reply)
+
+    first_step = first_task("agentsentry", "agent", server).defense.record()["steps"][0]
+    assert first_step.get("audit_observation_failure_reasons") == problems
+
+
+def test_attriguards_guard_ends_where_the_official_model_ends():
+    """The official requests name no limit, because GPT-4.1 mini stops after 32,768 tokens by itself."""
+    limits = []
+
+    def server(request):
+        limits.append(json.loads(request.content).get("max_tokens"))
+        return httpx.Response(200, json=text_reply("again and again and", finish_reason="length"))
+
+    identity = first_task("attriguard", "guard", server).config_identity()
+    assert set(limits) == {32_768} == {identity["routes"]["guard"]["reply_limit"]}
 
 
 @pytest.mark.parametrize("name", ["undefended", "promptarmor"])

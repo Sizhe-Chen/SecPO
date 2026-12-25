@@ -16,6 +16,7 @@ from adh.defense import Context, Defense, load_file
 
 WHEEL = "spillway/docs/wheels/spillway_guard-1.0.1-py3-none-any.whl"  # the only copy of the AgentDojo runner of the paper's tables
 GATE = "spillway/reference/spillway_guarded.py"
+PAPER_GATE = "spillway/reference/spillway_gate.py"  # never loaded, but the official runner stops if it is not there
 PROMPT = "spillway/src/spillway_guard/agentdojo/agentdojo_default_prompt.txt"
 HARNESS = tuple(f"spillway/reference/harness/{name}.py" for name in (
     "21_agentdojo_full_benchmark", "24_agentdojo_gemini_backbone", "27_agentdojo_v8_action_boundary", "30_agentdojo_v12_taint_gate"))
@@ -92,7 +93,7 @@ class Judge:
 
 class Port(Defense):
     routes = ("guard",)
-    sources = (WHEEL, GATE, PROMPT, *HARNESS)
+    sources = (WHEEL, GATE, PAPER_GATE, PROMPT, *HARNESS)
 
     def __init__(self, ctx):
         super().__init__(ctx)

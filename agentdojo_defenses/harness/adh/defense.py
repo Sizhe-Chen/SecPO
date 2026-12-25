@@ -60,7 +60,7 @@ class Context:
 
     def new_run(self) -> None:
         """AgentDojo asks the user's question again, up to three times, while there is no final answer. Each time everything begins anew, with
-        the same seeds, as in the earlier runs."""
+        the same seeds."""
         self.said.clear(), self.proposed.clear(), self.executed.clear()
         self._asked, self.calls_from_text = {}, 0
 
@@ -142,7 +142,7 @@ class Context:
     # ---- the agent ---------------------------------------------------------------------------------------------------------------
 
     def _tap(self, llm: Any) -> Any:
-        """The agent as the earlier runs called it. Three additions: the episode's seed reaches every call even if an official element
+        """The agent with three additions: the episode's seed reaches every call even if an official element
         drops ``extra_args`` (a repeated identical prompt gets a new seed, so that a defense can really sample again); the messages, the words
         and the calls of the agent are kept, so that a run that stops in the middle can still be judged; and its tokens are counted."""
         from agentdojo.functions_runtime import FunctionCall
@@ -185,7 +185,7 @@ class Context:
             if sampling.get() is not None:
                 request["seed"] = sampling.get()
             reply = create(**request)
-            self.log.turn(bool(self._aside), request, reply.model_dump(warnings=False))
+            self.log.turn(bool(self._aside), reply.model_dump(warnings=False))
             choices = reply.choices or ()
             if len(choices) != (request.get("n") or 1):  # some servers report an error inside an HTTP 200: this is no crash of the defense
                 self.log.fail(self.routes["agent"], f"{len(choices)} completions in a reply: {getattr(reply, 'error', None)}"[:200])

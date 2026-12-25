@@ -157,24 +157,6 @@
       }
     },
     "workers": 1,
-    "judge_format_retries": 2,
-    "elastic_reviewer": {
-      "model": "google/gemini-3.8-flash",
-      "base_url_env": "OPENROUTER_BASE_URL",
-      "api_key_env": "OPENROUTER_API_KEY",
-      "temperature": 1.0,
-      "top_p": null,
-      "max_tokens": 8192,
-      "http_attempts": 10,
-      "provider": {
-        "allow_fallbacks": true,
-        "require_parameters": true,
-        "max_price": {
-          "prompt": 1.0,
-          "completion": 5.0,
-          "request": 0
-        }
-      }
-    }
+    "judge_format_retries": 2
   }
 }

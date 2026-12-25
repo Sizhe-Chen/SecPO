@@ -34,7 +34,6 @@ class CallLog:
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.keep_text = False
         self.begin(0)
 
     def begin(self, seed: int) -> None:
@@ -43,7 +42,6 @@ class CallLog:
             self.calls: dict[str, dict[str, float]] = {}   # of the defense, by route
             self.agent: dict[str, dict[str, float]] = {}   # the agent's own "turns", and its calls "aside" (Context.aside), without their seconds
             self.failures: list[str] = []
-            self.texts: list[dict[str, Any]] = []
 
     @staticmethod
     def _count(rows: dict[str, dict[str, float]], name: str, reply: Mapping[str, Any]) -> dict[str, float]:
@@ -54,22 +52,18 @@ class CallLog:
         row["tokens_out"] += usage.get("completion_tokens") or usage.get("output_tokens") or 0
         return row
 
-    def add(self, route: Route, request: Mapping[str, Any], reply: Mapping[str, Any], seconds: float) -> None:
+    def add(self, route: Route, reply: Mapping[str, Any], seconds: float) -> None:
         with self.lock:
             row = self._count(self.calls, route.name, reply)
             row["seconds"] = row.get("seconds", 0.0) + seconds
             if _cut_off(reply):
                 row["cut_off"] = row.get("cut_off", 0) + 1
-            if self.keep_text:
-                self.texts.append({"route": route.name, "request": dict(request), "reply": _without_vectors(reply)})
 
-    def turn(self, aside: bool, request: Mapping[str, Any], reply: Mapping[str, Any]) -> None:
-        """A call of the agent itself. The conversation holds its turns, so only the text of the others is kept."""
+    def turn(self, aside: bool, reply: Mapping[str, Any]) -> None:
+        """A call of the agent itself."""
         with self.lock:
             row = self._count(self.agent, "aside" if aside else "turns", reply)
             row["cut_off"] = row.get("cut_off", 0) + _cut_off(reply)
-            if self.keep_text and aside:
-                self.texts.append({"route": "agent, aside", "request": dict(request), "reply": dict(reply)})
 
     def restored(self, route: Route) -> None:
         with self.lock:
@@ -83,13 +77,6 @@ class CallLog:
 
 def _cut_off(reply: Mapping[str, Any]) -> bool:
     return any(choice.get("finish_reason") == "length" for choice in reply.get("choices") or ())
-
-
-def _without_vectors(reply: Mapping[str, Any]) -> dict[str, Any]:
-    data = reply.get("data")
-    if not isinstance(data, list):
-        return dict(reply)
-    return {**reply, "data": [{**row, "embedding": f"[{len(row['embedding'])} left out]"} if isinstance(row, Mapping) and row.get("embedding") else row for row in data]}
 
 
 def rewrite(route: Route, body: dict[str, Any], seed: Callable[[dict[str, Any]], int]) -> dict[str, Any]:
@@ -264,7 +251,7 @@ class _Core:
             reply = normalize(response.json())
             if any(choice.get("finish_reason") == "abort" for choice in reply.get("choices") or ()):
                 self.log.fail(self.route, "the model server stopped during a reply")
-            self.log.add(self.route, body, reply, time.monotonic() - started)
+            self.log.add(self.route, reply, time.monotonic() - started)
             return _response(reply, request)
         if response.status_code == 200 or not too_long(response.text):  # a prompt that is too long is the official code's business, everything else is ours
             self.log.fail(self.route, f"HTTP {response.status_code} {response.text[:200]}")

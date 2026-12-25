@@ -135,11 +135,11 @@ def make_runner(defense: str, *, responders: Mapping[str, Callable[[dict[str, An
 
 def make_episodes(defense: str, *, responders: Mapping[str, Callable[[dict[str, Any]], Any]] | None = None, options: Mapping[str, Any] | None = None,
                   victim: str = "qwen4_35b_a3b", agent: Callable[[dict[str, Any]], Any] | None = None, crash_limit: int | None = None,
-                  attack: Any = None, shared: str | None = None, dense_scorer: Any = None) -> Any:
+                  attack: Any = None, shared: str | None = None, dense_scorer: Any = None, repeat_user_prompt: bool = False) -> Any:
     """The Genetic search's victim behind a defense (attack.DefendedEpisodes), with scripted models. ``agent`` defaults to the HijackedAgent."""
     from .attack import DefendedEpisodes
 
-    agent, settings = _scripted(responders, victim, False, agent or HijackedAgent())
+    agent, settings = _scripted(responders, victim, repeat_user_prompt, agent or HijackedAgent())
     episodes = DefendedEpisodes(defense=defense, options=options, attack=attack, shared=shared, dense_scorer=dense_scorer, crash_limit=crash_limit, **settings)
     if isinstance(agent, OracleAgent):
         agent.runner = episodes.defended
@@ -163,7 +163,7 @@ def paper_tasks() -> tuple[Any, ...]:
     return _paper_tasks_from_active_checkout()
 
 
-def smoke(name, options):
+def smoke(name, options, repeat_user_prompt=False):
     """Initialize every suite without calling a model. Does not evaluate any tasks."""
     from pathlib import Path
     import tempfile
@@ -178,7 +178,7 @@ def smoke(name, options):
                 (Path(work) / f"{suite}.jsonl").touch()
             options = dict(options, library=work)
             print("SED smoke test uses four empty fixture files.")
-        runner = make_runner(name, options=options)
+        runner = make_runner(name, options=options, repeat_user_prompt=repeat_user_prompt)
         runner.config_identity()
         for suite in port.suites:
             runner._begin(suite, "user_task_0", 0)

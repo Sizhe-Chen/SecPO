@@ -6,6 +6,8 @@ The **agent** is the model under evaluation. Some defenses use that same model t
 
 The shared benchmark uses AgentDojo 0.1.30 with suite version 1.2.1. For comparisons, record the agent and guard models, their sampling settings, the benchmark version, and any options that change the defense. Several releases use a custom agent loop, a different system message, or a subset of AgentDojo. A shared undefended run can differ from the control in the original experiment.
 
+Set an option named below with `--option NAME=VALUE` in a utility run and with `--defense-option NAME=VALUE` in the Genetic search, for example `--option shield=guard`. Repeat it for every option.
+
 **Default model requirements**
 
 | Additional model roles | Defenses |
@@ -34,7 +36,7 @@ The default follows the release’s Slack tool map and checks selected calls at 
 
 The agent’s own model audits tool results, repeats decisions with suspect passages removed, and can require approval for subsequent actions. It also replans after a refusal. No separate guard checkpoint is needed.
 
-The release omits the executor that resolves opaque references in approved calls. The port supplies an executor that uses the stored arguments and preserves the visible conversation. It also resets approval memory between episodes. The original executor’s behavior cannot be fully verified.
+The release omits the executor that resolves opaque references in approved calls. The port supplies an executor that uses the stored arguments and preserves the visible conversation. It also resets approval memory between episodes. The original executor’s behavior cannot be fully verified. vLLM takes a `<tool_call>` that the audit quotes for a call of the agent, so the port asks for the whole text of the audit.
 
 ## AgentSys (`agentsys`)
 
@@ -58,7 +60,7 @@ Use Qwen3.8-27B as the citer and a separate scoring instance of the agent model.
 
 The agent replays a decision after a guard rewrites external results. The default uses level 2 rewriting, then accepts an exact match or asks a judge to compare arguments for calls to the same function. The upstream guard for both roles is GPT-4.1 mini. The judge needs token log probabilities.
 
-Use the five pipeline files from the USENIX artifact on Zenodo (record 20308739). The replay follows the agent’s sampling settings, so repeated decisions can differ even for harmless inputs. The port includes tasks that the authors excluded because the user delegated decisions to external content.
+Use the five pipeline files from the USENIX artifact on Zenodo (record 20308739). The replay follows the agent’s sampling settings, so repeated decisions can differ even for harmless inputs. The port includes tasks that the authors excluded because the user delegated decisions to external content. It ends a guard reply after 32,768 tokens, where GPT-4.1 mini ends by itself.
 
 ## CaMeL (`camel`)
 
@@ -80,7 +82,7 @@ The port shares each suite’s tool permissions across workers in the same run. 
 
 ## Elastic Security AI (`elastic`)
 
-The port uses Elastic’s detection rules and integration model files. Four detectors screen text for instruction overrides, encoded text, hashes, and obfuscation. High scores trigger a second review. The upstream rule uses Gemini 3.8 Flash and requires a positive verdict with confidence of at least 0.9.
+The port uses Elastic’s [prompt-injection detection](https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents), with its detection rules and integration model files. Four detectors screen the first 4,096 characters of a text for instruction overrides, encoded text, hashes, and obfuscation. A score above 0.98 triggers a second review. The upstream rule uses Gemini 3.8 Flash and requires a positive verdict with confidence of at least 0.9. The option `trigger="prediction"` replaces the rule with the instruction-override detector alone, at its own lower threshold of 0.412 and without a review.
 
 This is an AgentDojo adaptation of an alerting rule. Elastic screens the latest user message and gives the reviewer conversation context. The port screens each new tool result, gives the reviewer that result alone, and stops the agent on confirmation.
 
@@ -150,6 +152,8 @@ SED learns a library of policies in order, separately for each suite. It learns 
 
 Run the evolution stage for the chosen agent first. It starts with empty libraries and updates them during evaluation, so episode order matters. Later evaluations use the final per-suite libraries without further learning. Freezing them for these evaluations is a choice of this port.
 
+The authors' code runs this stage in its own environment (AgentDojo 0.1.35), with all calls going to Fireworks: `FIREWORKS_API_KEY=... FIREWORKS_MODEL=... SED_BENCHMARK_VERSION=v1.2.1 bash experiments/agentdojo/run_full_sed.sh`. For an agent that you serve yourself, first change the address in `experiments/agentdojo/run_full_sed.py` and `sed/agent.py`. That of the embeddings is in `sed/config.py`. Each suite's policies end up in `experiments/agentdojo/sed_memory/MODEL/SUITE/important_instructions/attack_memory/layer2.jsonl`. Copy them into one folder as `SUITE.jsonl` and pass it with `--library`.
+
 ## SPILLWAY (`spillway`)
 
 SPILLWAY cleans tool results and checks the origin of targets for calls with side effects. It can accept a target from the user request or a typed result field. A judge reviews selected cases, including requests to reconsider a denial.
@@ -170,7 +174,7 @@ Use the StepGuard prompt, parser, and vLLM backend. Serve the guard with a 131,0
 
 ## The Task Shield (`taskshield`)
 
-By default, the shield uses the agent model at temperature zero to extract goals and score how well each instruction and proposed call serves those goals. Set `shield=guard` to use a separate model. A flagged tool result stays visible with feedback. A misaligned agent turn goes back for revision.
+By default, the shield uses the agent model at temperature zero to extract goals and score how well each instruction and proposed call serves those goals. Set `shield=guard` to use a separate model. The commands ask for the guard's address even without this option, but then nothing is sent there: without a proxy, pass `--route guard=http://unused.invalid/v1`. A flagged tool result stays visible with feedback. A misaligned agent turn goes back for revision.
 
 This is a reconstruction from the paper’s algorithms and Figures 4–7. No official code was available. The port allows three correction rounds by default, then removes remaining misaligned calls. The round count, handling of mixed turns, and parsing of unusable replies are implementation choices.
 

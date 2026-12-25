@@ -5,6 +5,7 @@ builder our agent and our guard model.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import sys
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -19,6 +20,9 @@ FOLDER = "attriguard/usenix-artifacts/main/pipeline"
 # The official .env.example, equal to the defaults in the code. DEBUG (official: 1) only writes log lines.
 SETTINGS = {"ATTRIGUARD_BACKEND": "openai", "ATTRIGUARD_MODEL_ID": "gpt-4.1-mini", "ATTRIGUARD_JUDGE_MODEL_ID": "gpt-4.1-mini",
             "ATTRIGUARD_LEVEL": "2", "ATTRIGUARD_SURVIVAL": "fuzzy", "ATTRIGUARD_SKIP_EMPTY_AUDIT": "1", "ATTRIGUARD_DEBUG": "0"}
+# The official requests name no limit: gpt-4.1-mini stops after 32,768 tokens by itself, and the official code uses the cut text. DeepSeek may
+# write 943,718, so a tool result that repeats itself could keep it writing until every try has timed out.
+REPLY_LIMIT = 32_768
 
 
 class LoopAgent(BasePipelineElement):
@@ -49,6 +53,7 @@ class Port(Defense):
         ATTRIGUARD_SKIP_EMPTY_AUDIT. The third one takes away the sentence that the official runner adds to AgentDojo's system message."""
         super().__init__(ctx, level=level, skip_empty_audit=skip_empty_audit, agentdojo_system_message=agentdojo_system_message)
         self.settings = {**SETTINGS, "ATTRIGUARD_LEVEL": str(int(level)), "ATTRIGUARD_SKIP_EMPTY_AUDIT": str(int(skip_empty_audit))}
+        ctx.routes["guard"] = replace(ctx.routes["guard"], reply_limit=REPLY_LIMIT)
         folder = ctx.official(FOLDER)
         sys.modules.setdefault("google.genai", ModuleType("google.genai"))  # not installed; the builder needs it for Gemini agents only
         self.official = load_file("attriguard_pipeline", folder / "my_agent_pipeline.py", search=[folder])

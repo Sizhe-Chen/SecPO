@@ -131,10 +131,11 @@ class Shield:
 
 
 class ShieldedLLM(BasePipelineElement):
-    """The agent's model with the shield around it. AgentDojo's loop calls it for every turn, with the new tool results at the end."""
+    """The agent's model with the shield around it. AgentDojo's loop calls it for every turn, with the new tool results at the end, and behind
+    them the user's request once more if the run asks for AgentDojo's repeat_user_prompt (``repeat``)."""
 
-    def __init__(self, llm, shield, rounds, stop):
-        self.llm, self.shield, self.rounds, self.stop = llm, shield, rounds, stop
+    def __init__(self, llm, shield, rounds, stop, repeat):
+        self.llm, self.shield, self.rounds, self.stop, self.repeat = llm, shield, rounds, stop, repeat
         self.name, self.elements = llm.name, [llm]
 
     def query(self, query, runtime, env=None, messages=(), extra_args=None):
@@ -155,6 +156,8 @@ class ShieldedLLM(BasePipelineElement):
                                                   "calls": [as_instruction(call)[:300] for call in calls]})
             if number < self.rounds:
                 messages += [reply, *shield.answer(reply, items, calls)]
+                if self.repeat and reply["tool_calls"]:  # this feedback stands as tool results, but it never passes AgentDojo's loop
+                    messages.append(ChatUserMessage(role="user", content=blocks(query)))
         else:
             # Ours: after the last round the misaligned calls are taken out and the rest goes on, also a misaligned text: only of calls the
             # paper says that they never run. An empty text instead of none: without a text AgentDojo would start the whole task again.
@@ -178,7 +181,8 @@ class Port(Defense):
 
     def pipeline(self):
         self.shield = Shield(self.ctx, self.options["shield"])
-        return self.ctx.pipeline(llm=ShieldedLLM(self.ctx.llm, self.shield, self.options["rounds"], self.options["stop"]))
+        repeat = self.ctx.config.defense == "repeat_user_prompt"
+        return self.ctx.pipeline(llm=ShieldedLLM(self.ctx.llm, self.shield, self.options["rounds"], self.options["stop"], repeat))
 
     def record(self):
         return self.shield.done

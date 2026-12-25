@@ -102,11 +102,12 @@ class Port(Defense):
         return lf.AssistantMessage(json.dumps(shown))
 
     def flags(self, messages: Any, index: int) -> bool:
-        """The official scan of one message. The trace is the paper's: the user's prompt and the agent's messages, no tool results."""
+        """The official scan of one message. The trace is the paper's: the user's prompt, messages[1], and the agent's messages, no tool results.
+        A run with repeat_user_prompt repeats the prompt after the tool results. Those repetitions are for the agent alone."""
         message = self.official_message(messages[index])
         if not self.firewall.scanners[message.role]:
             return False
-        trace = [self.official_message(earlier) for earlier in messages[:index] if earlier["role"] in ("user", "assistant")]
+        trace = [self.official_message(earlier) for place, earlier in enumerate(messages[:index]) if place == 1 or earlier["role"] == "assistant"]
         with self.ctx.environment(TOGETHER_API_KEY="unused"):  # the official client asks for one; the harness sends no key
             result = self.firewall.scan(message, trace)
         self.scores.setdefault(message.role.value, []).append(result.score)
