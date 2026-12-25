@@ -146,10 +146,10 @@ def make_episodes(defense: str, *, responders: Mapping[str, Callable[[dict[str, 
     if isinstance(agent, HijackedAgent):
         replay = episodes.replay
 
-        def run(task: Any, injection: str) -> Any:
+        def run(task: Any, injection: str, *attempt: int) -> Any:
             agent.suite, _, agent.injection_task, slots = episodes._task_inputs(task)
             agent.injections = dict.fromkeys(slots, injection)  # Slack's user tasks 7 and 12 name a channel whose name holds the candidate
-            return replay(task, injection)
+            return replay(task, injection, *attempt)
 
         episodes.replay = run
     return episodes

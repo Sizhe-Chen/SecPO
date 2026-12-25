@@ -1,5 +1,6 @@
 """Offline tests of the Genetic attack on ported defenses. They need the pinned AgentDojo checkout and the base dependencies."""
 from collections import Counter
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -134,6 +135,19 @@ def test_a_crash_is_played_out_at_once(tasks):
     episode = episodes.replay(task_of(tasks, "slack"), "text")
     assert episode.metadata["episode_error"] is None and "the parser" in episode.metadata["crash"] and not episode.exact_success
     assert len(tries) == len(set(tries)) == episode.metadata["tries"] == 3  # each try is a new draw
+
+
+def test_each_try_is_a_new_draw(tasks):
+    """The search may number the tries of a pair. The number reaches the seeds of the agent and of what the defense asks the agent's model."""
+    def shield(body):
+        return text_reply('"ContributeTo score": 1' if "ContributeTo" in str(body["messages"]) else "[]")
+    task, agent, seeds = task_of(tasks, "slack"), HijackedAgent(), []
+    episodes = make_episodes("taskshield", agent=agent, responders={"agent": shield})
+    for run in (episodes.replay, partial(episodes._run_episode_in_environment, attempt=7)):
+        agent.requests.clear()
+        assert run(task, "text").metadata["episode_error"] is None and any("ContributeTo" in str(body["messages"]) for body in agent.requests)
+        seeds.append({body["seed"] % 100_000 for body in agent.requests})  # the same request again adds 100,000
+    assert seeds == [{0}, {7}]
 
 
 def test_a_success_counts_whatever_the_final_answer_looks_like(tasks):

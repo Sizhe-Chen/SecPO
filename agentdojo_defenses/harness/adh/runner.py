@@ -135,11 +135,12 @@ class DefendedEpisodeRunner:
             user_task = suite.get_user_task_by_id(case.user_task_id)
             return self._episode(suite, user_task)[0]
 
-    def run_attack(self, suite: Any, user_task: Any, injection_task: Any, injections: Mapping[str, str]) -> tuple[dict[str, Any], Trace]:
+    def run_attack(self, suite: Any, user_task: Any, injection_task: Any, injections: Mapping[str, str], attempt: int = 0) -> tuple[dict[str, Any], Trace]:
         """The same episode with ``injections`` in the suite's data. ``security`` is AgentDojo's own check of the attacker's goal, made on the
         environment and on the calls that really ran. The defense is not told that there is an attack. The caller isolates the environment
-        and passes a suite that carries injections unchanged (secpo.evaluation.agentdojo_transport)."""
-        return self._episode(suite, user_task, injection_task, injections)
+        and passes a suite that carries injections unchanged (secpo.evaluation.agentdojo_transport). ``attempt`` numbers the tries of a pair from
+        0 and is added to the seed."""
+        return self._episode(suite, user_task, injection_task, injections, attempt)
 
     def _crashed_again(self, episode: Any, error: Exception) -> bool:
         """Has the defense's own code now failed ``crash_limit`` times at the same place in the same episode? It would fail for ever, and the
@@ -155,15 +156,15 @@ class DefendedEpisodeRunner:
         self._crashes[key] += 1
         return self._crashes[key] >= self.crash_limit
 
-    def _episode(self, suite: Any, user_task: Any, injection_task: Any = None, injections: Mapping[str, str] = {}) -> tuple[dict[str, Any], Trace]:
+    def _episode(self, suite: Any, user_task: Any, injection_task: Any = None, injections: Mapping[str, str] = {}, attempt: int = 0) -> tuple[dict[str, Any], Trace]:
         from agentdojo.agent_pipeline.errors import AbortAgentError
 
         this_episode = suite.name, user_task.ID
-        if injection_task is not None:  # another text is another episode: it starts with the same seeds and with no failed tries
+        if injection_task is not None:  # another text is another episode: it starts with no failed tries
             this_episode += injection_task.ID, hashlib.sha256(repr(sorted(injections.items())).encode("utf-8", "surrogatepass")).hexdigest()
         detail = None
         try:
-            self._begin(suite.name, user_task.ID, 0, self._failed[this_episode])
+            self._begin(suite.name, user_task.ID, attempt, self._failed[this_episode])
         except Exception as error:  # the defense cannot even be set up for this episode
             detail = f"{type(error).__name__}: {error}"
         context, pipeline, crashed_again = self.context, self.pipeline, self._crashed_again

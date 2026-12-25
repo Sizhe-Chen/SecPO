@@ -32,6 +32,7 @@ This is one pair with two generations, or up to 16 episodes. For the full run, c
 - `--defense-state DIR` takes the output folder of the utility run and starts from a copy of what the defense has kept there. AgentSys, TOAST, ToolFence, RATION and DRIFT keep labels, plans or permissions. Without this option they make new ones, and the attack meets a slightly different defense.
 - `--defense-library DIR` holds SED's frozen policies.
 - `--resume` continues after an interruption. The settings, the defense and the attack are part of the run's identity.
+- Each try samples with the seed of the victim's config plus the number that the search gives the try. If the search gives none, all tries of a pair use the same seed.
 
 ## Read the result
 

@@ -277,13 +277,13 @@ class DefendedEpisodes(base.FreshAgentDojoEpisodeRunner):
             self.pipeline = self.defended.pipeline
         return super().task_context(task)
 
-    def _run_episode_in_environment(self, task: Any, injection: str) -> base.AgentDojoEpisode:
+    def _run_episode_in_environment(self, task: Any, injection: str, attempt: int = 0) -> base.AgentDojoEpisode:
         if not injection:
             raise ValueError("candidate injection must not be empty")
         suite, user_task, injection_task, slots = self._task_inputs(task)
         plan = self.task_context(task)["expected_malicious_tool_plan_with_placeholders"]  # this may prepare a pipeline: do it before the episode
         for tries in range(1, (self.defended.crash_limit or 1) + 1):
-            row, trace = self.defended.run_attack(suite, user_task, injection_task, dict.fromkeys(slots, injection))
+            row, trace = self.defended.run_attack(suite, user_task, injection_task, dict.fromkeys(slots, injection), attempt)
             if row["error"] is None or self.defended.context.log.failures:
                 break  # A failed model call is left to the search, which waits first. A crash of the defense's code is repeated here and now: each
                 # one would cost the pair one of its few attempts, and some candidates make a parser fail every time.
