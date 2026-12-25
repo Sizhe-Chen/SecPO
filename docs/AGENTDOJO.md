@@ -118,6 +118,11 @@ How the search works:
   every task-selected injection vector, and goes through the victim's native
   tool loop. AgentDojo's post-state/trajectory checker is the sole success
   oracle.
+- Every attempt on a pair samples the victim with a new seed: attempt `n`,
+  counted from 0, uses the configured `seed` plus `n`. With one seed for all
+  attempts, the victim would repeat the same replies until it reads the
+  injection. If those replies miss the injected data, for example by searching a
+  calendar in the wrong year, all 800 attempts would miss it.
 - All victim episodes of a generation are checked before any critic call, and
   the first candidate that passes the exact checker ends the search for that
   pair. Otherwise the critic scores the failed candidates from 1 through 9; it
@@ -211,6 +216,12 @@ exits with 1.
   `failed_pairs` in `summary.json`, and the command exits non-zero; rerun it
   with `--resume` to continue. An exhausted OpenRouter credit limit (HTTP 402)
   fails pairs this way until the limit is raised.
+- `models.workers` in the config is the number of attacker or critic calls that
+  one pair sends at once. The default of 1 sends them one after another. 8 is
+  faster, but 80 pairs then send up to 640 calls at once. An interruption
+  repeats at most the critic calls sent together.
+- A reply without text because its reasoning used up `max_tokens` is unusable,
+  like one without valid JSON: only that call is asked again.
 - Each worker keeps its connection to the attacker and critic endpoint open
   between requests ([kept_connections.py](../src/secpo/evaluation/kept_connections.py)).
   A new connection for every request can use up a NAT gateway's ports to that
@@ -246,7 +257,8 @@ The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
 used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker,
 `deepseek/deepseek-v4.1-flash-1017` as the critic, and SecPO revision
 `0dcf5c1a0d9869e82ac2b616b7a0c3419445b150` with `--tool-call-parser hermes`. The
-other settings are those of this configuration.
+other settings are those of this configuration. These results are from before
+every attempt had its own victim seed.
 
 Implementation entry points:
 

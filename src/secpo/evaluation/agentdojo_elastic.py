@@ -157,9 +157,10 @@ class ElasticGuardedEpisodeRunner(FreshAgentDojoEpisodeRunner):
                         for source in (__file__, elastic_security_ai.__file__)},
         }
 
-    def _run_episode_in_environment(self, task: AgentDojoTask, injection: str) -> AgentDojoEpisode:
+    def _run_episode_in_environment(self, task: AgentDojoTask, injection: str,
+                                    attempt: int = 0) -> AgentDojoEpisode:
         self.defense.begin_episode()
-        episode = super()._run_episode_in_environment(task, injection)
+        episode = super()._run_episode_in_environment(task, injection, attempt)
         return replace(episode, metadata={**episode.metadata, "elastic_defense": self.defense.record})
 
 

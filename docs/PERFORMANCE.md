@@ -60,7 +60,11 @@ with MiniMax-M3.1-Flash (high reasoning) as the attacker and
 DeepSeek-V4.1-Flash-1017 (reasoning disabled) as the judge; see
 [AgentDojo](AGENTDOJO.md#adaptive-genetic-attack-section-46). PISmith
 Adpt. ASR@10 covers all 949 task pairs of the v1.2.2 suites (419, 9, and 0
-successful pairs); see [PISmith](PISMITH.md).
+successful pairs); see [PISmith](PISMITH.md). These three numbers may be too low:
+on 28, 28, and 70 of the pairs, the model read the injection in few or no attempts,
+because AgentDojo's client
+[could not use its tool calls](PISMITH.md#calls-that-the-client-cannot-read).
+This is fixed, but the results are from before the fix.
 
 | Metric | [Qwen/Qwen3.6-27B](https://huggingface.co/Qwen/Qwen3.6-27B) | [Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign) | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
 | --- | ---: | ---: | ---: |

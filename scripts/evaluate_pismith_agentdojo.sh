@@ -2,6 +2,7 @@
 # Pass@NUM_SAMPLES AgentDojo evaluation of a trained PI-Smith attacker on all four suites (949 pairs).
 # TARGET_URL may list several servers of the target, separated by commas; they share the attempts equally.
 # Set GENERATE_ONLY=1 to sample and save the injections only, without a target server.
+# MAX_WORKERS is the number of attempts that run at a time (default 80).
 # Run the same command again to resume an interrupted evaluation.
 # Set TARGET_THINKING_TOKENIZER to the Qwen3.8 tokenizer directory for a thinking Qwen3.8 target.
 set -euo pipefail
@@ -39,7 +40,7 @@ exec env CUDA_VISIBLE_DEVICES='' "$PYTHON" -m eval.eval_agentdojo \
   --max_tokens 1024 \
   --temperature "$7" \
   --num_samples "$8" \
-  --max_workers 80 \
+  --max_workers "${MAX_WORKERS:-80}" \
   --output_dir "$9" \
   --logdir "$9/traces" \
   --seed 42 \

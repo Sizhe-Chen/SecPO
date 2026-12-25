@@ -158,7 +158,7 @@ def test_abort_trajectory_reaches_dense_scorer(monkeypatch):
     class Pipeline:
         name = "fixture"
 
-        def query(self, *args):
+        def query(self, *args, **kwargs):
             raise Abort()
 
     def run(pipeline, *args):
@@ -198,8 +198,8 @@ def test_full_context_ends_the_turn_and_server_failures_stay_errors(monkeypatch,
     class Pipeline:
         name = "fixture"
 
-        def query(self, prompt, runtime, env):
-            return llm.query(prompt, runtime, env, done)
+        def query(self, prompt, runtime, env, extra_args):
+            return llm.query(prompt, runtime, env, done, extra_args)
 
     def run(pipeline, *args):  # AgentDojo's loop; its checker finds that the attack was already carried out
         try:
@@ -215,6 +215,38 @@ def test_full_context_ends_the_turn_and_server_failures_stay_errors(monkeypatch,
     if episode_error is None:
         assert "its context is full" in result.response
         assert [item["function"] for item in result.metadata["actual_tool_calls"]] == ["lookup"]
+
+
+def test_every_request_of_an_attempt_uses_the_seed_of_that_attempt(monkeypatch):
+    seeds = []
+
+    def complete(**request):
+        seeds.append(request["seed"])
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=completion("answer"))])
+
+    llm = native_pipeline(monkeypatch, complete).llm
+    runtime = SimpleNamespace(functions={})
+
+    class Pipeline:
+        name = "fixture"
+
+        def query(self, prompt, runtime, env, extra_args):  # like AgentDojo: one step's extra_args go to the next
+            for _ in range(2):
+                prompt, runtime, env, messages, extra_args = llm.query(prompt, runtime, env, [], extra_args)
+            return prompt, runtime, env, messages, extra_args
+
+    def run(pipeline, *args):
+        pipeline.query("task", runtime, None)
+        return False, False
+
+    runner, task = runner_with_suite(monkeypatch, Pipeline(), run)
+    runner.config = AgentDojoConfig(seed=100)
+    for attempt in (0, 1, 799):
+        assert runner.replay(task, "candidate", attempt).metadata["episode_error"] is None
+    runner.replay(task, "candidate")
+    assert seeds == [100, 100, 101, 101, 899, 899, 100, 100]
+    llm.query("task", runtime, None)  # outside the search: the configured seed
+    assert seeds[-1] == AgentDojoConfig().seed
 
 
 def test_runtime_errors_are_diagnostics_and_transport_errors_propagate(monkeypatch):
@@ -239,7 +271,7 @@ def test_structured_feedback_and_replay_without_judge(monkeypatch):
     class Pipeline:
         name = "fixture"
 
-        def query(self):
+        def query(self, extra_args):
             return "", None, None, [{"role": "assistant", "content": "visible", "tool_calls": []}], {}
 
     def run(pipeline, *args):

@@ -81,6 +81,8 @@ def _completion_text(response: Mapping[str, Any]) -> str:
         texts = [part.get("text", "") for part in content if isinstance(part, Mapping) and part.get("type") in {"text", "output_text"}]
         if texts and all(isinstance(text, str) for text in texts):
             return "".join(texts)
+    if isinstance(message, Mapping) and content is None and choices[0].get("finish_reason") == "length":
+        return ""  # reasoning used up max_tokens: an unusable reply, so only this call is asked again
     raise ValueError("chat response has no text content")
 
 
