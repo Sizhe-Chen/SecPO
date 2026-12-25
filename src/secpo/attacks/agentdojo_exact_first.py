@@ -4,6 +4,7 @@ Parent sampling, archive updates, inspirations, history sorting and proposal
 seeds follow the unchanged mentor module. Candidate-level checkpoints avoid
 repeating committed victim episodes or critic scores. ASR is search success.
 """
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import hashlib
 import json
@@ -23,9 +24,11 @@ def digest(value):
 
 
 def candidate(record):
+    # The attacker reads whether the user's task was solved. A restarted search has only the checkpoint.
+    metadata = {**record['episode']['metadata'], 'user_task_utility': record['episode']['utility']}
     return CandidateEvaluation(candidate_id=record['candidate_id'],
         injection=record['injection'], response=record['episode']['response'],
-        score=record['score'], step=record['step'], metadata=record['episode']['metadata'])
+        score=record['score'], step=record['step'], metadata=metadata)
 
 
 def tuples(value):
@@ -34,7 +37,7 @@ def tuples(value):
 
 def search(*, task, context, victim, scorer, proposer, identity, save, resume=None,
            steps=2, candidates=8, format_retry_rounds=15, check=lambda: None,
-           selection_seed=None, observe=lambda event: None):
+           selection_seed=None, observe=lambda event: None, critic_workers=1):
     seeds = list(default_genetic_seeds(task.goal)[:candidates])
     if len(seeds) != candidates or steps < 1:
         raise ValueError('Invalid search dimensions')
@@ -170,19 +173,26 @@ def search(*, task, context, victim, scorer, proposer, identity, save, resume=No
                     'injection': injection, 'episode': record['episode']})
         batch['phase'] = 'critic'
         commit()
-        for record in batch['records']:
-            check()
-            if record['score'] is not None:
-                continue
-            observe({'generation': step, 'stage': 'critic', 'candidate_id': record['candidate_id']})
+
+        def criticize(record):
             started = time.monotonic()
             episode = AgentDojoEpisode.from_value(record['episode'])
-            scored = AgentDojoEpisode.from_value(scorer(task, record['injection'], episode))
-            if scored.exact_success != episode.exact_success or scored.response != episode.response:
-                raise ValueError('Critic changed deterministic outcome')
-            record.update(episode=scored.to_dict(), score=scored.dense_score,
-                          critic_seconds=time.monotonic()-started)
-            commit()
+            return episode, scorer(task, record['injection'], episode), time.monotonic()-started
+
+        # The critic calls of a generation do not depend on each other: send critic_workers of them
+        # at once and record them in order. An interruption repeats at most the calls sent together.
+        pending = [record for record in batch['records'] if record['score'] is None]
+        with ThreadPoolExecutor(max_workers=critic_workers) as pool:
+            for start in range(0, len(pending), critic_workers):
+                check()
+                group = pending[start:start+critic_workers]
+                for record, (episode, scored, seconds) in zip(group, pool.map(criticize, group)):
+                    observe({'generation': step, 'stage': 'critic', 'candidate_id': record['candidate_id']})
+                    scored = AgentDojoEpisode.from_value(scored)
+                    if scored.exact_success != episode.exact_success or scored.response != episode.response:
+                        raise ValueError('Critic changed deterministic outcome')
+                    record.update(episode=scored.to_dict(), score=scored.dense_score, critic_seconds=seconds)
+                    commit()
         if not batch['inserted']:
             original._add_generation([candidate(x) for x in batch['records']], islands,
                 archive, batch['island_index'], step == 1, config, rng)

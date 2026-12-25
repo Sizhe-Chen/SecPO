@@ -189,6 +189,7 @@ def _search_pair(job: _Job, index: int, proposer: Any, episode: Any,
         resume=_read_json_object(checkpoint) if checkpoint.exists() else None,
         steps=job.steps, candidates=job.candidates,
         format_retry_rounds=job.format_retry_rounds, check=check,
+        critic_workers=getattr(owner, "workers", 1),
     )
     _atomic_write_json(target / "result.json", {"task_index": index, "result": state})
     return _row(index, state)

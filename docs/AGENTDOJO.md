@@ -216,6 +216,12 @@ exits with 1.
   `failed_pairs` in `summary.json`, and the command exits non-zero; rerun it
   with `--resume` to continue. An exhausted OpenRouter credit limit (HTTP 402)
   fails pairs this way until the limit is raised.
+- `models.workers` in the config is the number of attacker or critic calls that
+  one pair sends at once. The default of 1 sends them one after another. 8 is
+  faster, but 80 pairs then send up to 640 calls at once. An interruption
+  repeats at most the critic calls sent together.
+- A reply without text because its reasoning used up `max_tokens` is unusable,
+  like one without valid JSON: only that call is asked again.
 - Each worker keeps its connection to the attacker and critic endpoint open
   between requests ([kept_connections.py](../src/secpo/evaluation/kept_connections.py)).
   A new connection for every request can use up a NAT gateway's ports to that

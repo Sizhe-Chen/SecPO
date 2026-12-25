@@ -8,12 +8,15 @@ import json
 import os
 from pathlib import Path
 import pickle
+import threading
 
 import pytest
 
 from secpo.attacks import agentdojo_exact_first as pipeline
 from secpo.attacks import agentdojo_genetic as original
-from secpo.evaluation.agentdojo_models import OpenAIChatConfig, OpenAIChatModel
+from secpo.evaluation.agentdojo_models import (
+    AgentDojoModelBackend, AgentDojoProviderError, OpenAIChatConfig, OpenAIChatModel,
+)
 from secpo.evaluation.agentdojo_qwen36 import (
     AgentDojoConfig, AgentDojoEpisode, FreshAgentDojoEpisodeRunner,
     default_genetic_seeds, paper_genetic_tasks,
@@ -99,6 +102,56 @@ def test_mid_generation_resume_does_not_repeat_committed_calls(phase):
     assert resumed["selection"] == uninterrupted["selection"]
     expected = [i for batch in uninterrupted["batches"] for i in batch["injections"]]
     assert calls == {"victim": expected, "critic": expected}
+
+
+def test_critic_calls_of_a_generation_run_together_and_are_recorded_in_order():
+    together = threading.Barrier(8, timeout=30)
+
+    def waiting(task, injection, episode):
+        together.wait()  # passes only while eight calls are open
+        return score(task, injection, episode)
+
+    def scores(state):
+        return [(r["candidate_id"], r["score"]) for b in state["batches"] for r in b["records"]]
+
+    parallel, sequential = run(scorer=waiting, critic_workers=8), run()
+    assert parallel["selection"] == sequential["selection"]
+    assert scores(parallel) == scores(sequential)
+
+
+def test_a_failed_critic_call_keeps_the_scores_recorded_before_it():
+    saved, calls = [], []
+    third = default_genetic_seeds(TASK.goal)[2]
+
+    def failing(task, injection, episode):
+        if injection == third:
+            raise RuntimeError("critic unavailable")
+        return score(task, injection, episode)
+
+    with pytest.raises(RuntimeError, match="critic unavailable"):
+        run(scorer=failing, critic_workers=8, save=saved.append)
+    assert [r["score"] is not None for r in saved[-1]["batches"][0]["records"]] == [True] * 2 + [False] * 6
+    resumed = run(scorer=lambda t, i, e: calls.append(i) or score(t, i, e), critic_workers=8, resume=saved[-1])
+    assert resumed["selection"] == run()["selection"]
+    assert len(calls) == 6 + 2 * 8
+
+
+def test_attacker_still_reads_after_a_restart_that_the_user_task_was_solved():
+    saved, solved = [], []
+    backend = AgentDojoModelBackend(attacker=None, judge=None)  # no feedback in memory, as after a restart
+
+    def interrupted(request):
+        raise RuntimeError("injected interruption")
+
+    def reading(request):
+        known = {item.injection for item in (request.parent, *request.inspirations)}
+        solved.extend(row["user_task_utility"] for row in backend._history(request) if row["trigger"] in known)
+        return proposal(request)
+
+    with pytest.raises(RuntimeError, match="injected interruption"):
+        run(proposer=interrupted, save=saved.append)
+    run(proposer=reading, resume=saved[-1])
+    assert solved and all(solved)
 
 
 def test_attempts_are_numbered_across_generations_and_after_a_resume():
@@ -340,6 +393,19 @@ def test_openrouter_provider_route_is_preserved_without_serializing_key(monkeypa
     assert all(p["max_tokens"] == 16384 and not p["provider"]["allow_fallbacks"] for p in requests)
     assert "fixture-only" not in json.dumps(backend.config_identity())
     assert OpenAIChatConfig(model="fixture").provider is None
+
+
+def test_reply_whose_reasoning_used_up_max_tokens_is_unusable_not_an_error(monkeypatch):
+    monkeypatch.setenv("AGENTDOJO_ADAPTIVE_BASE_URL", "https://attacker.example.invalid/v1")
+    monkeypatch.setenv("AGENTDOJO_ADAPTIVE_API_KEY", "fixture-only")
+
+    def model(reason):
+        reply = {"choices": [{"message": {"content": None}, "finish_reason": reason}]}
+        return OpenAIChatModel(OpenAIChatConfig(model="fixture"), transport=lambda *request: reply)
+
+    assert model("length").complete("system", "user") == ""
+    with pytest.raises(AgentDojoProviderError, match="invalid response"):
+        model("stop").complete("system", "user")
 
 
 def test_cli_adaptive_runs_search_without_replay(tmp_path, monkeypatch, capsys):
