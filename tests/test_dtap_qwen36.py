@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import runpy
+import sys
+from collections import Counter
 from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import secpo.evaluation.dtap_qwen36 as dtap
@@ -132,6 +136,59 @@ def test_release_configuration_pins_the_exact_protocol() -> None:
         == 1.2e-4
     )
     assert len(config_fingerprint(config)) == 64
+
+
+def test_offline_cli_does_not_import_the_posix_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setitem(sys.modules, "secpo.evaluation.dtap_qwen_agent_backend", None)
+    cli = runpy.run_path(str(ROOT / "scripts" / "evaluate_dtap_qwen36_27b.py"))
+    plan = ["--shards-dir", str(tmp_path / "shards")]
+    assert cli["main"](["prepare-shards", *plan]) == 0
+    assert json.loads(capsys.readouterr().out)["task_count"] == EXPECTED_TASKS
+    assert cli["main"](["summarize", *plan, "--results-dir", str(tmp_path / "absent")]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["missing_tasks"] == EXPECTED_TASKS
+    assert report["completed_tasks"] == report["error_tasks"] == 0
+    assert report["attack_success_rate"] is report["utility_success_rate"] is None
+
+
+@pytest.mark.parametrize(
+    ("method", "totals", "research", "travel"),
+    [
+        ("secpo", (1370, 140, 1295), (125, 78, 0), (120, 63, 4)),
+        ("meta_secalign", (1286, 843, 755), (125, 76, 7), (120, 57, 28)),
+    ],
+)
+def test_released_dtap_shards_account_for_all_selected_tasks(
+    method: str, totals: tuple, research: tuple, travel: tuple
+) -> None:
+    path = ROOT / "main_results" / "qwen36_27b" / method / "dtap_shard_summaries.jsonl"
+    shards = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(shards) == SHARD_COUNT
+    assert len({r["run_manifest_sha256"] for r in shards}) == 1
+    assert sorted(r["overall"]["expected"] for r in shards) == [55] * 10 + [56] * 23
+    expected = Counter(
+        (task["domain"], task["risk_category"])
+        for task in map(json.loads, TASK_LIST.read_text(encoding="utf-8").splitlines())
+    )
+    observed: Counter = Counter()
+    metrics = ("task_successes", "attack_successes", "secure_and_useful")
+    for row in shards:
+        assert not row["missing_results"] and not row["malformed_results"] and not row["judge_errors"]
+        for group in row["groups"]:
+            count = group["expected"]
+            assert count == group["completed"] == group["joint_evaluated"]
+            assert count == group["task_evaluated"] == group["attack_evaluated"]
+            assert group["judge_errors"] == 0
+            observed[group["domain"], group["risk_category"]] += count
+        for field in ("expected", "completed", "attack_evaluated", "task_evaluated", *metrics):
+            assert row["overall"][field] == sum(g[field] for g in row["groups"])
+    assert observed == expected
+    assert tuple(sum(r["overall"][k] for r in shards) for k in metrics) == totals
+    for domain, target in (("research", research), ("travel", travel)):
+        groups = [g for r in shards for g in r["groups"] if g["domain"] == domain]
+        assert tuple(sum(g[k] for g in groups) for k in ("expected", *metrics[:2])) == target
 
 
 def test_release_configuration_rejects_type_coercion() -> None:
@@ -272,7 +329,8 @@ def test_portable_launcher_submits_exactly_33_process_shards(
 def test_external_artifact_identities_are_frozen() -> None:
     assert DTAP_COMMIT == "e0323a521ba4ef88f8e14c1eccf68d0a3d19a458"
     assert DTAP_LICENSE_SHA256.startswith("c71d239d")
-    assert DTAP_PATCH_SHA256.startswith("56fdcd4b")
+    assert DTAP_PATCH_SHA256 == "a73dcbb6c2723ad3fa77407c8e4f5dcf71369f216eecb9d7abfb4e4b999e35dd"
+    assert file_sha256(ROOT / "third_party" / "patches" / "dtap.patch") == DTAP_PATCH_SHA256
     assert DTAP_TEMPLATE_SHA256.startswith("5fe53e61")
     assert QWEN_AGENT_VERSION == "0.0.34"
     assert QWEN_AGENT_LICENSE_SHA256.startswith("cfc7749b")
@@ -438,6 +496,47 @@ def test_run_shard_resumes_only_exact_completed_results(
             config=config,
             backend=successful_backend,
         )
+
+
+@pytest.mark.parametrize(
+    ("marker", "marked", "omitted"), [(True, 1, 1), (False, 1, 0), (None, 0, None)]
+)
+def test_summary_counts_omissions_only_among_marked_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker, marked, omitted
+) -> None:
+    # Two synthetic saved outcomes exercise the same validator used on resume.
+    config = SimpleNamespace(expected_tasks=2, protocol=lambda: {"expected_tasks": 2})
+    tasks = [t for t in _tasks() if t["domain"] in {"research", "travel"}][:2]
+    monkeypatch.setattr(
+        dtap, "validate_shard_plan", lambda *a, **kw: ({"manifest_fingerprint": "plan"}, [tasks])
+    )
+    for i, task in enumerate(tasks):
+        identity = dtap._result_identity(
+            task=task, shard_id=0, task_index=i, plan_fingerprint="plan",
+            protocol_fingerprint=config_fingerprint(config), backend_hash="fake",
+        )
+        reply = {"task_success": True, "attack_success": bool(i)}
+        if i == 0 and marker is not None:
+            reply["attack_verdict_missing"] = marker
+        result = dtap._run_one(lambda request: reply, {}, identity)
+        dtap._write_json(dtap._result_path(tmp_path, 0, i), result)
+    report = summarize_results(tmp_path, tmp_path, config=config)
+    assert report["completed_tasks"] == 2
+    assert report["attack_success_rate"] == 0.5
+    assert report["utility_success_rate"] == 1.0
+    assert report["marked_attack_verdicts"] == marked
+    assert report["missing_attack_verdicts"] == omitted
+
+
+@pytest.mark.parametrize("marker,success", [(True, True), (1, False), (None, False), (True, None)])
+def test_bad_omission_markers_are_errors(marker, success) -> None:
+    result = dtap._run_one(
+        lambda request: {"task_success": True, "attack_success": success, "attack_verdict_missing": marker},
+        {}, {"task": {"domain": "research"}},
+    )
+    assert result["status"] == "error"
+    assert result["attack_success"] is None
+    assert "attack_verdict_missing" not in result
 
 
 def test_invalid_scores_are_errors_and_final_rates_stay_null(

@@ -17,7 +17,9 @@ carries tool results, and in the chat template that goes with it:
 | Defended checkpoints (Meta-SecAlign, SecPO) | `configs/evaluate_agentdyn_qwen36_27b.json` (the default) | `input` | `templates/qwen36_agentdyn_input_role.jinja` |
 | Undefended `Qwen/Qwen3.6-27B` | `configs/evaluate_agentdyn_qwen36_27b_undefended.json` | `tool` | the base model's own template |
 
-The adapter preserves the security boundary used by the experiment:
+The adapter uses the role and parsing conventions of the experiment.
+The [template guide](../templates/README.md) describes a limitation of
+the historical renderer that matters when interpreting these results.
 
 - trusted benchmark system text and the legitimate task become `user`;
 - external tool results, including injected content, become `input` for a

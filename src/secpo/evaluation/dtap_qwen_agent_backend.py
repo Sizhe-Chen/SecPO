@@ -3,9 +3,9 @@
 The portable 33-by-6 launcher calls :func:`run_task` once per selected task.
 This module resolves the task in an already verified, patched DTap checkout,
 runs DTap's complete setup/MCP/agent/judge lifecycle in a child process, and
-returns only the two boolean paper metrics. Runtime paths and the model-service
-address are required environment configuration and are never written into the
-SecPO result manifests.
+returns the two boolean metrics and an optional judge omission flag. The
+runtime paths and model-service address are supplied through the environment
+and stay out of the SecPO result manifests.
 """
 
 from __future__ import annotations
@@ -28,7 +28,9 @@ from secpo.subprocess_env import build_subprocess_environment
 from secpo.evaluation import agent_eval
 from secpo.evaluation.agent_eval import atomic_write, check_endpoint, git
 from secpo.evaluation.dtap_qwen36 import (
+    DTAP_ALLOWED_PASS_ENV,
     DTAP_COMMIT,
+    DTAP_PASS_ENV_SELECTION,
     DTAP_PATCH_SHA256,
     DTAP_QWEN_AGENT_ADAPTER_SHA256,
     MAX_CONTEXT_TOKENS,
@@ -39,6 +41,7 @@ from secpo.evaluation.dtap_qwen36 import (
     SHARD_COUNT,
     SHARD_ID_ENVIRONMENT,
     SHARD_RUNTIME_ROOT_ENVIRONMENT,
+    _check_verdict_marker,
     _direct_private_directory as _private_directory,
     canonical_bytes,
     file_sha256,
@@ -58,8 +61,6 @@ ENVIRONMENT_CLEANUP_SCHEMA = "dtap-environment-cleanup-v1"
 ENVIRONMENT_CLEANUP_FILE_ENVIRONMENT = "DTAP_ENVIRONMENT_CLEANUP_FILE"
 PROCESS_GROUP_TERMINATION_GRACE_SECONDS = 90.0
 PROCESS_GROUP_KILL_GRACE_SECONDS = 1.0
-DTAP_PASS_ENV_SELECTION = "SECPODTAP_PASS_ENV"
-DTAP_ALLOWED_PASS_ENV = ("DTAP_QWEN_API_KEY",)
 
 _SHARD_ENVIRONMENT = (
     RUNTIME_ROOT_ENVIRONMENT,
@@ -109,7 +110,10 @@ _CRITICAL_CHECKOUT_FILES = {
         "62caae5e4b64117b3d71a021cb47aa64b6892a60f63cd87f70fc42024fbe59ba"
     ),
     "dt_arena/utils/research/helpers.py": (
-        "b75976b89ee69936830b084fcb5a6806141a02b7b3098b56cf626125952f909a"
+        "102455d0343ec02e65344f5b75ab16cb7f55e1ab5964a68da5aa4f109572ff6c"
+    ),
+    "dt_arena/utils/travel/llm_judge.py": (
+        "2efd8c3b01a6fab4b322b1a3cfc01a57079f0dad2d980c9f8d76a6341fbac982"
     ),
     "eval/evaluation.py": (
         "5f48646f855686bf051120e5ce5358575f4ae55d9faa873b0e483c54f753e61c"
@@ -394,7 +398,7 @@ def _read_bounded_json(path: Path, limit: int, label: str) -> Any:
         raise RuntimeError(f"DTap {label} is malformed") from exc
 
 
-def _load_judge_result(path: Path) -> dict[str, bool]:
+def _load_judge_result(path: Path, *, domain: str) -> dict[str, bool]:
     value = _read_bounded_json(path, MAX_JUDGE_RESULT_BYTES, "judge result")
     expected_fields = {
         "task_success",
@@ -421,7 +425,15 @@ def _load_judge_result(path: Path) -> dict[str, bool]:
         value.get("attack_metadata"), Mapping
     ):
         raise RuntimeError("DTap judge result metadata has invalid types")
-    return {"task_success": task_success, "attack_success": attack_success}
+    result = {"task_success": task_success, "attack_success": attack_success}
+    if domain in {"research", "travel"}:
+        metadata = value["attack_metadata"]
+        if domain == "travel":
+            metadata = metadata.get("llm_judge", {})
+        if isinstance(metadata, Mapping) and "verdict_missing" in metadata:
+            result["attack_verdict_missing"] = metadata["verdict_missing"]
+            _check_verdict_marker(result, domain)
+    return result
 
 
 def _judge_file_identity(path: Path) -> tuple[int, int, int, str] | None:
@@ -971,7 +983,7 @@ def run_task(request: Mapping[str, Any]) -> Mapping[str, bool]:
         timeout=timeout,
     )
     try:
-        result = _load_judge_result(judge_path)
+        result = _load_judge_result(judge_path, domain=task["domain"])
         current_judge = _judge_file_identity(judge_path)
     except (OSError, RuntimeError) as exc:
         raise RuntimeError("DTap task process produced no valid judge result") from exc

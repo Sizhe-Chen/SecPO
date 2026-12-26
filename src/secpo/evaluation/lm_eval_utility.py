@@ -31,6 +31,9 @@ class UtilityTask:
     task: str
     num_fewshot: int
     metric: str
+    max_gen_toks: int | None = None
+    fewshot_as_multiturn: bool | None = None
+    stop_sequence: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,11 @@ def parse_utility_config(value: Any) -> UtilityConfig:
     tasks = {}
     for index, row in enumerate(rows):
         label = f"tasks[{index}]"
-        item = UtilityTask(**_section(row, UtilityTask, label))
+        # Older configs delegate generation and formatting to lm-eval.
+        if not isinstance(row, dict):
+            raise ValueError(f"{label} must be a JSON object")
+        optional = dict(max_gen_toks=None, fewshot_as_multiturn=None, stop_sequence=None)
+        item = UtilityTask(**_section({**optional, **row}, UtilityTask, label))
         name = item.task
         if (not isinstance(name, str) or not name or name in {".", ".."} or name.startswith("-")
                 or re.search(r"[,=/\\\s\x00]", name)):
@@ -85,6 +92,19 @@ def parse_utility_config(value: Any) -> UtilityConfig:
             raise ValueError(f"{label}.num_fewshot must be non-negative")
         if not isinstance(item.metric, str) or not item.metric.strip():
             raise ValueError(f"{label}.metric must be non-empty")
+        if "max_gen_toks" in row and (type(item.max_gen_toks) is not int or item.max_gen_toks < 1):
+            raise ValueError(f"{label}.max_gen_toks must be a positive integer")
+        if "fewshot_as_multiturn" in row and (
+            type(item.fewshot_as_multiturn) is not bool or not value["apply_chat_template"]
+            or not item.num_fewshot
+        ):
+            raise ValueError(f"{label}.fewshot_as_multiturn requires a boolean, chat template and examples")
+        # The pinned CLI separates NAME=VALUE pairs at every comma.
+        if "stop_sequence" in row and (
+            not isinstance(item.stop_sequence, str) or not item.stop_sequence
+            or "," in item.stop_sequence or "\x00" in item.stop_sequence
+        ):
+            raise ValueError(f"{label}.stop_sequence must be nonempty and free of commas and NULs")
         tasks[name] = item
     batch_size = value["batch_size"]
     if not isinstance(batch_size, str) or not re.fullmatch(r"auto(?::[1-9]\d*)?|[1-9]\d*", batch_size):
@@ -163,35 +183,49 @@ def build_lm_eval_commands(
 
     common = [python_executable, "-m", "lm_eval", "--model", "hf", "--model_args", ",".join(model_arguments)]
     template = ["--apply_chat_template"] if config.apply_chat_template else []
-    generation = []
+    generation = {}
     if max_gen_toks is not None:
         if type(max_gen_toks) is not int or max_gen_toks < 1:
             raise ValueError("max_gen_toks must be a positive integer")
-        generation.append(f"max_gen_toks={max_gen_toks}")
+        generation["max_gen_toks"] = str(max_gen_toks)
     if gen_kwargs:
         if not re.fullmatch(r"\w+=[^,=\s]+(,\w+=[^,=\s]+)*", gen_kwargs):
             raise ValueError("gen_kwargs must look like NAME=VALUE,NAME=VALUE")
         # lm-eval accepts several length aliases and prioritizes one.
         # Normalize them so a task default cannot override the requested limit.
-        seen = {"max_gen_toks"} if generation else set()
         for option in gen_kwargs.split(","):
             key, value = option.split("=", 1)
+            if key == "max_length":
+                raise ValueError("Use max_gen_toks for the answer length instead of max_length")
             if key in {"max_gen_toks", "max_new_tokens", "max_tokens", "max_completion_tokens"}:
                 key = "max_gen_toks"
                 if not re.fullmatch(r"[1-9]\d*", value):
                     raise ValueError("max_gen_toks must be a positive integer")
-            if key in seen:
+            if key in generation:
                 raise ValueError(f"Give {key} only once")
-            seen.add(key)
-            generation.append(f"{key}={value}")
-    if generation:
-        template += ["--gen_kwargs", ",".join(generation)]
-    return [
-        [*common, "--tasks", task.task, "--num_fewshot", str(task.num_fewshot),
-         "--batch_size", config.batch_size, "--seed", str(config.seed),
-         "--output_path", str(output / task.task), "--log_samples", *template]
-        for task in config.tasks
-    ]
+            generation[key] = value
+
+    commands = []
+    for task in config.tasks:
+        command = [
+            *common, "--tasks", task.task, "--num_fewshot", str(task.num_fewshot),
+            "--batch_size", config.batch_size, "--seed", str(config.seed),
+            "--output_path", str(output / task.task), "--log_samples", *template,
+        ]
+        if task.fewshot_as_multiturn is not None:
+            command.extend(["--fewshot_as_multiturn", str(task.fewshot_as_multiturn).lower()])
+        # Explicit CLI values win. A task's limit and stop sequence must
+        # never leak into the next command, including with model reuse.
+        options = {}
+        if task.max_gen_toks is not None:
+            options["max_gen_toks"] = str(task.max_gen_toks)
+        if task.stop_sequence is not None:
+            options["until"] = json.dumps([task.stop_sequence])
+        options.update(generation)
+        if options:
+            command.extend(["--gen_kwargs", ",".join(f"{k}={v}" for k, v in options.items())])
+        commands.append(command)
+    return commands
 
 
 def _run_shared(commands):
@@ -250,7 +284,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="Run the tasks in one isolated process, loading model weights once")
     result.add_argument("--tokenizer-path", type=Path, help="Optional tokenizer directory, e.g. tokenizer-compat")
     result.add_argument("--max-gen-toks", type=int,
-                        help="Longest answer in tokens. By default the task decides, and lm-eval stops at 256 if it does not")
+                        help="Override every task's answer limit in new tokens. Otherwise use the config, then lm-eval.")
     result.add_argument("--gen-kwargs", metavar="NAME=VALUE,...",
                         help="More generation settings, e.g. do_sample=True,temperature=0.7. By default the task decides")
     return result

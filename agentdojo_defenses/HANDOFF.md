@@ -19,7 +19,7 @@ The [adapter guide](DEFENSES.md) describes the departures from each original exp
 | State | A fresh environment and pipeline for each task. Only defense-specific state is shared across tasks. |
 | Sampling | Clean seed 0. A repeated identical request in an episode increments the seed by 100,000. A retry after an episode error adds 10,000,000. |
 
-Use [configs/routes.json](configs/routes.json) for the model map. The agent's generation settings describe its main turns. Auxiliary prompts retain explicit sampling and output limits specified by the defense. IPIGuard is an exception: its calls use the agent's sampling unless its option `temperature` is set. The release uses 0. For auxiliary agent calls without such a limit, the harness requests up to 16,384 tokens and retries without that limit if the context cannot accommodate it. Plain-text auxiliary Qwen calls may need token IDs and a `/detokenize` endpoint to preserve text resembling tool markup.
+Use [configs/routes.json](configs/routes.json) for the model map. The agent's generation settings describe its main turns. Auxiliary prompts retain explicit sampling and output limits specified by the defense. IPIGuard uses the agent's sampling unless its `temperature` option is set. The upstream setting is zero. Neither the port's default nor the comparison overrides set it to zero. For auxiliary agent calls without an output limit, the harness requests up to 16,384 tokens and retries without that limit if the context cannot accommodate it. Plain-text auxiliary Qwen calls may need token IDs and a `/detokenize` endpoint to preserve text resembling tool markup.
 
 ## Comparison variants
 

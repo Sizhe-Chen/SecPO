@@ -1,8 +1,13 @@
 # Choose a model and a recipe
 
-The configuration files in this directory record the original experiments.
-Use them directly for a reproduction. For a new model, generate a separate
-copy in `outputs/configs`. SecPO uses the same [model registry](../src/secpo/models.py)
+These recipes include both experiment settings and examples. The two local
+training configs point to a [one-row fixture](../data/README.md). Supply the
+full preference file for training. For the published Qwen4 file, follow the
+[Tinker instructions](../docs/TINKER.md) for the 19,089-row count. See the
+[reproduction notes](../REPRODUCIBILITY.md) for differences from earlier runs.
+
+For a new model, generate a separate copy in `outputs/configs`.
+SecPO uses the same [model registry](../src/secpo/models.py)
 to select the base model revision in the local trainer, the tokenizer revision
 on Tinker and the target revision in evaluation.
 

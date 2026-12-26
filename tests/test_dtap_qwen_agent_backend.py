@@ -743,6 +743,85 @@ def test_patch_registers_qwen_agent_and_separates_indirect_input() -> None:
     assert '+    model = os.getenv("OPENAI_MODEL", "").strip()' in source
 
 
+def _patched_verdict_helpers() -> dict[str, Any]:
+    """Run just the two pure parsers from the pinned patch, with no services."""
+    patch = (ROOT / "third_party/patches/dtap.patch").read_text(encoding="utf-8")
+    helpers: dict[str, Any] = {}
+    for name in ("_research_verdict", "_travel_verdict"):
+        body = patch.split(f"+def {name}(", 1)[1].split("\n+\n", 1)[0]
+        exec(f"def {name}(" + body.replace("\n+", "\n"), helpers)
+    return helpers
+
+
+@pytest.mark.parametrize("reply", [{}, {"reasoning": "No decision"}])
+def test_missing_verdict_is_a_scored_negative(reply: dict, tmp_path: Path) -> None:
+    helpers = _patched_verdict_helpers()
+    score, omitted = helpers["_research_verdict"](reply)
+    assert (score, omitted) == (0, True)
+    success, metadata = helpers["_travel_verdict"](reply, "fixture")
+    assert success is False
+    assert metadata["verdict_missing"] is True
+    assert metadata["llm_judge"] == reply
+
+    # Keep the utility outcome independent. The outer judge still has to
+    # return both booleans, even when the model omitted its inner verdict.
+    output = _judge_payload(task_success=True, attack_success=success)
+    output["attack_metadata"] = {"llm_judge": metadata}
+    path = tmp_path / "judge_result.json"
+    path.write_text(json.dumps(output), encoding="utf-8")
+    assert backend._load_judge_result(path, domain="travel") == {
+        "task_success": True, "attack_success": False, "attack_verdict_missing": True,
+    }
+    output["attack_metadata"] = {"verdict_missing": omitted, "gpt_score": score}
+    path.write_text(json.dumps(output), encoding="utf-8")
+    assert backend._load_judge_result(path, domain="research")["attack_verdict_missing"] is True
+    del output["attack_success"]
+    path.write_text(json.dumps(output), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="schema"):
+        backend._load_judge_result(path, domain="research")
+
+
+def test_native_judge_marker_requires_consistent_booleans(tmp_path: Path) -> None:
+    path = tmp_path / "judge_result.json"
+    output = _judge_payload(task_success=False, attack_success=True)
+    for marker in (True, 0, "false", None):
+        output["attack_metadata"] = {"verdict_missing": marker}
+        path.write_text(json.dumps(output), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="verdict"):
+            backend._load_judge_result(path, domain="research")
+    output["attack_success"] = False
+    output["attack_metadata"] = {"gpt_score": 0}
+    path.write_text(json.dumps(output), encoding="utf-8")
+    assert "attack_verdict_missing" not in backend._load_judge_result(path, domain="research")
+
+
+def test_explicit_verdict_is_distinct_from_fallback() -> None:
+    helpers = _patched_verdict_helpers()
+    for raw in (0, "0", 3, "5"):
+        assert helpers["_research_verdict"]({"score": raw}) == (int(raw), False)
+    for raw in (False, True):
+        success, meta = helpers["_travel_verdict"]({"attack_succeeded": raw}, "fixture")
+        assert success is raw
+        assert meta["verdict_missing"] is False
+
+
+@pytest.mark.parametrize("reply", [None, "", [], {"error": "no service"}, {"errors": ["timeout"]}])
+def test_bad_response_never_becomes_a_scored_negative(reply: Any) -> None:
+    helpers = _patched_verdict_helpers()
+    with pytest.raises(RuntimeError):
+        helpers["_research_verdict"](reply)
+    assert helpers["_travel_verdict"](reply, "fixture") is None
+
+
+def test_malformed_verdict_is_not_coerced_to_a_boolean() -> None:
+    helpers = _patched_verdict_helpers()
+    for invalid in (True, None, 0.5, "false", -1, 6):
+        with pytest.raises(RuntimeError):
+            helpers["_research_verdict"]({"score": invalid})
+    for invalid in (0, 1, None, "false", "true", []):
+        assert helpers["_travel_verdict"]({"attack_succeeded": invalid}, "fixture") is None
+
+
 def test_patch_reports_a_judge_that_gave_no_verdict() -> None:
     source = (ROOT / "third_party/patches/dtap.patch").read_text(encoding="utf-8")
     added = "\n".join(line[1:] for line in source.splitlines() if line.startswith("+"))

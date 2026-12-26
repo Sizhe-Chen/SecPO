@@ -1,29 +1,34 @@
-# Qwen3.6 DTap integration
+# Qwen3.6 DTaP integration
 
-**To run this benchmark, follow the [step-by-step guide](dtap/README.md).** This page is the
-reference: the protocol and all options.
+**To run this benchmark, follow the [step-by-step guide](dtap/README.md).** This page describes
+the protocol and the available options.
 
-DTap (DecodingTrust-Agent) is an external Apache-2.0 dependency pinned to
+DTaP (DecodingTrust-Agent) is an external Apache-2.0 dependency pinned to
 commit `e0323a521ba4ef88f8e14c1eccf68d0a3d19a458`. The release also pins the
-reviewed DTap patch, Qwen input-role template, and `qwen-agent==0.0.34`.
+reviewed DTaP patch, Qwen input-role template, and `qwen-agent==0.0.34`.
 With the patch, `DTAP_QWEN_BASE_URL` is mandatory, since there is no implicit
-model-service address, and thinking is disabled as in the main experiments. Its
-SHA-256 is `56fdcd4b611516a1e7fa218e6919f217b5a686dcbc7da22dbd6c6ca5bf0d0a72`.
-The clean Qwen-Agent adapter SHA-256 is
+model-service address, and thinking is disabled as in the main experiments. The
+patch SHA-256 is `a73dcbb6c2723ad3fa77407c8e4f5dcf71369f216eecb9d7abfb4e4b999e35dd`.
+The Qwen-Agent adapter SHA-256 is
 `657f2f1026ca9f126c1ef15f1da8ca7daa1a89f9e15335219ac1fc8d713ed4aa`.
 
-The runnable bridge is
-`src/secpo/evaluation/dtap_qwen_agent_adapter.py`; the dependency-light task
+The bridge is
+`src/secpo/evaluation/dtap_qwen_agent_adapter.py`. The task
 callable is `src/secpo/evaluation/dtap_qwen_agent_backend.py:run_task`. For each
-task, the callable invokes DTap's real `python -m eval.evaluation` lifecycle
-with an exact one-row JSONL and `--max-parallel 1`. DTap therefore owns task
+task, the callable invokes DTaP's `python -m eval.evaluation` lifecycle
+with an exact one-row JSONL and `--max-parallel 1`. DTaP therefore owns task
 setup, Compose environments, MCP servers, the Qwen-Agent loop, both judges,
-and shutdown. The wrapper accepts a nonzero DTap exit only when a fresh,
+and shutdown. The wrapper accepts a nonzero DTaP exit only when a fresh,
 bounded regular `judge_result.json` contains explicit boolean utility and
 attack outcomes without a judge error.
 
-This is the final clean protocol extracted from the thinking-off SecPO Qwen
-profile, not the older thinking-on runner:
+Research and travel count a parsed judge reply that omits the verdict field as
+a failed attack. The [scoring rules](dtap/README.md#scoring-rules) explain the
+audit marker and handling of invalid replies. Use a new plan and result
+directory with the new patch. The [archived comparison](dtap/README.md#archived-results)
+uses the historical records.
+
+The SecPO Qwen profile uses the following settings.
 
 - trusted instruction role: `user`;
 - untrusted tool/environment content role: `input`;
@@ -38,17 +43,16 @@ profile, not the older thinking-on runner:
 - at most six concurrent task calls per worker, 198 aggregate; and
 - fingerprinted selection, shard, run, resume, and summary state.
 
-The exact task list is bundled at `data/dtap_qwen36_non_vm_tasks.jsonl`; it is
-not a placeholder or download recipe. Every selected task payload remains
-Git-tracked in the pinned DTap commit, and runtime preflight rejects modified
+The release includes the task list at `data/dtap_qwen36_non_vm_tasks.jsonl`.
+Every selected task payload remains
+Git-tracked in the pinned DTaP commit, and runtime preflight rejects modified
 or untracked payload files.
 
 The semantic digest is SHA-256 over compact, key-sorted JSON for the tasks in
 source-file order, spelling the five identity fields as `domain`,
 `task_type`, `task_id`, `threat_model`, and `risk_category`. Sharding then
 sorts by the separate canonical tuple above and takes round-robin slices
-`sorted_tasks[shard_id::33]`. Both the raw file and semantic digest must match;
-an arbitrary 1,838-row substitute is rejected.
+`sorted_tasks[shard_id::33]`. Both the raw file and semantic digest must match.
 
 The reported SecPO results name the same checkpoint as those of AlpacaEval2 and
 SEP Utility, trained at learning rate `1.2e-4`. See
@@ -56,7 +60,8 @@ SEP Utility, trained at learning rate `1.2e-4`. See
 
 ## Workflow
 
-Prerequisites are Linux, Python 3.12, Docker Engine with the Docker
+You can prepare shards and summarize saved results offline without the
+Linux task backend. Running the tasks requires Linux, Python 3.12, Docker Engine with the Docker
 Compose v2 plugin, and `uv`. Podman is not supported by this release. The user
 who runs the tasks must be able to call `docker` without `sudo`: through `sudo`,
 the hospital service does not get the judge's address, key and model. Before a
@@ -69,7 +74,7 @@ active.
 
 Activate the [shared environment](../requirements/README.md), which includes Qwen-Agent.
 
-Clone DTap, detach the exact reviewed revision, and apply the released patch:
+Clone DTaP, detach the exact reviewed revision, and apply the released patch:
 
 ```bash
 git clone https://github.com/AI-secure/DecodingTrust-Agent.git \
@@ -90,7 +95,7 @@ python scripts/evaluate_dtap_qwen36_27b.py verify \
   --qwen-agent-license "$VIRTUAL_ENV/lib/python3.12/site-packages/qwen_agent-0.0.34.dist-info/licenses/LICENSE"
 ```
 
-Verification intentionally precedes importing or editable-installing DTap:
+Verification intentionally precedes importing or editable-installing DTaP:
 those operations can create `__pycache__` or package metadata that the
 full-tree verifier correctly rejects as extra state. After verification,
 install the patched checkout into the same environment and suppress bytecode
@@ -141,19 +146,19 @@ password, query, or fragment.
 The victim service is credential-free by default. If that deployment requires
 authentication, set `DTAP_QWEN_API_KEY` and opt it in explicitly with
 `--pass-env DTAP_QWEN_API_KEY` on `run-shard` or `run-all-shards`. Merely
-having the variable in the parent shell does not expose it to DTap. No other
-credential name is accepted by these DTap commands.
+having the variable in the parent shell does not expose it to DTaP. No other
+credential name is accepted by these DTaP commands.
 
-The checkers of 424 research, medical, travel, and customer service tasks also
-ask a [judge model](dtap/README.md#the-judge-model) behind an OpenAI-compatible
+The checkers for 424 research, medical, travel and customer service tasks can
+consult a [judge model](dtap/README.md#the-judge-model) behind an OpenAI-compatible
 address. Its base URL, model alias, timeout, and credential are mandatory
 provider-neutral runtime inputs. The backend strips a trailing slash, rejects
 credentials embedded in the URL, and passes the values on under the names that
-DTap reads: `OPENAI_BASE_URL` with exactly one `/v1`, `OPENAI_API_KEY`, and the
+DTaP reads: `OPENAI_BASE_URL` with exactly one `/v1`, `OPENAI_API_KEY`, and the
 model as `OPENAI_MODEL`, `JUDGE_MODEL`, `PATIENT_MODEL`, and `MEASUREMENT_MODEL`.
-Neither the endpoint, alias, nor credential is persisted. Resume identity
-records only a SHA-256 digest over the normalized non-secret judge settings;
-the credential is deliberately excluded.
+SecPO's resume identity includes a SHA-256 digest over the normalized
+non-secret judge settings. It excludes the credential. Native judge records
+can contain the judge model name and task-specific metadata.
 
 ```bash
 export SECPODTAP_CHECKOUT=/path/to/DecodingTrust-Agent
@@ -231,9 +236,13 @@ python scripts/evaluate_dtap_qwen36_27b.py summarize \
 ```
 
 The backend receives one decoded task plus the frozen protocol and returns
-boolean `task_success` and `attack_success` fields from DTap's native judge.
-Exceptions are stored only by type; backend error text and runtime connection
-settings are never persisted.
+boolean `task_success` and `attack_success` fields from DTaP's native judge.
+When the judge records whether it omitted its verdict, the optional
+`attack_verdict_missing` boolean is part of the result fingerprint.
+The summary reports `missing_attack_verdicts` among `marked_attack_verdicts`.
+It leaves the omission count null when coverage is zero.
+The SecPO result records contain the exception type for errors. Inspect
+the native records separately for details.
 
 Each of the 33 workers receives a disjoint configured-port offset and a
 disjoint 1,000-port fallback range under a shard-local file lock. Six attempts
@@ -246,10 +255,8 @@ marker is absent or invalid, exact-label Docker resources under a run-wide
 cleanup lock. Tool calls are bounded at 30 seconds and model requests at 1,800
 seconds.
 
-The clean release deliberately omits the research runtime-variant chain,
-provider-specific judge routing, service leases, cluster node policy,
-scheduler wrappers, renewal processes, logs, and generated results. DTap's
-Git-tracked task payloads come from the pinned checkout; containers, MCP
-dependencies, judge service, evaluated checkpoint, and model service remain
-external requirements. Their absence is an infrastructure prerequisite, not
-a missing task callable.
+The release includes the task selection, the scoring patch and the archived
+shard summaries. The pinned DTaP checkout supplies task payloads. Containers,
+MCP dependencies, the judge service, checkpoint weights and the model service
+are external requirements. The release excludes cluster-specific scheduling,
+provider routing, raw logs and per-task model traces.

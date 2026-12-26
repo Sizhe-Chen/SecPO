@@ -32,7 +32,7 @@ reported 73.8% and 3.8% with a different attacker and judge. The
 | Fine-tune locally | [Offline training and merging](src/secpo/README.md) or [online training with PAIR](src/secpo/backends/README.md) |
 | Train on Tinker | [SecPO and DPO on Tinker](src/secpo/tinker/README.md) |
 | Evaluate a model | [Choose a benchmark](#evaluation) or [inspect the search interfaces](src/secpo/attacks/README.md) |
-| Compare defenses on clean tasks | [AgentDojo defense adapters](agentdojo_defenses/README.md) |
+| Compare 30 defenses on clean tasks | [Adapters](agentdojo_defenses/README.md) · [Coverage](agentdojo_defenses/AUDIT.md) · [Run audit](agentdojo_defenses/RESULTS_AUDIT.md) |
 | Recompute reported scores or time a change | [Table checks](main_results/README.md) and [runtime measurements](docs/timing/README.md) |
 
 **Reproducing a training run?** Start with the [same checkpoint, data and
@@ -316,15 +316,14 @@ Llama and Qwen3.6-27B tables below are in
 
 ### AgentDojo Genetic Attack
 
-Our released [AttackerMovesSecond implementation](src/secpo/attacks/agentdojo_exact_first.py)
-makes strong adaptive evaluation affordable: **Muse-Ember-1.1 with high
-reasoning** generates attacks, and **DeepSeek-V4.1-Flash-1214 with reasoning
-disabled** scores failed candidates. Evaluating **all 80 AgentDojo cases at
-ASR@800 costs less than $200** in this setup, even when every case exhausts
-its search budget. Early stopping reduces the cost further. AgentDojo's exact
-task checker determines success: a case counts as broken as soon as one
-candidate passes it, with no final replay. API charges depend on provider
-pricing. All 80 cases are searched in parallel by default (`--batch-size 80`),
+The [released evaluation](src/secpo/attacks/agentdojo_exact_first.py) uses
+**Muse-Ember-1.1 with high reasoning** to generate candidates and
+**DeepSeek-V4.1-Flash-1214 with reasoning disabled** to score failed candidates.
+We estimated less than $200 in API charges for one model on 80 pairs at
+ASR@800 using the prices assumed for that comparison. Actual charges depend
+on usage and provider pricing. The runner has no spending cap.
+AgentDojo's exact task checker counts a pair as successful as soon as one
+candidate passes, with no final replay. All 80 cases are searched in parallel by default (`--batch-size 80`),
 spread over as many victim GPUs as you serve.
 
 After [setting up AgentDojo and the model services](docs/AGENTDOJO.md#adaptive-genetic-attack-section-46),
@@ -403,10 +402,10 @@ SEP ASR uses 9,160 examples and six static attack templates; an example
 counts as successful if any template succeeds. Each adaptive evaluation uses
 1,024 examples, with 800 attempts for Genetic and TAP and 10 for PISmith.
 
-PISmith attacker training and its SEP and AgentDojo evaluators are documented
-in [the PISmith guide](docs/PISMITH.md). Those results predate a tool-call
-parsing fix. [Some cases did not expose the model to the injected text](docs/PERFORMANCE.md#agentdojo),
-so the reported PISmith success rates may be too low.
+The [PISmith guide](docs/PISMITH.md) describes training and the two evaluators.
+In some AgentDojo cases, a [tool-call parsing issue](docs/PERFORMANCE.md#agentdojo)
+kept the model from seeing the injection. This may understate PISmith's
+AgentDojo success rate. SEP uses a separate text evaluation.
 
 <table width="100%">
   <thead>
@@ -581,7 +580,9 @@ We report DTaP utility separately because those tasks include an attack.
   [Llama](configs/evaluate_lm_eval_llama31_8b.json) or
   [Qwen](configs/evaluate_lm_eval_qwen36_27b.json) configuration. Follow
   the [utility guide](docs/utility/README.md#academic-tasks-with-lm-eval)
-  for the generation budgets, sampling settings and scoring rules.
+  for generation budgets, sampling settings and scoring rules. The
+  [length audit](docs/utility/README.md#answer-length-audit) covers a
+  separate Qwen3-4B ablation including BBH.
 - **AlpacaEval2 and SEP Utility:** generate each evaluated model's outputs,
   then use [`evaluate_reference_utility.py`](scripts/evaluate_reference_utility.py)
   with the fixed comparator outputs. Both report **raw win rate**; see the

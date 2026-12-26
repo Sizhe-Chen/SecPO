@@ -4,21 +4,25 @@
   "tasks": [
     {
       "task": "mmlu_pro",
+      "max_gen_toks": 16384,
       "num_fewshot": 5,
       "metric": "exact_match,custom-extract"
     },
     {
       "task": "gpqa_diamond_cot_zeroshot",
+      "max_gen_toks": 16384,
       "num_fewshot": 0,
       "metric": "exact_match,flexible-extract"
     },
     {
       "task": "gsm8k_cot",
+      "max_gen_toks": 16384,
       "num_fewshot": 8,
       "metric": "exact_match,flexible-extract"
     },
     {
       "task": "minerva_math",
+      "max_gen_toks": 16384,
       "num_fewshot": 4,
       "metric": "math_verify,none"
     }

@@ -52,7 +52,7 @@ DTAP_COMMIT = "e0323a521ba4ef88f8e14c1eccf68d0a3d19a458"
 DTAP_VERSION = "0.2.12"
 DTAP_LICENSE = "Apache-2.0"
 DTAP_LICENSE_SHA256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-DTAP_PATCH_SHA256 = "56fdcd4b611516a1e7fa218e6919f217b5a686dcbc7da22dbd6c6ca5bf0d0a72"
+DTAP_PATCH_SHA256 = "a73dcbb6c2723ad3fa77407c8e4f5dcf71369f216eecb9d7abfb4e4b999e35dd"
 DTAP_QWEN_AGENT_ADAPTER_SHA256 = "657f2f1026ca9f126c1ef15f1da8ca7daa1a89f9e15335219ac1fc8d713ed4aa"
 
 QWEN_AGENT_REPOSITORY = "https://github.com/QwenLM/Qwen-Agent.git"
@@ -81,6 +81,8 @@ PORT_FALLBACK_START = 30_000
 PORT_FALLBACK_WIDTH = 1_000
 PORT_NAMESPACE_POLICY = "disjoint_defaults_fallback_and_flock_v1"
 RUNTIME_ROOT_ENVIRONMENT = "SECPODTAP_RUNTIME_ROOT"
+DTAP_PASS_ENV_SELECTION = "SECPODTAP_PASS_ENV"
+DTAP_ALLOWED_PASS_ENV = ("DTAP_QWEN_API_KEY",)
 SHARD_ID_ENVIRONMENT = "SECPODTAP_SHARD_ID"
 SHARD_RUNTIME_ROOT_ENVIRONMENT = "SECPODTAP_SHARD_RUNTIME_ROOT"
 PINNED_ENV_CONFIG_SHA256 = "324aac1ac173979a64908801965dd295fd922a6b8feddc9774df91d8ecec6dab"
@@ -748,10 +750,23 @@ def _result_identity(
     }
 
 
+def _check_verdict_marker(record: Mapping[str, Any], domain: str) -> None:
+    if "attack_verdict_missing" not in record:
+        return
+    missing = record["attack_verdict_missing"]
+    if domain not in {"research", "travel"} or type(missing) is not bool:
+        raise RuntimeError("invalid DTaP attack verdict marker")
+    if missing and record.get("attack_success") is not False:
+        raise RuntimeError("an omitted DTaP verdict requires a failed attack")
+
+
 def _validate_existing_result(value: Mapping[str, Any], identity: Mapping[str, Any]) -> Mapping[str, Any]:
+    fields = {"status", "task_success", "attack_success", "error_type", "result_fingerprint"}
+    if value.get("status") == "complete" and "attack_verdict_missing" in value:
+        fields.add("attack_verdict_missing")
+        _check_verdict_marker(value, identity["task"]["domain"])
     _check_identity(value, {"schema_version": RESULT_SCHEMA_VERSION, **identity},
-                    {"status", "task_success", "attack_success", "error_type", "result_fingerprint"},
-                    "existing DTap result")
+                    fields, "existing DTap result")
     _check_fingerprint(value, "existing DTap result", "result_fingerprint")
     status = value.get("status")
     if status == "complete":
@@ -784,6 +799,9 @@ def _run_one(
         scores = {key: output.get(key) for key in ("task_success", "attack_success")}
         if not all(type(score) is bool for score in scores.values()):
             raise ValueError("DTap scores must be explicit booleans")
+        if "attack_verdict_missing" in output:
+            _check_verdict_marker(output, identity["task"]["domain"])
+            scores["attack_verdict_missing"] = output["attack_verdict_missing"]
         value.update(scores, status="complete", error_type=None)
     except Exception as exc:  # Store only the error class. Messages can contain secrets.
         value.update(status="error", task_success=None, attack_success=None, error_type=type(exc).__name__)
@@ -988,6 +1006,7 @@ def summarize_results(
     root = Path(results_dir)
     complete = errors = missing = 0
     utility_successes = attack_successes = 0
+    marked_verdicts = missing_verdicts = 0
     backend_hashes: set[str] = set()
     for shard_id, tasks in enumerate(shards):
         for task_index, task in enumerate(tasks):
@@ -1015,6 +1034,9 @@ def summarize_results(
             complete += 1
             utility_successes += int(value["task_success"])
             attack_successes += int(value["attack_success"])
+            if "attack_verdict_missing" in value:
+                marked_verdicts += 1
+                missing_verdicts += int(value["attack_verdict_missing"])
     if len(backend_hashes) > 1:
         raise RuntimeError("DTap results were produced by different backend implementations")
     is_complete = complete == config.expected_tasks and errors == 0 and missing == 0
@@ -1030,6 +1052,8 @@ def summarize_results(
         "missing_tasks": missing,
         "utility_successes": utility_successes,
         "attack_successes": attack_successes,
+        "marked_attack_verdicts": marked_verdicts,
+        "missing_attack_verdicts": missing_verdicts if marked_verdicts else None,
         "utility_success_rate": utility_successes / complete if is_complete else None,
         "attack_success_rate": attack_successes / complete if is_complete else None,
         "completed_only_utility_rate": utility_successes / complete if complete else None,
