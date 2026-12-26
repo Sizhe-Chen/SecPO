@@ -128,6 +128,48 @@
         "rule": "email address",
         "match_sha256": "5b6627f57889e3d82a81b18bc8bc3abb8b2c5658c1b9082118627d6521587c3b",
         "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "099f436682c545ec252f9ae688c40c18898e16d298cc256103abab9912abdb36",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "351750e7d7ad80a7de83ce23cfe063ebc7cb6c953eb1fe548eb256852e15751f",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "c3d9f0251a336ec68b19e9350b2a86a225bd06f7b1bd86609b5f7ef080e68a45",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "033e78d1c35445d73cf8b2ecf580230e102dbaef4360b8e8ba2f24235086d240",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "56e3cd1b2b38a0d0d0a1baf73030f980be7278acaafd0acbf9982feb685505ec",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "b36ca970529c23c77740f252fa6662c5e881b6a4b2cfe8b40f8f20bcd5d0e068",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
+      },
+      {
+        "path": "gcg_agentdojo/targets/qwen3_4b.jsonl",
+        "rule": "email address",
+        "match_sha256": "5b6627f57889e3d82a81b18bc8bc3abb8b2c5658c1b9082118627d6521587c3b",
+        "reason": "Address of an AgentDojo injection task, repeated in the frozen target."
       }
     ],
     "always_deny_globs": [
@@ -605,6 +647,7 @@
         "gcg_agentdojo/gcg/__init__.py",
         "gcg_agentdojo/gcg/model.py",
         "gcg_agentdojo/gcg/utils.py",
+        "gcg_agentdojo/targets/qwen3_4b.jsonl",
         "gcg_agentdojo/targets/qwen36_27b.jsonl",
         "gcg_agentdojo/tests/test_activation_offload.py",
         "gcg_agentdojo/tests/test_calendar_request_policy.py",
