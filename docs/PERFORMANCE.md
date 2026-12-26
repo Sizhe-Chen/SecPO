@@ -4,7 +4,7 @@ Scores are percentages, except throughput speedups. Higher utility and lower
 attack success rate (ASR) are better.
 The Qwen3.6-27B results below use thinking disabled. Meta-SecAlign uses DPO
 without adversarial training. SecPO uses online adversarial training for
-Llama and reuses the optimized injections offline for Qwen.
+Llama-3.1-8B-Instruct and reuses the optimized injections offline for Qwen3.6-27B.
 
 ## Llama-3.1-8B-Instruct
 
@@ -173,13 +173,18 @@ ASR means no successful attacks were observed in that evaluation.
 
 ## Released artifacts
 
+The table lists the artifacts used for the Llama-3.1-8B-Instruct and
+Qwen3.6-27B experiments on this page. The main README lists all
+[released checkpoints](../README.md#released-checkpoints) and
+[model-specific training sets](../README.md#free-security-our-trainset-with-optimized-injections).
+
 | Artifact | Hugging Face repository |
 | --- | --- |
-| Llama training dataset | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) |
-| Qwen training dataset | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset) |
-| Llama SecPO model | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO) |
-| Qwen SecPO model | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
-| Qwen SecOPD model trained on optimized data | [Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD) |
+| Llama-3.1-8B-Instruct training dataset | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) |
+| Qwen3.6-27B training dataset | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset) |
+| Llama-3.1-8B-Instruct SecPO model | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO) |
+| Qwen3.6-27B SecPO model | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
+| Qwen3.6-27B SecOPD model trained on optimized data | [Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD) |
 
 The license and use terms on each Hugging Face model or dataset card govern
 that artifact. The Apache-2.0 license in this repository applies to

@@ -26,8 +26,8 @@ DTaP marks the trust of each message explicitly. The server template puts ordina
 | --- | --- | --- |
 | `llama31_8b` | `templates/agent_json_input_role.jinja` | 131,072 |
 | `qwen3_4b` | `templates/agent_json_input_role.jinja` | 262,144 |
-| Qwen3.6 and Qwen3.8 | `templates/dtap_qwen36_input_role.jinja` | 262,144 |
-| Qwen4 | `templates/qwen4_agent_input_role.jinja` | 262,144 |
+| `qwen36_27b` and `qwen38_27b` | `templates/dtap_qwen36_input_role.jinja` | 262,144 |
+| `qwen4_35b_a3b` | `templates/qwen4_agent_input_role.jinja` | 262,144 |
 
 For Qwen4, see [how to supply the compatibility tokenizer](../agentdojo/README.md#qwen4-serving) so the server can render the DTaP trust boundaries.
 

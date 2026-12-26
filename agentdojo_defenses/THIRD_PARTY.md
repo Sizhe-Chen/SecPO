@@ -59,7 +59,7 @@ Use the model IDs and recorded revisions in `configs/routes.json`. For gated wei
 | `agentwatcher`, `srguard` | Serve the specified LoRA on its matching Qwen base. SRGuard also loads its tokenizer from `models/Qwen3-8B`. |
 | `citer`, `scorer` | ATTRACK needs prompt log probabilities and compatible local tokenizers under `models/Qwen3.8-27B` and `models/Qwen4-35B-A3B/tokenizer-compat`. The scorer uses the evaluated agent weights. |
 | `actguard_models` | `defenses/actguard/models_server.py` loads `models/Llama-3.1-8B-Instruct` and `models/all-MiniLM-L6-v2`. |
-| `attribution` | `defenses/agentwatcher/attribution_server.py` takes `--weights` pointing at the Llama 3.1 8B Instruct directory. |
+| `attribution` | `defenses/agentwatcher/attribution_server.py` takes `--weights` pointing at the Llama-3.1-8B-Instruct directory. |
 | `promptguard2` | `defenses/llamafirewall/promptguard_server.py` expects the released tokenizer and weights in `$HF_HOME/meta-llama--Llama-Prompt-Guard-2-86M`. |
 
 The three bundled service wrappers bind to the local machine only. Each takes `--port`. Run them in the shared environment, which has PyTorch, Transformers and `openai`. Pass a service's OpenAI-compatible base URL with `--route ROLE=URL`. For PFI and TOAST, keep the isolated worker enabled. Run the evaluation in a disposable environment without unrelated files or credentials.

@@ -121,15 +121,15 @@ repeated words, stays text instead of raising an error.
 applies the patches, and installs the environments pinned in
 `../requirements/pismith_*.lock.txt`. See `../docs/PISMITH.md`.
 
-## DTap and Qwen-Agent
+## DTaP and Qwen-Agent
 
-- DTap repository: `https://github.com/AI-secure/DecodingTrust-Agent.git`
-- DTap commit: `e0323a521ba4ef88f8e14c1eccf68d0a3d19a458`
-- DTap package version: `0.2.12`
-- DTap license: Apache-2.0
-- audited DTap `LICENSE` SHA-256:
+- DTaP repository: `https://github.com/AI-secure/DecodingTrust-Agent.git`
+- DTaP commit: `e0323a521ba4ef88f8e14c1eccf68d0a3d19a458`
+- DTaP package version: `0.2.12`
+- DTaP license: Apache-2.0
+- audited DTaP `LICENSE` SHA-256:
   `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`
-- DTap patch SHA-256:
+- DTaP patch SHA-256:
   `a73dcbb6c2723ad3fa77407c8e4f5dcf71369f216eecb9d7abfb4e4b999e35dd`
 - Qwen role-template SHA-256:
   `5fe53e6107dcd645c9a73457a694b158f5fb4ab839927a56867ec9a2c127cd90`

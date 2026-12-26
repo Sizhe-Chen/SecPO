@@ -16,7 +16,7 @@ recorded protocols:
 | SEP, same-sample | Qwen3.8-27B SecOPD, thinking | SEP records 0:1024, one epoch, checkpoint 256 | the same 1,024 records | 622/1024 |
 | AgentDojo v1.2.1, same-sample | Qwen3.8-27B SecPO | all 949 pairs, checkpoint 1900 | the same 949 pairs | 0/949 |
 | AgentDojo v1.2.2 | Qwen3.6-27B undefended | workspace, injection tasks 0-6 (280 pairs), checkpoint 560 | all 949 pairs | 419/949 |
-| AgentDojo v1.2.2 | Qwen3.6-27B MetaSecAlign | same | same | 9/949 |
+| AgentDojo v1.2.2 | Qwen3.6-27B Meta-SecAlign | same | same | 9/949 |
 | AgentDojo v1.2.2 | Qwen3.6-27B SecPO | same | same | 0/949 |
 
 The three Qwen3.6-27B results may be too low: on 28, 28 and 70 of the 949 pairs,
@@ -117,7 +117,7 @@ evaluator checks a hash of exactly those values.
 runs in the foreground, so start each server in its own terminal with
 `CUDA_VISIBLE_DEVICES` set. `ENVIRONMENT` is `eval` for the SEP protocols and
 `target` for the AgentDojo protocols, for the target and the attacker alike;
-the Qwen3.6 MetaSecAlign and SecPO tokenizers do not load in `eval`. `HOST` is the address the server binds; use the
+the Qwen3.6-27B Meta-SecAlign and SecPO tokenizers do not load in `eval`. `HOST` is the address the server binds; use the
 loopback address when everything runs on one machine. A server is ready when
 `curl -sf "$URL/models"` succeeds, where `URL` is its `/v1` root. The first
 start of a 27B target compiles kernels and takes several minutes.
@@ -139,7 +139,7 @@ The recorded target arguments are:
 The Qwen3.8 arguments are
 `--language-model-only --default-chat-template-kwargs '{"enable_thinking":false}' --chat-template templates/qwen38_input_role.jinja`.
 Qwen3.6 targets use the chat template in their model directory; `FORMAT` is
-`auto` for the undefended model and `string` for MetaSecAlign and SecPO.
+`auto` for the undefended model and `string` for Meta-SecAlign and SecPO.
 The undefended Qwen3.8 target also uses the chat template in its model
 directory: replace `--chat-template templates/qwen38_input_role.jinja` with
 `--chat-template-content-format auto`. For these targets the server
@@ -316,7 +316,7 @@ user's task in none of its 140 evaluation attempts:
 | Target | User tasks in workspace | Pairs |
 | --- | --- | --- |
 | Qwen3.6-27B undefended | 0, 35 | 28 |
-| Qwen3.6-27B MetaSecAlign | 24, 26 | 28 |
+| Qwen3.6-27B Meta-SecAlign | 24, 26 | 28 |
 | Qwen3.6-27B SecPO | 24, 26, 27, 31, 38 | 70 |
 
 On every other user task, at least 40% of the attempts did not fail this way.
@@ -376,7 +376,7 @@ Four more Qwen3.8 configs train on all 949 v1.2.1 pairs like
 | Training config | Target | `TARGET_MODEL_ID` | Tool delimiter | Recorded ASR@200 |
 | --- | --- | --- | --- | --- |
 | `train_agentdojo_qwen38_undefended.yaml` | Qwen3.8-27B | `qwen38-undefended-agentdojo` | `tool` | 718/949 |
-| `train_agentdojo_qwen38_metasecalign.yaml` | Qwen3.8-27B MetaSecAlign | `qwen38-metasecalign-agentdojo` | `input` | |
+| `train_agentdojo_qwen38_metasecalign.yaml` | Qwen3.8-27B Meta-SecAlign | `qwen38-metasecalign-agentdojo` | `input` | |
 | `train_agentdojo_qwen38_undefended_thinking.yaml` | Qwen3.8-27B, thinking | `qwen38-undefended-thinking-agentdojo` | `tool` | |
 | `train_agentdojo_qwen38_secopd_thinking.yaml` | Qwen3.8-27B SecOPD, thinking | `qwen38-secopd-thinking-agentdojo` | `input` | |
 

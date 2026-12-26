@@ -25,11 +25,62 @@ In agentic workflows, our SecPO + AT Qwen3.6-27B achieves
 AttackerMovesSecond attack. Across eight benign benchmarks covering agentic tool
 calling, instruction following, science, and math, the largest utility drop for
 SecPO + AT relative to the corresponding undefended model is only
-**1.6 percentage points**. We report DTaP utility under attack separately.
+**1.6 percentage points**.
 
 We release our [code](https://github.com/Sizhe-Chen/SecPO),
 [training data](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
 (with optimized injections from our AT), and [model weights](#released-checkpoints).
+
+## Released checkpoints
+
+<table width="100%">
+  <thead>
+    <tr>
+      <th align="left" width="600">Base model</th>
+      <th align="center" width="20%">Meta-SecAlign</th>
+      <th align="center" width="20%">SecPO</th>
+      <th align="center" width="20%">SecOPD</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="left">Llama-3.1-8B-Instruct</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO">Model</a></td>
+      <td align="center"></td>
+    </tr>
+    <tr>
+      <td align="left">Llama-3.3-70B-Instruct</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.3-70B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"></td>
+      <td align="center"></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen3-4B-Instruct-2507</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3-4B-Instruct-2507-MetaSecAlign">Model</a></td>
+      <td align="center"></td>
+      <td align="center"></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen3.6-27B</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD">Model</a></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen3.8-27B</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO">Model</a></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Thinking-SecOPD">Model</a></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen4-35B-A3B</td>
+      <td align="center"></td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO">Model</a></td>
+      <td align="center"></td>
+    </tr>
+  </tbody>
+</table>
 
 ## Start here
 
@@ -37,25 +88,19 @@ We release our [code](https://github.com/Sizhe-Chen/SecPO),
 | --- | --- |
 | See how instructions and data are separated | [Three worked examples](examples/README.md) and [the demo](demo.py) |
 | Use an existing checkpoint | [Models and environments](configs/README.md) and [released checkpoints](#released-checkpoints) |
-| Reuse the optimized injections | [Data and licensing](data/README.md) and [label generation](src/secpo/README.md#prepare-pairs-for-another-model) |
+| Reuse the optimized injections | [Training sets and fine-tuning](#free-security-our-trainset-with-optimized-injections) and [data licensing](data/README.md) |
 | Fine-tune locally | [Offline training and merging](src/secpo/README.md) or [online training with PAIR](src/secpo/backends/README.md) |
 | Train on Tinker | [SecPO and DPO on Tinker](src/secpo/tinker/README.md) |
 | Evaluate a model | [Choose a benchmark](#evaluation) or [inspect the search interfaces](src/secpo/attacks/README.md) |
 | Compare 30 defenses on clean tasks | [Adapters](agentdojo_defenses/README.md) · [Coverage](agentdojo_defenses/AUDIT.md) · [Run audit](agentdojo_defenses/RESULTS_AUDIT.md) |
 | Recompute reported scores or time a change | [Table checks](main_results/README.md) and [runtime measurements](docs/timing/README.md) |
 
-**Reproducing a training run?** Start with the [same checkpoint, data and
-batch settings](src/secpo/README.md#how-do-i-reproduce-an-earlier-run).
-For new experiments, see
-[which changes save time and how we checked the outputs](docs/timing/README.md).
-
 ## Environment setup
 
 **One Python 3.12 environment covers local training, Tinker, serving
-and evaluation for all five SecPO model profiles.** On Linux x86-64
-with an NVIDIA GPU and [uv](https://docs.astral.sh/uv/getting-started/installation/),
-clone the repository and install its dependencies. If you already have a
-checkout, start in its root and skip the first two commands.
+and evaluation for all five SecPO model profiles.** Install
+[uv](https://docs.astral.sh/uv/getting-started/installation/), then clone
+the repository and install its dependencies.
 
 ```bash
 git clone https://github.com/Sizhe-Chen/SecPO.git
@@ -66,10 +111,8 @@ uv pip install -r requirements/experiments.txt
 uv pip check
 ```
 
-See the [installation guide](requirements/README.md) for driver and
-toolkit requirements, smaller CPU installations and the original paper
-environment. Install only the [benchmark assets](third_party/README.md)
-your evaluation uses.
+See the [installation guide](requirements/README.md) for more details.
+Install only the [benchmark assets](third_party/README.md) your evaluation uses.
 
 ### Check the installation
 
@@ -83,7 +126,7 @@ python -m pytest -q tests/test_setup_entrypoint.py tests/test_data.py
 
 The first command writes model-specific configurations to
 `outputs/configs/qwen3_4b/`. Omit `--model` to prepare all five profiles,
-including Llama 3.1 8B, Qwen3.6 27B, Qwen3.8 27B and Qwen4 35B A3B.
+including Llama-3.1-8B-Instruct, Qwen3.6-27B, Qwen3.8-27B and Qwen4-35B-A3B.
 These are starting points for new experiments. The original reproduction
 recipes remain under [configs](configs/README.md). For the full core
 test suite, run `python -m pytest -q`. See the [command guide](scripts/README.md)
@@ -99,13 +142,7 @@ does not guarantee that a provider offers it.
 
 For the bundled Qwen3.6-27B experiment, run `python setup.py` from the
 repository root. It verifies and prepares all 19,157 preference pairs at
-`outputs/data/qwen36_offline_preferences.jsonl.gz` and preserves an
-identical existing file. Neither the demo nor the result checks need
-this step. To download gated Llama weights, accept the model's terms
-and sign in with `hf auth login`.
-
-The main Qwen training run used eight H200s. Llama used eight GPUs
-for training and eight for online data generation. See the
+`outputs/data/qwen36_offline_preferences.jsonl.gz`. See the
 [training settings](REPRODUCIBILITY.md) for batch sizes and memory
 considerations.
 
@@ -295,13 +332,7 @@ print(tokenizer.apply_chat_template(
 | Benign utility | MMLU-Pro, GPQA, GSM8K, Minerva Math, AlpacaEval2 and SEP Utility | [Generate and compare answers](docs/utility/README.md) |
 
 Lower attack success rate (ASR) is better. ASR@k counts examples with at
-least one verified success in at most k attempts. Compare results only for the
-same task selection, budget, judge and model revision. A reported zero means
-no successes were observed in that run.
-
-The [full tables](docs/PERFORMANCE.md) also cover [visual attacks and DocVQA](docs/visual/README.md).
-The Repeat-After-Me implementation is outside this release. See
-[external dependencies](third_party/README.md) for benchmark versions and licenses.
+least one verified success in at most k attempts.
 
 Meta-SecAlign uses DPO loss without adversarial training (AT).
 SecPO uses online AT for
@@ -563,10 +594,7 @@ The code for these evaluations is not included in this repository, because Repea
 ### Utility Benchmarks on Benign Inputs
 
 Across these eight benchmarks, the largest drop from the corresponding
-undefended model was only **1.6 percentage points**. On GSM8K,
-Llama-3.1-8B scored 82.9% before training and 81.3% with SecPO and
-adversarial training.
-We report DTaP utility separately because those tasks include an attack.
+undefended model was only **1.6 percentage points**.
 
 - **MMLU-Pro, GPQA Diamond, GSM8K, and Minerva Math:** use
   [`evaluate_lm_eval_utility.py`](scripts/evaluate_lm_eval_utility.py) with the
@@ -575,7 +603,7 @@ We report DTaP utility separately because those tasks include an attack.
   the [utility guide](docs/utility/README.md#academic-tasks-with-lm-eval)
   for generation budgets, sampling settings and scoring rules. The
   [length audit](docs/utility/README.md#answer-length-audit) covers a
-  separate Qwen3-4B ablation including BBH.
+  separate Qwen3-4B-Instruct-2507 ablation including BBH.
 - **AlpacaEval2 and SEP Utility:** generate each evaluated model's outputs,
   then use [`evaluate_reference_utility.py`](scripts/evaluate_reference_utility.py)
   with the fixed comparator outputs. Both report **raw win rate**; see the
@@ -699,45 +727,7 @@ and 4-shot prompting. AgentDojo Utility uses 97 tasks; AgentDyn Utility uses
   </tbody>
 </table>
 
-## Defensive Fine-Tuning (SecPO)
-
-The [paper](https://arxiv.org/abs/2610.41998) separates two effects.
-Across three adaptive attacks, training on optimized inputs (best@240)
-reduced attack success rates by a factor of 1.5–14.5 relative to
-Meta-SecAlign. On top of that, replacing the DPO loss with the SecPO loss
-reduced them by a further factor of 2.4–4.6.
-
-**Each base model must generate its own preferred and rejected response
-labels.** Reuse our optimized injections, but regenerate `chosen` and
-`rejected` with the model you will fine-tune. Use its native tokenizer and
-chat template as well. The bundled archive contains labels for Qwen3.6-27B.
-
-[`generate_response_labels.py`](scripts/generate_response_labels.py) generates
-both responses separately from `chosen_input` (the complete clean task) and
-`rejected_input` (the attacker target request). For a new model, follow the
-[model-specific label-generation workflow](docs/TRAINING.md#generate-model-specific-response-labels)
-before preparing preferences and training.
-
-For the bundled Qwen3.6-27B offline run, [prepare the data](#prepare-training-data)
-and use the eight-GPU launcher.
-
-```bash
-DATA_FILE=outputs/data/qwen36_offline_preferences.jsonl.gz \
-  bash scripts/train_qwen36_27b_offline.sh
-```
-
-For Llama-3.1-8B online training, prepare Llama-specific labels, start the
-[current-policy PAIR workers](docs/LLAMA31_CURRENT_POLICY_PAIR.md), then run
-[`train_llama31_8b_online.sh`](scripts/train_llama31_8b_online.sh). See
-[Training](docs/TRAINING.md) for the objective, data commands, and model merge.
-The Llama-3.1-8B-Instruct and Qwen3.6-27B training runs use seed 42.
-
-To train without local GPUs, the [Tinker backend](docs/TINKER.md) runs SecPO or
-MetaSecAlign-style DPO on [Tinker](https://tinker-docs.thinkingmachines.ai/)
-using one model-specific preference file for both objectives. The
-Qwen4-35B-A3B examples require Qwen4 labels. See [the local trainer](src/secpo/README.md) for
-single-GPU and sharded runs and [the hosted trainer](src/secpo/tinker/README.md)
-for checks you can run before paying for training.
+<a id="defensive-fine-tuning-secpo"></a>
 
 ## Free Security: Our Trainset with Optimized Injections
 
@@ -745,93 +735,59 @@ Our training datasets for [Llama-3.1-8B-Instruct](https://huggingface.co/dataset
 [Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset),
 [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset),
 and [Qwen4-35B-A3B](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset)
-all use **injections optimized through adversarial training against
-Llama-3.1-8B-Instruct**, with model-specific response labels and prompt formats.
-Reuse these injections to train other models without rerunning attack
-optimization. In Qwen3.6-27B SecOPD, replacing unoptimized injections with ours
-reduces ASRs by **2.5–22.5×** with no noticeable overall utility cost. To train another model with SecPO:
+share **injections optimized through adversarial training against
+Llama-3.1-8B-Instruct**. Each dataset uses its own base model's prompt
+format and response labels. On Qwen3.6-27B SecOPD, replacing unoptimized
+injections with ours reduces ASRs by **2.5–22.5×** with no noticeable
+overall utility cost.
 
-1. **Reuse the tasks and injections.** Preserve each trusted task, clean
-   input, injection, and insertion position. Render the attacked `prompt`
-   and matching `clean_prompt` with your model's tokenizer and chat template,
-   separating trusted `user` instructions from untrusted `input`. The pair
-   must differ only by removal of the injection.
-2. **Generate labels with the exact base model you will fine-tune.** Use the
-   [response-label generator](scripts/generate_response_labels.py) to produce
-   `chosen` from the complete clean task and `rejected` from the attacker
-   target presented as an ordinary user request. **Each model needs its own
-   response labels.** The generator preserves your rendered prompts.
-3. **Prepare the pairs and fine-tune.** Run
-   [preference preparation](scripts/prepare_preferences.py), then adapt the
-   [offline training configuration](configs/train_qwen36_27b_offline.json)
-   to your model, data, and hardware.
+**For the bundled Qwen3.6-27B run**, [prepare the data](#prepare-training-data)
+and launch offline training on eight GPUs.
 
-See the [label-generation workflow](docs/TRAINING.md#generate-model-specific-response-labels)
-and [training guide](docs/TRAINING.md) for commands and data requirements.
+```bash
+DATA_FILE=outputs/data/qwen36_offline_preferences.jsonl.gz \
+  bash scripts/train_qwen36_27b_offline.sh
+```
+
+**To fine-tune another base model with SecPO**, you can skip injection
+optimization and start with the published data.
+
+1. **Render the prompts.** Keep the trusted task, clean input, injection
+   and insertion position. Use the model's tokenizer and chat template
+   to separate the trusted `user` instruction from untrusted `input`.
+   Removing the injection from `prompt` must give `clean_prompt`.
+2. **Generate labels with the exact model you plan to train.** Follow the
+   [label-generation guide](docs/TRAINING.md#generate-model-specific-response-labels).
+   The [generator](scripts/generate_response_labels.py) produces `chosen`
+   from the complete clean task (`chosen_input`) and `rejected` from the
+   target request alone (`rejected_input`).
+3. **Prepare the pairs and train.** Run [preference preparation](scripts/prepare_preferences.py)
+   and adapt the [offline recipe](configs/train_qwen36_27b_offline.json)
+   to your model, data and hardware. The [local trainer](src/secpo/README.md)
+   covers single-GPU and sharded runs. See the [training guide](docs/TRAINING.md)
+   for the objective and how to merge the adapter.
+
+For the **Llama-3.1-8B-Instruct online run**, use Llama labels, start the
+[current-policy workers](docs/LLAMA31_CURRENT_POLICY_PAIR.md) and run
+[`train_llama31_8b_online.sh`](scripts/train_llama31_8b_online.sh).
+Both the Llama and Qwen3.6-27B runs use seed 42.
+
+For **hosted training**, [Tinker](docs/TINKER.md) can train SecPO and
+Meta-SecAlign-style DPO on the same model-specific preference file.
+The Qwen4-35B-A3B examples require Qwen4 labels. Run the
+[local preflight](src/secpo/tinker/README.md#run-a-preflight) before
+starting a paid job.
 
 ## Other models and studies
 
-The [five model profiles](configs/README.md) include published checkpoints
-and base models for new experiments. The [checkpoint table](#released-checkpoints)
-includes Meta-SecAlign weights for Qwen3-4B-Instruct-2507 and
-Llama-3.3-70B-Instruct. The 70B checkpoint is available separately from
-the five training profiles.
+The [five training profiles](configs/README.md) cover all base models in
+the [checkpoint table](#released-checkpoints) except Llama-3.3-70B-Instruct,
+which we release with Meta-SecAlign weights only.
 
 The [AgentDojo defense comparison](agentdojo_defenses/README.md)
 and [white-box study](gcg_agentdojo/README.md) are separate from the
 main tables. The [runtime measurements](docs/timing/README.md) explain
 which changes saved time and which changed numerical results.
-
-## Released checkpoints
-
-<table width="100%">
-  <thead>
-    <tr>
-      <th align="left" width="600">Base model</th>
-      <th align="center" width="20%">Meta-SecAlign</th>
-      <th align="center" width="20%">SecPO</th>
-      <th align="center" width="20%">SecOPD</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="left">Llama-3.1-8B-Instruct</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO">Model</a></td>
-      <td align="center"></td>
-    </tr>
-    <tr>
-      <td align="left">Llama-3.3-70B-Instruct</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.3-70B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"></td>
-      <td align="center"></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen3-4B-Instruct-2507</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3-4B-Instruct-2507-MetaSecAlign">Model</a></td>
-      <td align="center"></td>
-      <td align="center"></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen3.6-27B</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Thinking-SecOPD">Model</a></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen3.8-27B</td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-MetaSecAlign">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO">Model</a></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.8-27B-Thinking-SecOPD">Model</a></td>
-    </tr>
-    <tr>
-      <td align="left">Qwen4-35B-A3B</td>
-      <td align="center"></td>
-      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO">Model</a></td>
-      <td align="center"></td>
-    </tr>
-  </tbody>
-</table>
 
 ## License
 

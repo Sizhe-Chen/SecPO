@@ -1,6 +1,6 @@
 # Measuring runtime
 
-**How much faster did the whole job finish?** Training a Qwen3-4B
+**How much faster did the whole job finish?** Training a Qwen3-4B-Instruct-2507
 adapter on 16 pairs, merging it and evaluating all 198 GPQA Diamond
 questions took 403.5 seconds originally and 374.9 seconds in the refactor.
 The adapter weights, merged model shards and evaluation samples matched
@@ -240,6 +240,11 @@ tensors were finite. Every LoRA B matrix started at zero and changed.
 | Qwen4-35B-A3B | 2.51533 | 2.17511 | 160 |
 | Llama-3.1-8B-Instruct-SecPO | 3.05822 | 3.04749 | 224 |
 
+The Qwen4-35B-A3B measurements in the GPU and CPU tables use the earlier
+adapter recipe. The [current recipe](../../src/secpo/README.md#what-if-the-weights-exceed-one-gpu)
+also adapts the 30 linear-attention layers. Its matrix and parameter
+counts differ from those reported here.
+
 Qwen4 ran on two 80 GiB H100s with [a 54 GiB weight budget per GPU](../../src/secpo/README.md#what-if-the-weights-exceed-one-gpu).
 The two devices held 51.82 and 51.71 GiB of parameters. We verified
 updates to 32 B matrices on the first GPU and 128 on the second.
@@ -451,7 +456,7 @@ needed for the KV cache can change the best batch size.
 
 ### What about a serving engine?
 
-We ran 32 short arithmetic prompts on the full Qwen3-4B checkpoint,
+We ran 32 short arithmetic prompts on the full Qwen3-4B-Instruct-2507 checkpoint,
 requesting the first ten positive multiples of each integer from 1 to 32.
 We capped each completion at 16 tokens, used greedy sampling and disabled
 prefix caching. After warming up, we alternated ascending and descending

@@ -8,7 +8,7 @@ This page documents the original Llama run. Its commands belong to
 that read another folder.
 
 This release contains the provider-neutral implementation of the PAIR backend
-used for online adversarial training of Llama-3.1-8B. It is a clean refactor of
+used for online adversarial training of Llama-3.1-8B-Instruct. It is a clean refactor of
 the main `attacker_interface_pair.py` + `PAIRAttack.run_batch` path, not the
 later selective-rerun prototype. It contains no scheduler directives, private
 filesystem paths, service addresses, or credentials. The GCG evaluation of this

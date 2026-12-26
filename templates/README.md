@@ -10,9 +10,9 @@ the trust boundary.
 | Template | Use it with |
 | --- | --- |
 | [JSON tool calls](agent_json_input_role.jinja) | Qwen3-4B-Instruct-2507 and Llama-3.1-8B-Instruct. The model-specific header and turn terminator differ. |
-| [DTaP and AgentDojo](dtap_qwen36_input_role.jinja) | Qwen3.6 and Qwen3.8 with native tool messages passed to the defended renderer |
-| [AgentDyn](qwen36_agentdyn_input_role.jinja) | Qwen3.6 and Qwen3.8 with the harness's already wrapped tool result |
-| [Qwen3.8 input role](qwen38_input_role.jinja) | The Qwen3.8 text and input-role experiment. Retain the original template for an existing checkpoint. |
+| [DTaP and AgentDojo](dtap_qwen36_input_role.jinja) | Qwen3.6-27B and Qwen3.8-27B with native tool messages passed to the defended renderer |
+| [AgentDyn](qwen36_agentdyn_input_role.jinja) | Qwen3.6-27B and Qwen3.8-27B with the harness's already wrapped tool result |
+| [Qwen3.8 input role](qwen38_input_role.jinja) | The Qwen3.8-27B text and input-role experiment. Retain the original template for an existing checkpoint. |
 | [Qwen4 agents](qwen4_agent_input_role.jinja) | Qwen4-35B-A3B with the `tokenizer-compat` files and the Qwen4 assistant prefix |
 
 The AgentDyn template keeps control tokens such as `<|im_end|>` that occur in

@@ -41,6 +41,11 @@ ls "outputs/configs/$MODEL"
 | `qwen38_27b` | [Qwen/Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) | Its own tokenizer and revision, also Qwen3.5 architecture |
 | `qwen4_35b_a3b` | [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | MoE model, `tokenizer-compat` subfolder, reasoning off |
 
+These five profiles select base models for training and evaluation.
+The [released checkpoints](../README.md#released-checkpoints) include
+Meta-SecAlign weights for both Qwen3-4B-Instruct-2507 and Llama-3.3-70B-Instruct.
+The latter is a checkpoint release only. It has no built-in training profile.
+
 The key, full Hub ID or model basename works with `--model`. Case and
 separators are normalized. A misspelling fails explicitly. Run
 `python scripts/model_configs.py` for all 80 files. Repeating the command

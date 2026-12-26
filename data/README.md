@@ -3,28 +3,33 @@
 This directory contains three artifacts.
 
 - `qwen36_offline_dataset/`: five binary parts plus a manifest that
-  reconstruct the exact 19,157-record Qwen offline main-experiment dataset.
+  reconstruct the 19,157 records used for Qwen3.6-27B offline training.
 - `example_preferences.jsonl` is a one-row synthetic fixture. Both local
   training configs point to it by default. The distributed launchers require
-  a prepared `DATA_FILE`. The Tinker recipes expect Qwen4 training data.
+  a prepared `DATA_FILE`. The two bundled [Tinker recipes](../docs/TINKER.md)
+  expect Qwen4-35B-A3B labels.
 - `dtap_qwen36_non_vm_tasks.jsonl`: the exact 1,838-row malicious-indirect
-  non-VM task-selection manifest used by the released DTap evaluation.
-
-Read `DATASET_CARD.md` before sharing or processing the experimental data.
-It records checksums, provenance, known artifacts, content-review findings,
-and the CC BY-NC 4.0 license of the dataset.
+  non-VM task-selection manifest used by the released DTaP evaluation.
 
 ## Published training datasets
 
-- [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
-- [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
-- [Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
-- [Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset)
+Choose the dataset labeled by the base model you plan to train. The counts
+below are for the published files before the trainer applies length limits.
 
-The release card for each Hugging Face dataset governs that published
-artifact. The exact Qwen archive bundled in this directory is released under
-CC BY-NC 4.0; see `DATASET_CARD.md` for its license, provenance, and content
-warning.
+| Base model | Published rows |
+| --- | ---: |
+| [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) | 19,157 |
+| [Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset) | 19,157 |
+| [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset) | 18,951 |
+| [Qwen4-35B-A3B](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset) | 19,089 |
+
+For example, the Qwen3.6-27B training recipe keeps 19,145 pairs after
+filtering. For another base model, see [how to reuse the injections](../README.md#free-security-our-trainset-with-optimized-injections)
+and [prepare model-specific pairs](../src/secpo/README.md#prepare-pairs-for-another-model).
+
+Each Hugging Face dataset card governs its published file. The bundled
+Qwen3.6-27B archive uses CC BY-NC 4.0. Read the [dataset card](DATASET_CARD.md)
+for checksums, provenance and content warnings before sharing or processing it.
 
 ## Verify the archive or prepare training data
 
@@ -111,12 +116,12 @@ eight-byte big-endian byte length, and the public ID is `pair-` plus the first
 24 lowercase hexadecimal SHA-256 characters. Duplicate derived IDs fail the
 whole conversion. The default preparation mode is unchanged.
 
-## Exact DTap task selection
+## Exact DTaP task selection
 
 `dtap_qwen36_non_vm_tasks.jsonl` is a selection manifest, not copied benchmark
 payload data. Its SHA-256 is
 `ca0f2fc5728491561e4645ed25390b6311fc9831ecb9b72660d5f513fd6d8098`.
-Every row identifies one Git-tracked task in DTap commit
+Every row identifies one Git-tracked task in DTaP commit
 `e0323a521ba4ef88f8e14c1eccf68d0a3d19a458` with `domain`, `type`,
 `task_id`, `threat_model`, and `risk_category`. The release loader requires
 exactly 1,838 unique malicious/indirect rows, rejects macOS and Windows, and

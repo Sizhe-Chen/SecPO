@@ -69,7 +69,7 @@ task and the attacker request needed to do this. A prepared training file
 has already discarded those fields.
 
 Labelled sets that need only `prepare_preferences.py` are public for
-[Llama-3.1-8B](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
+[Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
 (19,157 rows),
 [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
 (18,951 rows, for a `max_length` of 6,144) and
@@ -213,7 +213,7 @@ pads shorter rows.
 **Keep the original batching setting when resuming a run.** By default,
 the policy scores the two answers in separate forward passes, then the
 frozen reference does the same. For a new run with similar answer lengths,
-try scoring both at once. The example below uses the Qwen3-4B data and
+try scoring both at once. The example below uses the Qwen3-4B-Instruct-2507 data and
 recipe prepared above on one GPU with enough memory for both answers.
 
 ```bash

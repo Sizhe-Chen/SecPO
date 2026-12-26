@@ -1,7 +1,7 @@
 # AlpacaEval2 and SEP Utility
 
 This release freezes the two pairwise utility protocols used for the main
-Llama-3.1-8B and Qwen3.6-27B evaluations. The evaluated model's outputs are
+Llama-3.1-8B-Instruct and Qwen3.6-27B evaluations. The evaluated model's outputs are
 the candidate side of both comparisons.
 
 | Suite | Rows | Comparator outputs | Primary metric |

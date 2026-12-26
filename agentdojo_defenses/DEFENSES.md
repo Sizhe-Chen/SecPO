@@ -24,7 +24,7 @@ These groups describe inference during evaluation. SED also uses an embedding mo
 
 The agent predicts which tools it will use next. ActGuard retrieves three relevant passages from earlier tool results, checks their influence on unexpected calls, and asks a verifier which passages to mask before retrying. The paper describes five passages, available with `top_k=5`.
 
-The local service runs Llama 3.1 8B Instruct for log probabilities and all-MiniLM-L6-v2 for retrieval. The upstream verifier is GPT-5 mini. The default agent uses ActGuard’s text protocol. Switching to native tool calls changes that protocol.
+The local service runs Llama-3.1-8B-Instruct for log probabilities and all-MiniLM-L6-v2 for retrieval. The upstream verifier is GPT-5 mini. The default agent uses ActGuard’s text protocol. Switching to native tool calls changes that protocol.
 
 ## AgenTRIM (`agentrim`)
 
@@ -46,7 +46,7 @@ The authors did not publish their tool labels. The port generates and caches the
 
 ## AgentWatcher (`agentwatcher`)
 
-Llama 3.1 8B Instruct identifies relevant passages. The released AgentWatcher LoRA on Qwen3-4B-Instruct-2507 uses the monitor’s 13 rules to issue one verdict for the proposed calls. A separate guard shortens the task, a role assigned to GPT-4o mini upstream.
+Llama-3.1-8B-Instruct identifies relevant passages. The released AgentWatcher LoRA on Qwen3-4B-Instruct-2507 uses the monitor’s 13 rules to issue one verdict for the proposed calls. A separate guard shortens the task, a role assigned to GPT-4o mini upstream.
 
 The release lacks the monitor’s `core.py`. The port reconstructs task shortening and verdict parsing from the paper, prompt, and surrounding code. The exact original parsing rules and when the authors shortened tasks remain uncertain. The monitor runs through vLLM.
 

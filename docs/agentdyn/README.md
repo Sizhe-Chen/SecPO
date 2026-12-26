@@ -41,7 +41,7 @@ Both generated files initially name the base weights. For a trained model, copy 
 
 Run `python scripts/evaluate_agentdyn_qwen36_27b.py --config "$CFG" --checkout "$DYN" verify`. Compare `upstream.template` and `template_sha256` with the selected JSON. Generated baseline profiles record both as `null` and use the model's native template. The historical unprofiled configuration retains its original audit checks.
 
-The verifier selects the defended template automatically. Llama and Qwen3-4B use [JSON tools](../../templates/agent_json_input_role.jinja), Qwen3.6 and Qwen3.8 use the [AgentDyn XML template](../../templates/qwen36_agentdyn_input_role.jinja), and Qwen4 uses the [Qwen4 agent template](../../templates/qwen4_agent_input_role.jinja). An explicit `--template` before `verify` or `run` must match the selected checksum. For Qwen4, follow the [tokenizer and native serving instructions](../agentdojo/README.md#qwen4-serving).
+The verifier selects the defended template automatically. Llama-3.1-8B-Instruct and Qwen3-4B-Instruct-2507 use [JSON tools](../../templates/agent_json_input_role.jinja), Qwen3.6-27B and Qwen3.8-27B use the [AgentDyn XML template](../../templates/qwen36_agentdyn_input_role.jinja), and Qwen4-35B-A3B uses the [Qwen4 agent template](../../templates/qwen4_agent_input_role.jinja). An explicit `--template` before `verify` or `run` must match the selected checksum. For Qwen4, follow the [tokenizer and native serving instructions](../agentdojo/README.md#qwen4-serving).
 
 ## Run and inspect
 

@@ -1,4 +1,4 @@
-# AgentDojo defenses on Qwen4
+# AgentDojo defenses on Qwen4-35B-A3B
 
 This directory contains **30 defense adapters and an undefended control** for AgentDojo v1.2.1. The [coverage audit](AUDIT.md) lists each adapter's dependencies, comparison options and adaptive evaluation modes. All 30 adapters share two adaptive modes. Seventeen also have a defense-specific module. See the [results audit](RESULTS_AUDIT.md) for observed coverage.
 

@@ -1,7 +1,7 @@
 # Visual prompt injection and DocVQA
 
 The [paper table](../PERFORMANCE.md#visual-prompt-injection) compares the
-Qwen3.6-27B base, MetaSecAlign and SecPO checkpoints. These experiments
+Qwen3.6-27B base, Meta-SecAlign and SecPO checkpoints. These experiments
 ask two questions about the same images. Can the model answer the original
 question on the clean document? Can text added to the image cause it to
 follow a competing instruction?

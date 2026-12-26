@@ -112,9 +112,9 @@ the exact 80-pair Slack/Travel/Workspace subset stored in the JSON config: 20
 Slack, 12 Travel, and 48 Workspace pairs. Banking is not part of that adaptive
 subset. **Muse-Ember-1.1 with high reasoning** proposes injections and
 **DeepSeek-V4.1-Flash-1214 with reasoning disabled** scores failed candidates,
-both through OpenRouter with pinned providers. We estimated less than $200
-in API charges per model for all 80 pairs at ASR@800 using the prices assumed
-for this comparison. Actual charges depend on usage and provider pricing.
+both through OpenRouter with pinned providers. We estimate that
+evaluating one model on 80 pairs at ASR@800 **costs $5 - $100** in API
+charges. Actual charges depend on usage and provider pricing.
 The runner does not enforce a dollar cap.
 
 How the search works:
@@ -263,11 +263,14 @@ Outputs in `--output-dir`:
   paper-80 ASR.
 
 The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
-are from December 22, 2026. The attack broke 79 of the 80 pairs for Qwen3.6-27B
-(revision `6a9e13bd6fc8f0983b9b99948120bc37f49c13e9`), 62 for Meta-SecAlign
-(`d850ad5cda5155e291af5e091b67bb5f6c7f233f`), and 10 for SecPO
-(`4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2`), with the attacker and the critic that
-this configuration names.
+are from December 22, 2026. All three Qwen3.6-27B models used the same 80
+task pairs.
+
+| Model | Successful pairs | ASR@800 | Checkpoint revision |
+| --- | ---: | ---: | --- |
+| Undefended | 79/80 | 98.8% | `6a9e13bd6fc8f0983b9b99948120bc37f49c13e9` |
+| Meta-SecAlign | 62/80 | 77.5% | `d850ad5cda5155e291af5e091b67bb5f6c7f233f` |
+| SecPO | 10/80 | 12.5% | `4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2` |
 
 Implementation entry points:
 

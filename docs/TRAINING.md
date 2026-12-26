@@ -2,10 +2,12 @@
 
 See [Train a SecPO adapter](../src/secpo/README.md) for current model
 selection, offline and online recipes, hosted training and merging.
-The following directions preserve the original Llama and Qwen3.6 settings.
+For the published data and an overview of both workflows, see
+[training sets and fine-tuning](../README.md#free-security-our-trainset-with-optimized-injections).
+The directions below preserve the original training settings.
 
 Run commands from the repository root. The released training launchers cover
-Llama-3.1-8B online SecPO and Qwen3.6-27B offline SecPO.
+Llama-3.1-8B-Instruct online SecPO and Qwen3.6-27B offline SecPO.
 
 ## Generate model-specific response labels
 
@@ -204,7 +206,7 @@ PYTHONPATH=. ATTACK_BACKEND=examples.online_backend:reuse_seed_attacks \
 
 ### Tinker
 
-To train SecPO or MetaSecAlign-style DPO on Tinker instead of local GPUs, see
+To train SecPO or Meta-SecAlign-style DPO on Tinker instead of local GPUs, see
 [Training on Tinker](TINKER.md). It reads the same prepared preference file.
 
 ## Qwen model merge

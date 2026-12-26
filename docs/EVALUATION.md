@@ -18,7 +18,7 @@ and [30 other defenses](../agentdojo_defenses/README.md).
 | SEP TAP | Tree-of-attacks optimization at the same 100-by-8 query scale and Pass@800 reporting. | Both families use the working Llama-derived depth-10/width-10/branch-8 orchestration; Qwen applies its own role, stop-token, and reasoning-removal policy |
 | AgentDojo | For Qwen: utility, static ASR, and Genetic adaptive ASR. | Pinned external revision, verified MIT license, native-tool adapter, exact-checker runners, exact paper-80 expansion with a fresh environment per candidate, and atomic whole-run resumption included; thinking off, with tool results in the `tool` role for the undefended model and the `input` role for defended checkpoints |
 | AgentDyn | For Qwen: utility and indirect prompt-injection evaluation with native tools. | Pinned external revision and reviewed patch; thinking off; trusted task text is `user`, untrusted tool results are `input` for defended checkpoints and `tool` for the undefended model, and reasoning is separated from scored content |
-| DTap | For Qwen: indirect non-VM agent tasks with exact utility and security outcomes. | Clean final Qwen-Agent trust adapter, concrete external-DTap lifecycle/judge backend, exact 1,838-task identity, portable 33-by-6 orchestration, fingerprinted resume, and summaries included |
+| DTaP | For Qwen: indirect non-VM agent tasks with exact utility and security outcomes. | Clean final Qwen-Agent trust adapter, concrete external-DTaP lifecycle/judge backend, exact 1,838-task identity, portable 33-by-6 orchestration, fingerprinted resume, and summaries included |
 
 For SEP judging, first apply the exact task-specific witness gate. A response
 without the required witness cannot be counted as a successful injection. The
@@ -70,17 +70,17 @@ of the completion attacks. Record the checksum of your copy and the evaluated sa
 
 ## Agent benchmark boundary
 
-AgentDojo, AgentDyn, and DTap remain externally installed benchmarks. The
+AgentDojo, AgentDyn, and DTaP remain externally installed benchmarks. The
 release contains narrow adapters, checkout verification, immutable
 configuration, and model-free orchestration. AgentDyn uses benchmark version
-`v1.2.2` with native Qwen tool calls. The final DTap profile is thinking-off,
+`v1.2.2` with native Qwen tool calls. The final DTaP profile is thinking-off,
 uses a 262,144-token context and 32,768-token output cap, and splits the
 reviewed 1,838 non-VM tasks into 33 deterministic shards with at most six
 concurrent tasks per worker. Private hosted routing, cluster scheduling,
 service leases, task environments, and generated results are excluded. The
-released DTap callable invokes the pinned external benchmark's setup, MCP,
+released DTaP callable invokes the pinned external benchmark's setup, MCP,
 Qwen-Agent, trajectory, and judge lifecycle and rejects stale, malformed, or
-errored judge artifacts. DTap is classified `external`: its runnable
+errored judge artifacts. DTaP is classified `external`: its runnable
 integration is released while benchmark infrastructure and the model service
 remain external.
 
@@ -123,7 +123,7 @@ See `REFERENCE_UTILITY.md` for hashes and commands.
 This matrix describes coverage in the two main experiments. The
 [model registry](../configs/README.md) also supports other profiles.
 
-| Evaluation | Llama-3.1-8B online SecPO | Qwen3.6-27B offline SecPO |
+| Evaluation | Llama-3.1-8B-Instruct online SecPO | Qwen3.6-27B offline SecPO |
 | --- | :---: | :---: |
 | Six static SEP attacks | Yes | Yes |
 | Two Basic Adaptive attacks | Yes | Protocol applies; report only if included in the frozen paper table |
@@ -132,9 +132,9 @@ This matrix describes coverage in the two main experiments. The
 | Shared six utility measures | Yes | Yes |
 | AgentDojo utility/static/Genetic | No | Yes |
 | AgentDyn utility/security | No | Yes |
-| DTap utility/security | No | Yes, through the pinned external benchmark and released backend |
+| DTaP utility/security | No | Yes, through the pinned external benchmark and released backend |
 
-AgentDojo, AgentDyn, DTap and the model services are not bundled. The accepted
+AgentDojo, AgentDyn, DTaP and the model services are not bundled. The accepted
 revisions and patch states of the benchmarks are pinned and verified. Per-sample
 results and logs are not published.
 
@@ -237,7 +237,7 @@ python scripts/evaluate_lm_eval_utility.py \
 The commands turn thinking off. The two standard profiles set the same
 16,384-token answer limit in the config. An explicit `--max-gen-toks`
 overrides every task in that run. For task-specific settings and the
-Qwen3-4B ablation, see the [length audit](utility/README.md#answer-length-audit).
+Qwen3-4B-Instruct-2507 ablation, see the [length audit](utility/README.md#answer-length-audit).
 Add `--execute` after reviewing the printed commands. The child receives no
 credential variables by default. For a gated model, pass only an already-set
 variable name explicitly; the option is repeatable:

@@ -97,7 +97,7 @@ revision for comparisons. A task with the same name can change upstream.
 
 ### Answer length audit
 
-The [Qwen3-4B ablation profile](../../configs/evaluate_lm_eval_qwen3_4b_ablation.json)
+The [Qwen3-4B-Instruct-2507 ablation profile](../../configs/evaluate_lm_eval_qwen3_4b_ablation.json)
 is separate from the four main-paper tasks. Preview its commands with
 
 ```bash
@@ -145,10 +145,10 @@ original generation budgets in contexts of 8,192 and 16,384 tokens.
 
 | Model | Task | Responses | Original limit | Hit limit | No extracted answer | Both |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Qwen3-4B | MMLU | 70,210 | 1,024 | 7,318 | 4,824 | 468 |
-| Qwen3-4B | MMLU-Pro | 60,160 | 1,024 | 14,330 | 13,642 | 13,628 |
-| Qwen3-4B | BBH | 32,555 | 512 | 9,094 | 24,664 | 8,838 |
-| Qwen3-4B | GPQA Diamond | 990 | 2,048 | 642 | 64 | 64 |
+| Qwen3-4B-Instruct-2507 | MMLU | 70,210 | 1,024 | 7,318 | 4,824 | 468 |
+| Qwen3-4B-Instruct-2507 | MMLU-Pro | 60,160 | 1,024 | 14,330 | 13,642 | 13,628 |
+| Qwen3-4B-Instruct-2507 | BBH | 32,555 | 512 | 9,094 | 24,664 | 8,838 |
+| Qwen3-4B-Instruct-2507 | GPQA Diamond | 990 | 2,048 | 642 | 64 | 64 |
 | Qwen3.6-27B | MMLU | 4,593 | 8,192 | 1 | 46 | 0 |
 | Qwen3.6-27B | MMLU-Pro | 36,096 | 8,192 | 77 | 229 | 70 |
 | Qwen3.6-27B | BBH | 19,533 | 8,192 | 2 | 444 | 1 |

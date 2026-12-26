@@ -106,7 +106,7 @@ secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
   --max-steps 1 --output-dir "outputs/${MODEL}_tinker_smoke"
 ```
 
-Run the full SecPO recipe when ready. To compare against MetaSecAlign-style
+Run the full SecPO recipe when ready. To compare against Meta-SecAlign-style
 DPO, choose `tinker_dpo.json` in the same directory. Each recipe has a separate
 output directory.
 

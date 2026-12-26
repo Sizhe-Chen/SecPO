@@ -2,12 +2,17 @@
 
 ## Released artifacts
 
+The table lists the artifacts used for the Llama-3.1-8B-Instruct and
+Qwen3.6-27B experiments on this page. The main README lists all
+[released checkpoints](README.md#released-checkpoints) and
+[model-specific training sets](README.md#free-security-our-trainset-with-optimized-injections).
+
 | Artifact | Hugging Face repository |
 | --- | --- |
-| Llama training dataset | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) |
-| Qwen training dataset | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset) |
-| Llama SecPO model | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO) |
-| Qwen SecPO model | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
+| Llama-3.1-8B-Instruct training dataset | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) |
+| Qwen3.6-27B training dataset | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset) |
+| Llama-3.1-8B-Instruct SecPO model | [Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO) |
+| Qwen3.6-27B SecPO model | [Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO) |
 
 Use the immutable revisions and license terms recorded on the individual
 Hugging Face cards. These repositories provide the released artifacts; they
@@ -119,7 +124,7 @@ preserves multimodal tensors when present, and writes a path-sanitized
 merge outputs. We distribute the published checkpoints separately through
 the [model repositories](#released-artifacts).
 
-The Qwen AgentDojo, AgentDyn, and DTap integrations are pinned external
+The Qwen AgentDojo, AgentDyn, and DTaP integrations are pinned external
 workflows. AgentDojo and AgentDyn run with thinking off. In both, the
 undefended Qwen3.6-27B reads tool results in its native `tool` role, and the
 defended checkpoints read them in the `input` role; the configurations record
@@ -130,11 +135,11 @@ untrusted-`input` behavior for defended checkpoints in
 for the undefended model in
 `configs/evaluate_agentdyn_qwen36_27b_undefended.json`. That counterpart was
 written for this release from the authors' description and has not been
-re-run against the benchmark. DTap freezes a thinking-off,
+re-run against the benchmark. DTaP freezes a thinking-off,
 1,838-task non-VM selection with 33 deterministic shards, a 262,144-token
-context, and a 32,768-token output cap. The DTap results in `main_results/`
+context, and a 32,768-token output cap. The DTaP results in `main_results/`
 name the same SecPO checkpoint as those of AlpacaEval2 and SEP Utility. The
-clean Qwen-Agent adapter and concrete external-DTap lifecycle/judge backend are
+clean Qwen-Agent adapter and concrete external-DTaP lifecycle/judge backend are
 included. Actual runs still require the pinned upstream benchmark data, task environments, evaluated
 checkpoint, and a separately operated model service.
 See `docs/AGENTDOJO.md`,
