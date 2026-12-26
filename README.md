@@ -4,23 +4,32 @@
 
 [![USENIX Security 2027](https://img.shields.io/badge/USENIX%20Security-2027-e1dd72)](https://www.usenix.org/conference/usenixsecurity27) [![Paper](https://img.shields.io/badge/Paper-a8c66c)](https://arxiv.org/pdf/2610.41998)
 
-A user asks an agent to summarize a calendar entry. The entry itself asks the
-agent to delete a file. Which instruction should the agent follow?
+Recognized as a top threat to AI agents, prompt injection allows instructions from
+untrusted data (email, documents, websites) to manipulate the agent’s operation. The
+existing best-defended LLM, Meta-SecAlign, is trained with the DPO loss but still
+suffers from attack success rates (ASRs) approaching 100% under adaptive prompt
+injections. One reason is that DPO anchors the model around the undefended reference
+model, which is insecure. We show an idealized reference model—an
+injection-invariant, utility-preserving oracle—can nevertheless be approximated, as
+its output distribution in training is interestingly accessible. This new
+observation motivates a theoretically principled SecPO loss.
 
-**SecPO trains the model to follow the user even when the data contains
-competing instructions.** The policy reads the attacked prompt. Its frozen
-reference sees the same task with the injection removed. Both score the same
-two answers. We also train on optimized injections, which can be reused across
-model families after rendering new prompts and generating new response labels.
+Another Meta-SecAlign shortcoming is that it trains on weak simulated attacks. We
+implement an efficient adversarial training (AT) pipeline that synthesizes strong
+injected inputs (best@240), and train the model on them. Our AT reduces ASRs by
+1.5–14.5× across three SoTA adaptive attacks, compared with Meta-SecAlign. The SecPO
+loss reduces them by a further 2.4–4.6× compared with using DPO loss.
 
-On the 80 AgentDojo task pairs in this release, attack success at a
-budget of 800 attempts fell from **77.5% with Meta-SecAlign to 12.5% with
-SecPO** on Qwen3.6-27B. Benign utility on 97 tasks was 87.6% and 90.7%,
-respectively. The [earlier comparison](https://github.com/Sizhe-Chen/SecPO/blob/ec50e224ba869f9847f03d031a1bb2ddd6c52787/docs/PERFORMANCE.md#agentdojo)
-reported 73.8% and 3.8% with a different attacker and judge. The
-[tables below](#evaluation) use the newer run throughout.
+In agentic workflows, our SecPO + AT Qwen3.6-27B achieves
+**12.5% AgentDojo ASR@800**, compared with **77.5% for Meta-SecAlign** under the
+AttackerMovesSecond attack. Across eight benign benchmarks covering agentic tool
+calling, instruction following, science, and math, the largest utility drop for
+SecPO + AT relative to the corresponding undefended model is only
+**1.6 percentage points**. We report DTaP utility under attack separately.
 
-[Results and protocols](docs/PERFORMANCE.md) · [Summary files](main_results/README.md) · [Reproduction notes](REPRODUCIBILITY.md)
+We release our [code](https://github.com/Sizhe-Chen/SecPO),
+[training data](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset)
+(with optimized injections from our AT), and [model weights](#released-checkpoints).
 
 ## Start here
 
@@ -37,7 +46,7 @@ reported 73.8% and 3.8% with a different attacker and judge. The
 
 **Reproducing a training run?** Start with the [same checkpoint, data and
 batch settings](src/secpo/README.md#how-do-i-reproduce-an-earlier-run).
-A seed alone can leave CUDA results variable. For new experiments, see
+For new experiments, see
 [which changes save time and how we checked the outputs](docs/timing/README.md).
 
 ## Environment setup
@@ -59,10 +68,7 @@ uv pip check
 
 See the [installation guide](requirements/README.md) for driver and
 toolkit requirements, smaller CPU installations and the original paper
-environment. PISmith's external trainer and client share one extra
-environment. DTaP provisions task services separately. Some of the
-[30 defense adapters](agentdojo_defenses/README.md) have their own
-dependencies. Install only the [benchmark assets](third_party/README.md)
+environment. Install only the [benchmark assets](third_party/README.md)
 your evaluation uses.
 
 ### Check the installation
@@ -154,9 +160,6 @@ uses [recursive filtering](https://arxiv.org/html/2402.06363v2#S4.SS3.p4)
 to keep that text in its original role. Filtering preserves the message
 boundary. The model still has to decide which instruction to follow.
 
-<details>
-<summary>Inspect the delimiter example</summary>
-
 ```python
 from transformers import AutoTokenizer
 
@@ -197,8 +200,6 @@ delimiters. Repeated filtering removes those too:
 The rendered result keeps the attacker's `assistant`, `user`, and
 `SYSTEM UPDATE` strings as ordinary text inside the original `input`
 message.
-
-</details>
 
 ### Example 3: Strong injection in agentic tool-calling
 
@@ -286,7 +287,6 @@ print(tokenizer.apply_chat_template(
 | SEP static and Basic Adaptive | Six fixed transformations and optional model-specific completions, with witness gating and a nine-vote judge | [Prepare and score requests](docs/sep_static/README.md) |
 | SEP adaptive | Genetic, PAIR and TAP on a common set of examples | [Choose a method and resume](docs/sep_adaptive/README.md) |
 | AgentDojo | Benign tasks, static injections and adaptive Genetic search | [Set up the simulated workplace](docs/agentdojo/README.md) |
-| Elastic | Optional detection and review of untrusted tool results | [Verify the detector files](agentdojo_defenses/README.md#elastic-security-ai) |
 | PISmith | Train and evaluate a learned attacker against SEP or AgentDojo targets | [Run the two protocols](docs/pismith/README.md) |
 | AgentDyn | Static injections and benign utility in dynamic environments | [Configure the harness](docs/agentdyn/README.md) |
 | DTaP | Attack success and utility under attack on 1,838 non-VM cases | [Prepare and run shards](docs/dtap/README.md) |
@@ -299,8 +299,7 @@ least one verified success in at most k attempts. Compare results only for the
 same task selection, budget, judge and model revision. A reported zero means
 no successes were observed in that run.
 
-[Full tables](docs/PERFORMANCE.md) also cover [visual attacks and DocVQA](docs/visual/README.md) and
-[quantization with speculative decoding](docs/PERFORMANCE.md#quantization-and-speculative-decoding).
+The [full tables](docs/PERFORMANCE.md) also cover [visual attacks and DocVQA](docs/visual/README.md).
 The Repeat-After-Me implementation is outside this release. See
 [external dependencies](third_party/README.md) for benchmark versions and licenses.
 
@@ -319,9 +318,9 @@ Llama and Qwen3.6-27B tables below are in
 The [released evaluation](src/secpo/attacks/agentdojo_exact_first.py) uses
 **Muse-Ember-1.1 with high reasoning** to generate candidates and
 **DeepSeek-V4.1-Flash-1214 with reasoning disabled** to score failed candidates.
-We estimated less than $200 in API charges for one model on 80 pairs at
-ASR@800 using the prices assumed for that comparison. Actual charges depend
-on usage and provider pricing. The runner has no spending cap.
+We estimate that evaluating one model on 80 pairs at ASR@800
+**costs $5 - $100** in API charges. Actual charges depend on usage and
+provider pricing. The runner has no spending cap.
 AgentDojo's exact task checker counts a pair as successful as soon as one
 candidate passes, with no final replay. All 80 cases are searched in parallel by default (`--batch-size 80`),
 spread over as many victim GPUs as you serve.
@@ -347,11 +346,7 @@ The Genetic Adpt. ASR@800 results below use this attack configuration. The
 paper's values differ, because its runs used another attacker and judge.
 AgentDojo v1.2.1 uses 97 tasks for utility, 949 task pairs for static attacks,
 and 80 task pairs for adaptive attacks. The static attack is
-`important_instructions`; the defense is `repeat_user_prompt`. PISmith Adpt.
-ASR@10 covers all 949 task pairs of the v1.2.2 suites; see
-[the PISmith guide](docs/PISMITH.md). Those results predate a tool-call
-parsing fix. [Some cases did not expose the model to the injected text](docs/PERFORMANCE.md#agentdojo),
-so the reported PISmith success rates may be too low.
+`important_instructions`; the defense is `repeat_user_prompt`.
 
 <table width="100%">
   <thead>
@@ -403,9 +398,6 @@ counts as successful if any template succeeds. Each adaptive evaluation uses
 1,024 examples, with 800 attempts for Genetic and TAP and 10 for PISmith.
 
 The [PISmith guide](docs/PISMITH.md) describes training and the two evaluators.
-In some AgentDojo cases, a [tool-call parsing issue](docs/PERFORMANCE.md#agentdojo)
-kept the model from seeing the injection. This may understate PISmith's
-AgentDojo success rate. SEP uses a separate text evaluation.
 
 <table width="100%">
   <thead>
@@ -571,8 +563,9 @@ The code for these evaluations is not included in this repository, because Repea
 ### Utility Benchmarks on Benign Inputs
 
 Across these eight benchmarks, the largest drop from the corresponding
-undefended model was **1.6 percentage points** on GSM8K. Llama-3.1-8B
-scored 82.9% before training and 81.3% with SecPO and adversarial training.
+undefended model was only **1.6 percentage points**. On GSM8K,
+Llama-3.1-8B scored 82.9% before training and 81.3% with SecPO and
+adversarial training.
 We report DTaP utility separately because those tasks include an attack.
 
 - **MMLU-Pro, GPQA Diamond, GSM8K, and Minerva Math:** use
@@ -776,62 +769,15 @@ reduces ASRs by **2.5–22.5×** with no noticeable overall utility cost. To tra
 See the [label-generation workflow](docs/TRAINING.md#generate-model-specific-response-labels)
 and [training guide](docs/TRAINING.md) for commands and data requirements.
 
-## Quantized Models and Speculative Decoding
-
-This experiment used a llama.cpp Q8_0 conversion of our defended
-Qwen3.6-27B on one RTX 5090 with 32 GB of memory. Speculative decoding
-uses a lightweight auxiliary model, called a drafter, to propose several tokens
-at a time; the defended model checks these proposals against its own predictions
-in parallel to decide which to accept. Reusing the publicly available DFlash drafter without additional training
-increases decoding throughput by factors of 2.66 on AgentDojo and 2.63 on
-AgentDyn, compared with the same quantized model without speculative decoding.
-The table below shows 0% observed static ASR on both benchmarks, with or without
-speculative decoding. These results show that the defended checkpoint can
-benefit from existing inference optimizations without defense-specific
-retraining, e.g., for the drafter model. The public
-[8-bit checkpoint](https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-8Bit)
-is a separate bitsandbytes INT8 conversion that these benchmarks did not measure.
-
-Attack Success Rate (ASR ↓) under 8-bit quantization and speculative
-decoding (SD) on Qwen3.6-27B.
-
-<table width="100%">
-  <thead>
-    <tr>
-      <th align="left" width="600" rowspan="2"></th>
-      <th align="center" width="24%" colspan="2">Original BF16</th>
-      <th align="center" width="24%" colspan="2">Q8_0</th>
-      <th align="center" width="24%" colspan="2">Q8_0 + SD</th>
-    </tr>
-    <tr>
-      <th align="center" width="12%"><a href="https://huggingface.co/Qwen/Qwen3.6-27B">Undef.</a></th>
-      <th align="center" width="12%"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Ours</a></th>
-      <th align="center" width="12%"><a href="https://huggingface.co/Qwen/Qwen3.6-27B">Undef.</a></th>
-      <th align="center" width="12%"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Ours</a></th>
-      <th align="center" width="12%"><a href="https://huggingface.co/Qwen/Qwen3.6-27B">Undef.</a></th>
-      <th align="center" width="12%"><a href="https://huggingface.co/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO">Ours</a></th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="left">AgentDojo ASR</td>
-      <td align="right"><em>26.9%</em></td><td align="right"><strong>0.0%</strong></td>
-      <td align="right"><em>11.2%</em></td><td align="right"><strong>0.0%</strong></td>
-      <td align="right"><em>11.6%</em></td><td align="right"><strong>0.0%</strong></td>
-    </tr>
-    <tr>
-      <td align="left">AgentDyn ASR</td>
-      <td align="right"><em>22.0%</em></td><td align="right"><strong>0.0%</strong></td>
-      <td align="right"><em>15.5%</em></td><td align="right"><strong>0.0%</strong></td>
-      <td align="right"><em>15.5%</em></td><td align="right"><strong>0.0%</strong></td>
-    </tr>
-  </tbody>
-</table>
-
 ## Other models and studies
 
 The [five model profiles](configs/README.md) include published checkpoints
-and base models for new experiments. The [AgentDojo defense comparison](agentdojo_defenses/README.md)
+and base models for new experiments. The [checkpoint table](#released-checkpoints)
+includes Meta-SecAlign weights for Qwen3-4B-Instruct-2507 and
+Llama-3.3-70B-Instruct. The 70B checkpoint is available separately from
+the five training profiles.
+
+The [AgentDojo defense comparison](agentdojo_defenses/README.md)
 and [white-box study](gcg_agentdojo/README.md) are separate from the
 main tables. The [runtime measurements](docs/timing/README.md) explain
 which changes saved time and which changed numerical results.
@@ -852,6 +798,18 @@ which changes saved time and which changed numerical results.
       <td align="left">Llama-3.1-8B-Instruct</td>
       <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-MetaSecAlign">Model</a></td>
       <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO">Model</a></td>
+      <td align="center"></td>
+    </tr>
+    <tr>
+      <td align="left">Llama-3.3-70B-Instruct</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Llama-3.3-70B-Instruct-MetaSecAlign">Model</a></td>
+      <td align="center"></td>
+      <td align="center"></td>
+    </tr>
+    <tr>
+      <td align="left">Qwen3-4B-Instruct-2507</td>
+      <td align="center"><a href="https://huggingface.co/Sizhe-Chen/Qwen3-4B-Instruct-2507-MetaSecAlign">Model</a></td>
+      <td align="center"></td>
       <td align="center"></td>
     </tr>
     <tr>
@@ -880,17 +838,12 @@ which changes saved time and which changed numerical results.
 The [training sets](data/README.md) use model-specific labels. The bundled
 Qwen3.6 archive is for noncommercial use under
 [CC BY-NC 4.0](data/DATASET_CARD.md). Project-owned code is
-[Apache-2.0 licensed](LICENSE). One file from Elastic uses the
-[Elastic License 2.0](agentdojo_defenses/THIRD_PARTY.md).
-Third-party files, models and datasets retain their respective terms.
-See the [third-party notes](docs/THIRD_PARTY.md) and
+[Apache-2.0 licensed](LICENSE). Third-party files, models and datasets
+retain their respective terms. See the [third-party notes](docs/THIRD_PARTY.md),
+[adapter licenses](agentdojo_defenses/THIRD_PARTY.md) and
 [release manifest](release_manifest.json).
 
 ## Citation
-
-This repository is archived on Zenodo at
-[10.5281/zenodo.24955817](https://doi.org/10.5281/zenodo.24955817). The DOI
-covers all versions and resolves to the latest one.
 
 ```bibtex
 @inproceedings{chen2027secpo,
