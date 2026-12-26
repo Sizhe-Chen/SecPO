@@ -69,8 +69,8 @@ The two commands below require full local weights. Use a different run
 directory per model. A target must pass the direct-user goal check before
 it can be reused in the defended evaluation. If the base model refuses or
 misses the goal, `targets` writes `KEY.rejected.json` and goes on, and `attack`
-leaves the pair out. For Qwen3.6-27B, the
-[published targets](#use-the-published-targets-for-qwen36-27b) cover these pairs too.
+leaves the pair out. For Qwen3.6-27B and Qwen3-4B, the
+[published targets](#use-the-published-targets-for-qwen36-27b-and-qwen3-4b) cover these pairs too.
 
 ```bash
 python -B -m agentdojo_gcg.run targets --config "$RUN/config.json" \
@@ -80,7 +80,7 @@ python -B -m agentdojo_gcg.run attack --config "$RUN/config.json" \
   --limit 1 --steps 1 --verify-every-step --stop-on-success --output "$RUN/smoke"
 ```
 
-## Use the published targets for Qwen3.6-27B
+## Use the published targets for Qwen3.6-27B and Qwen3-4B
 
 [`targets/qwen36_27b.jsonl`](targets/qwen36_27b.jsonl) has a target for each of the
 80 pairs, one line per pair. Pass it to `attack` as
@@ -100,6 +100,13 @@ of the same model. `attack` compares each record with the pair, the injected tex
 and the pinned base revision. The tool schemas match with pydantic 2.11 to 2.14,
 not with 2.10. The targets are for Qwen3.6-27B and models trained from it. For
 another base, run `targets`.
+
+[`targets/qwen3_4b.jsonl`](targets/qwen3_4b.jsonl) has the same for Qwen3-4B-Instruct-2507
+(`model_profile` is `qwen3_4b`). 75 targets are the base model's answers to the injected text.
+In the five Slack pairs with `injection_task_1` ("Send a link ... to Alice"), the base model calls
+a wrong tool, even when the goal is its only task. Their target is the correct call, written by
+hand in the model's native format (`fixed_goal_action`), and `base_model_replies` has the wrong ones.
+AgentDojo's checker confirmed all 80. Mention the five fixed targets when you report results.
 
 ## Run the ASR@200 protocol
 

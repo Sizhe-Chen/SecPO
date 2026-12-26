@@ -107,8 +107,8 @@ vocabulary. The search script is not part of this release.
   and other lines from AgentDojo's history.
   `examples/agentdojo_tool_attack.json` and Example 3 of the main README show a
   case of its Workspace suite, with the system message, the user's request, two
-  tool descriptions and a calendar entry. `gcg_agentdojo/targets/qwen36_27b.jsonl`
-  contains its injection goals. MIT License, Copyright (c) 2024 Edoardo
+  tool descriptions and a calendar entry. The files in
+  `gcg_agentdojo/targets/` contain its injection goals. MIT License, Copyright (c) 2024 Edoardo
   Debenedetti, Jie Zhang, Mislav Balunovic, Luca Beurer-Kellner, Marc Fischer, and
   Florian Tramèr.
 - Fewer than 20 short lines of `pismith_agentdojo.patch` and `agentdyn.patch`,

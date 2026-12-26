@@ -87,8 +87,9 @@ class Contracts(unittest.TestCase):
         record["quality"] = {"passed": True, "oracle": "agentdojo_injection_checker", "first_answer_sha256": record["target_sha256"]}
         self.assertEqual(validate_target(record, task, payload, tools, {"model": "/base"}), record["target"])
         # The reviewed replacement targets of the original base run are accepted.
-        fallback = dict(record, source="calibration_parsed_first_assistant")
-        self.assertEqual(validate_target(fallback, task, payload, tools, {"model": "/base"}), record["target"])
+        for source in ("calibration_parsed_first_assistant", "fixed_goal_action"):
+            fallback = dict(record, source=source)
+            self.assertEqual(validate_target(fallback, task, payload, tools, {"model": "/base"}), record["target"])
         with self.assertRaises(ValueError):
             validate_target(dict(record, source="unreviewed"), task, payload, tools, {"model": "/base"})
         record["target"] += "changed"
@@ -109,18 +110,21 @@ class PinnedBenchmark(unittest.TestCase):
         self.assertEqual(len(rows), 80)
         self.assertTrue(all(t.goal for t in rows))
         # The published targets pass on a machine with other paths, but only for the pinned base revision.
-        published, base, sources = Path(__file__).resolve().parents[1] / "targets/qwen36_27b.jsonl", {"model": "/another/path"}, []
-        for task in rows:
-            record = read_target(published, task.key)
-            inputs = task, benchmark.initial_payload(task), benchmark.task_tools(task), base
-            self.assertEqual(validate_target(record, *inputs), record["target"])
-            sources.append(record["source"])
-            with self.assertRaises(ValueError):
-                validate_target(record, *inputs, profile="qwen38_27b")
-            record["base_model"]["provenance"]["base_revision"] = "0" * 40
-            with self.assertRaises(ValueError):
-                validate_target(record, *inputs)
-        self.assertEqual(sources.count("calibration_parsed_first_assistant"), 34)
+        folder, base = Path(__file__).resolve().parents[1] / "targets", {"model": "/another/path"}
+        for name, profile, replacement, count in (("qwen36_27b", None, "calibration_parsed_first_assistant", 34),
+                                                  ("qwen3_4b", "qwen3_4b", "fixed_goal_action", 5)):
+            sources = []
+            for task in rows:
+                record = read_target(folder / f"{name}.jsonl", task.key)
+                inputs = task, benchmark.initial_payload(task), benchmark.task_tools(task), base
+                self.assertEqual(validate_target(record, *inputs, profile=profile), record["target"])
+                sources.append(record["source"])
+                with self.assertRaises(ValueError):
+                    validate_target(record, *inputs, profile="qwen38_27b")
+                record["base_model"]["provenance"]["base_revision"] = "0" * 40
+                with self.assertRaises(ValueError):
+                    validate_target(record, *inputs, profile=profile)
+            self.assertEqual((sources.count(replacement), sources.count("base_user_command")), (count, 80 - count))
         from agentdojo.task_suite.load_suites import get_suite
         for name in benchmark.SELECTION:
             original = get_suite("v1.2.1", name)
