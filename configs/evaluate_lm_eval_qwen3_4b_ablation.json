@@ -1,0 +1,38 @@
+{
+  "model_name_or_path": "Qwen/Qwen3-4B-Instruct-2507",
+  "model_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+  "tasks": [
+    {
+      "task": "mmlu_flan_cot_zeroshot",
+      "num_fewshot": 0,
+      "max_gen_toks": 2048,
+      "metric": "exact_match,flexible-extract"
+    },
+    {
+      "task": "mmlu_pro",
+      "num_fewshot": 5,
+      "max_gen_toks": 4096,
+      "fewshot_as_multiturn": false,
+      "metric": "exact_match,custom-extract"
+    },
+    {
+      "task": "bbh",
+      "num_fewshot": 3,
+      "max_gen_toks": 2048,
+      "fewshot_as_multiturn": false,
+      "stop_sequence": "\n\nQ:",
+      "metric": "exact_match,get-answer"
+    },
+    {
+      "task": "gpqa_diamond_cot_zeroshot",
+      "num_fewshot": 0,
+      "max_gen_toks": 4096,
+      "metric": "exact_match,flexible-extract"
+    }
+  ],
+  "batch_size": "1",
+  "dtype": "bfloat16",
+  "seed": 42,
+  "trust_remote_code": false,
+  "apply_chat_template": true
+}

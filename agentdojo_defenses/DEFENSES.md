@@ -12,13 +12,13 @@ Set an option named below with `--option NAME=VALUE` in a utility run and with `
 
 | Additional model roles | Defenses |
 | --- | --- |
-| Agent model only | AgentSentry, AgentSys, CaMeL, DRIFT, IPIGuard, PFI, RATION, ROPE, SecureClaw, The Task Shield, TOAST, Tool Result Parsing |
+| Agent model only | AgentSentry, AgentSys, CaMeL, DRIFT, IPIGuard, PFI, RATION, ROPE, SecureClaw, SED with frozen policies, The Task Shield, TOAST, Tool Result Parsing |
 | Separate language model for review or policy generation | AgenTRIM, AttriGuard, Elastic, Kairos, Progent, PromptArmor, SPILLWAY, ToolFence |
 | Separate language model plus local models | ActGuard, AgentWatcher, LlamaFirewall |
 | Dedicated filter, auditor, or scoring models | ATTRACK, DataFilter, SRGuard, StepGuard, ToolSafe |
-| Embedding model | MELON, SED during policy learning |
+| Embedding model | MELON |
 
-These groups describe inference needs. A defense may also require upstream policies, prompts, detector files, or a separate Python environment.
+These groups describe inference during evaluation. SED also uses an embedding model when learning the policies that are frozen for evaluation. A defense may require upstream policies, prompts, detector files, or a separate Python environment. See the [coverage audit](AUDIT.md) for the roles and comparison flags by adapter.
 
 ## ActGuard (`actguard`)
 

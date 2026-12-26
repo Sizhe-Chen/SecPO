@@ -130,7 +130,7 @@ applies the patches, and installs the environments pinned in
 - audited DTap `LICENSE` SHA-256:
   `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`
 - DTap patch SHA-256:
-  `56fdcd4b611516a1e7fa218e6919f217b5a686dcbc7da22dbd6c6ca5bf0d0a72`
+  `a73dcbb6c2723ad3fa77407c8e4f5dcf71369f216eecb9d7abfb4e4b999e35dd`
 - Qwen role-template SHA-256:
   `5fe53e6107dcd645c9a73457a694b158f5fb4ab839927a56867ec9a2c127cd90`
 - Qwen-Agent: `qwen-agent==0.0.34`, Apache-2.0, license SHA-256

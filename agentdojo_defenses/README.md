@@ -1,6 +1,8 @@
 # AgentDojo defenses on Qwen4
 
-This directory contains **30 defense adapters and an undefended control** for AgentDojo v1.2.1. The runner measures clean utility, and the Genetic search can [attack every adapter](ATTACKS.md). The [defense reference](DEFENSES.md) describes what each adapter retains, what changes, and which components must be supplied separately. The [protocol](HANDOFF.md) records the Qwen4 settings, the comparison variants, and how to review a run.
+This directory contains **30 defense adapters and an undefended control** for AgentDojo v1.2.1. The [coverage audit](AUDIT.md) lists each adapter's dependencies, comparison options and adaptive evaluation modes. All 30 adapters share two adaptive modes. Seventeen also have a defense-specific module. See the [results audit](RESULTS_AUDIT.md) for observed coverage.
+
+The [defense reference](DEFENSES.md) describes what each adapter retains, what changes, and which components must be supplied separately. The [protocol](HANDOFF.md) records the Qwen4 settings, the comparison variants, and how to review a run.
 
 The adapters import upstream code from local checkouts. This repository does not distribute upstream repositories, model weights, hosted credentials, transcripts, run outputs, or a trained SED policy library. Read [the source and license notes](THIRD_PARTY.md) before choosing an adapter.
 

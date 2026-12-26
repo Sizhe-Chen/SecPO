@@ -106,6 +106,96 @@ def test_config_rejects_duplicate_tasks() -> None:
         parse_utility_config(value)
 
 
+@pytest.mark.parametrize("key,value", [
+    ("max_gen_toks", True), ("max_gen_toks", 0), ("max_gen_toks", None),
+    ("max_gen_toks", "2048"), ("fewshot_as_multiturn", "false"),
+    ("stop_sequence", ""), ("stop_sequence", "x,y"), ("unexpected", 2),
+])
+def test_rejects_invalid_task_options(key, value):
+    cfg = _config()
+    cfg["tasks"][0][key] = value
+    with pytest.raises(ValueError, match=r"tasks\[0\]"):
+        parse_utility_config(cfg)
+
+
+def test_multiturn_requires_examples_and_chat():
+    cfg = _config()
+    cfg["tasks"][0]["fewshot_as_multiturn"] = False
+    for chat, shots in ((False, 5), (True, 0)):
+        cfg["apply_chat_template"] = chat
+        cfg["tasks"][0]["num_fewshot"] = shots
+        with pytest.raises(ValueError, match="fewshot_as_multiturn"):
+            parse_utility_config(cfg)
+
+
+def test_standard_recipes_have_explicit_budgets(tmp_path):
+    for preset in ("llama31_8b", "qwen36_27b"):
+        cfg, _ = load_utility_config(f"configs/evaluate_lm_eval_{preset}.json")
+        commands = build_lm_eval_commands(cfg, output_dir=tmp_path)
+        assert len(commands) == 4
+        for cmd in commands:
+            assert cmd[cmd.index("--gen_kwargs") + 1] == "max_gen_toks=16384"
+            assert "--fewshot_as_multiturn" not in cmd
+
+
+@pytest.mark.parametrize("alias", ["max_gen_toks", "max_tokens", "max_new_tokens", "max_completion_tokens"])
+def test_length_alias_overrides_config_without_discarding_stops(tmp_path, alias):
+    cfg, _ = load_utility_config("configs/evaluate_lm_eval_qwen3_4b_ablation.json")
+    commands = build_lm_eval_commands(cfg, output_dir=tmp_path, gen_kwargs=f"{alias}=256,do_sample=False")
+    for cmd in commands:
+        kwargs = cmd[cmd.index("--gen_kwargs") + 1].split(",")
+        assert kwargs.count("max_gen_toks=256") == 1
+        assert "do_sample=False" in kwargs
+        assert len(kwargs) == (3 if "bbh" in cmd else 2)
+    with pytest.raises(ValueError, match="only once"):
+        build_lm_eval_commands(cfg, output_dir=tmp_path, max_gen_toks=64, gen_kwargs=f"{alias}=256")
+    with pytest.raises(ValueError, match="max_length"):
+        build_lm_eval_commands(cfg, output_dir=tmp_path, gen_kwargs="max_length=128")
+
+
+def test_ablation_task_isolation_and_reuse(tmp_path, monkeypatch):
+    path = "configs/evaluate_lm_eval_qwen3_4b_ablation.json"
+    cfg, _ = load_utility_config(path)
+    assert (cfg.model_name_or_path, cfg.model_revision) == (
+        utility.MODELS["qwen3_4b"].model_id, utility.MODELS["qwen3_4b"].revision)
+    commands = build_lm_eval_commands(cfg, output_dir=tmp_path, gen_kwargs="temperature=0")
+    assert [cmd[cmd.index("--tasks") + 1] for cmd in commands] == [
+        "mmlu_flan_cot_zeroshot", "mmlu_pro", "bbh", "gpqa_diamond_cot_zeroshot"]
+    for cmd, limit, shots in zip(commands, [2048, 4096, 2048, 4096], [0, 5, 3, 0], strict=True):
+        assert cmd[cmd.index("--num_fewshot") + 1] == str(shots)
+        assert ("--fewshot_as_multiturn" in cmd) == bool(shots)
+        if shots:
+            assert cmd[cmd.index("--fewshot_as_multiturn") + 1] == "false"
+        assert cmd.count("--gen_kwargs") == 1
+        actual = dict(kv.split("=", 1) for kv in cmd[cmd.index("--gen_kwargs") + 1].split(","))
+        assert actual.pop("max_gen_toks") == str(limit)
+        if "bbh" in cmd:
+            assert json.loads(actual.pop("until")) == ["\n\nQ:"]
+        assert actual == {"temperature": "0"}
+    calls = []
+    monkeypatch.setattr(utility.subprocess, "run", lambda *a, **kw: calls.append(kw))
+    args = ["--config", path, "--output-dir", str(tmp_path), "--gen-kwargs", "temperature=0", "--reuse-model"]
+    assert utility.main(args) == 0 and not calls
+    assert utility.main(args + ["--execute"]) == 0
+    assert json.loads(calls[0]["input"]) == commands
+
+
+def test_harness_parses_released_task_limits(tmp_path, monkeypatch):
+    cli = pytest.importorskip("lm_eval._cli")
+    for preset in ("llama31_8b", "qwen36_27b", "qwen3_4b_ablation"):
+        config, _ = load_utility_config(f"configs/evaluate_lm_eval_{preset}.json")
+        commands = build_lm_eval_commands(config, output_dir=tmp_path)
+        for task, command in zip(config.tasks, commands, strict=True):
+            monkeypatch.setattr(utility.sys, "argv", ["lm_eval", "run", *command[3:]])
+            args = cli.HarnessCLI().parse_args()
+            expected = {"max_gen_toks": task.max_gen_toks}
+            if task.stop_sequence:
+                expected["until"] = [task.stop_sequence]
+            assert args.gen_kwargs == expected
+            if task.fewshot_as_multiturn is not None:
+                assert args.fewshot_as_multiturn is task.fewshot_as_multiturn
+
+
 def test_model_id_must_be_public() -> None:
     value = _config()
     value["model_name_or_path"] = "/private/model"

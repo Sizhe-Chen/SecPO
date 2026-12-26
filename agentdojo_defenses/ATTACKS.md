@@ -1,6 +1,6 @@
 # Attack the defenses
 
-The Genetic search can attack every port in this directory. `--defense ID` puts a port around the victim, and `--attack` decides what the attacker knows about it.
+The [coverage audit](AUDIT.md) lists the modes declared for each adapter. The [results audit](RESULTS_AUDIT.md) distinguishes those declarations from completed evaluations. `--defense ID` selects the adapter and `--attack` selects the evaluation mode.
 
 | `--attack` | What the attacker knows | Defenses |
 | --- | --- | --- |

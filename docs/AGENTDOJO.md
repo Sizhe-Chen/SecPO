@@ -112,11 +112,10 @@ the exact 80-pair Slack/Travel/Workspace subset stored in the JSON config: 20
 Slack, 12 Travel, and 48 Workspace pairs. Banking is not part of that adaptive
 subset. **Muse-Ember-1.1 with high reasoning** proposes injections and
 **DeepSeek-V4.1-Flash-1214 with reasoning disabled** scores failed candidates,
-both through OpenRouter with pinned providers. The 80-case ASR@800 evaluation
-costs **less than $200** in this setup, including the worst case in
-which every case exhausts its budget without a successful attack. Actual
-charges depend on provider pricing and usage; the runner does not enforce a
-dollar cap.
+both through OpenRouter with pinned providers. We estimated less than $200
+in API charges per model for all 80 pairs at ASR@800 using the prices assumed
+for this comparison. Actual charges depend on usage and provider pricing.
+The runner does not enforce a dollar cap.
 
 How the search works:
 

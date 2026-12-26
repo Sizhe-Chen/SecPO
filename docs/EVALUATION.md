@@ -120,6 +120,9 @@ See `REFERENCE_UTILITY.md` for hashes and commands.
 
 ## Model-specific matrix
 
+This matrix describes coverage in the two main experiments. The
+[model registry](../configs/README.md) also supports other profiles.
+
 | Evaluation | Llama-3.1-8B online SecPO | Qwen3.6-27B offline SecPO |
 | --- | :---: | :---: |
 | Six static SEP attacks | Yes | Yes |
@@ -231,8 +234,10 @@ python scripts/evaluate_lm_eval_utility.py \
   --output-dir /tmp/qwen36_utility
 ```
 
-The commands turn thinking off. Keep `--max-gen-toks`: without it lm-eval cuts
-most answers after 256 tokens ([details](utility/README.md#academic-tasks-with-lm-eval)).
+The commands turn thinking off. The two standard profiles set the same
+16,384-token answer limit in the config. An explicit `--max-gen-toks`
+overrides every task in that run. For task-specific settings and the
+Qwen3-4B ablation, see the [length audit](utility/README.md#answer-length-audit).
 Add `--execute` after reviewing the printed commands. The child receives no
 credential variables by default. For a gated model, pass only an already-set
 variable name explicitly; the option is repeatable:

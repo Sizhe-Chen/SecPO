@@ -115,8 +115,9 @@ auxiliary-field inconsistencies, and the required preparation commands.
 a standalone checkpoint for external harnesses that cannot load PEFT adapters
 directly. The clean merge validates the adapter delta and saved weight set,
 preserves multimodal tensors when present, and writes a path-sanitized
-`merge_manifest.json`. Model weights and merge outputs are never release
-artifacts.
+`merge_manifest.json`. The Git source release excludes local weights and
+merge outputs. We distribute the published checkpoints separately through
+the [model repositories](#released-artifacts).
 
 The Qwen AgentDojo, AgentDyn, and DTap integrations are pinned external
 workflows. AgentDojo and AgentDyn run with thinking off. In both, the

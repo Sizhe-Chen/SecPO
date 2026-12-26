@@ -12,16 +12,14 @@ from pathlib import Path
 
 from secpo.evaluation.dtap_qwen36 import (
     DEFAULT_TASK_LIST_PATH,
+    DTAP_ALLOWED_PASS_ENV,
+    DTAP_PASS_ENV_SELECTION,
     _run_shard_process,
     launch_all_shards,
     load_config,
     prepare_shards,
     summarize_results,
     verify_external_sources,
-)
-from secpo.evaluation.dtap_qwen_agent_backend import (
-    DTAP_ALLOWED_PASS_ENV,
-    DTAP_PASS_ENV_SELECTION,
 )
 
 ROOT = Path(__file__).resolve().parents[1]

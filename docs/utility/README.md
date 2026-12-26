@@ -23,22 +23,25 @@ MODEL=qwen3_4b
 python scripts/model_configs.py --model "$MODEL"
 python scripts/evaluate_lm_eval_utility.py \
   --config "outputs/configs/$MODEL/utility.json" \
-  --output-dir "outputs/utility/$MODEL" --max-gen-toks 16384
+  --output-dir "outputs/utility/$MODEL"
 ```
 
 Choose `qwen3_4b`, `llama31_8b`, `qwen36_27b`, `qwen38_27b` or
 `qwen4_35b_a3b`. The [registry](../../src/secpo/models.py) pins the base
-model and revision. For the original settings, use the committed
+model and revision. For the standard four-task suite, use the committed
 [Llama](../../configs/evaluate_lm_eval_llama31_8b.json) or
 [Qwen3.6](../../configs/evaluate_lm_eval_qwen36_27b.json) file directly.
 The script prints a SHA-256 of the selected config and four commands.
 Save this output. Add `--execute` when ready to start inference.
 
-**Keep `--max-gen-toks`.** Without it, lm-eval cuts an answer after 256
-tokens unless the task sets its own limit, and only MMLU-Pro does (2,048).
-Most worked answers to GPQA Diamond are longer than 256 tokens, so the score
-would mostly count cut answers as wrong. The commands turn thinking off
-(`enable_thinking=False`).
+**Check the answer budget in each printed command.** Both standard profiles
+now specify `max_gen_toks: 16384` per task. This makes the previous command-line
+recommendation part of the config, including for profiles derived from it.
+The commands turn thinking off (`enable_thinking=False`). For your own files,
+omitting this field retains the harness defaults. In lm-eval 0.4.11 those are
+2,048 new tokens for MMLU-Pro and 256 for the other three standard tasks.
+An explicit CLI length overrides the config for every selected task.
+Pass sampling settings alone to keep different limits across tasks.
 
 **For the reported Qwen3.6-27B decoding settings**, add
 `--gen-kwargs do_sample=True,temperature=0.7,top_p=0.8,top_k=20`.
@@ -91,6 +94,79 @@ revision for comparisons. A task with the same name can change upstream.
   variable by **name** with `--pass-env NAME` once per variable. An unset
   requested name stops execution. For a gated model use the authorized
   token variable in the parent environment, never in a config.
+
+### Answer length audit
+
+The [Qwen3-4B ablation profile](../../configs/evaluate_lm_eval_qwen3_4b_ablation.json)
+is separate from the four main-paper tasks. Preview its commands with
+
+```bash
+PYTHONPATH=src python scripts/evaluate_lm_eval_utility.py \
+  --config configs/evaluate_lm_eval_qwen3_4b_ablation.json \
+  --output-dir outputs/utility/qwen3_4b_ablation
+```
+
+| Task | Shots | New tokens | Formatting |
+| --- | ---: | ---: | --- |
+| MMLU (FLAN CoT) | 0 | 2,048 | Harness validation split |
+| MMLU-Pro | 5 | 4,096 | Examples and test question in one user turn |
+| BBH | 3 | 2,048 | One user turn, stop at the next `\n\nQ:` |
+| GPQA Diamond | 0 | 4,096 | Zero-shot chat |
+
+For MMLU, pool the subject-level `exact_match,flexible-extract` results.
+Sum the correct answers across the 57 subjects and divide by 1,531 for
+the complete validation split. The group definition in lm-eval 0.4.11
+requests `acc`, while the subject tasks emit `exact_match`. Check that
+every subject is present before reporting a score. For BBH, use
+`exact_match,get-answer`. MMLU-Pro and GPQA use the filters listed above.
+
+The two few-shot tasks use `fewshot_as_multiturn: false`. This keeps worked
+examples with their question when a task embeds the solution in the example
+text. BBH uses a single `stop_sequence` because its default stops include a
+blank line and the letter Q, either of which can occur inside an answer.
+The harness still applies its standard extractors. A BBH response that uses
+different wording can therefore fail `get-answer` even when it ends naturally.
+Preserve the raw samples when comparing extractors.
+
+Choose a context large enough for the **serialized prompt plus the new-token
+limit**. In the HF backend, increasing the latter reduces the space left for
+the prompt. An overlong prompt can lose its beginning. Check for left
+truncation in the run log before comparing scores. A generation limit
+changes neither the number of examples nor the training prompt filter.
+
+#### What the archived runs establish
+
+We checked 224,731 responses from 32 separate vLLM utility runs. The 4B rows
+pool five checkpoints and the 27B rows pool three. For each run we checked
+the input token IDs, prompt and file hashes, per-subject IDs, output order,
+finish reasons and the count correct using one filter per task. The longest
+inputs were 2,897 and 2,944 tokens respectively. All fit alongside the
+original generation budgets in contexts of 8,192 and 16,384 tokens.
+
+| Model | Task | Responses | Original limit | Hit limit | No extracted answer | Both |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen3-4B | MMLU | 70,210 | 1,024 | 7,318 | 4,824 | 468 |
+| Qwen3-4B | MMLU-Pro | 60,160 | 1,024 | 14,330 | 13,642 | 13,628 |
+| Qwen3-4B | BBH | 32,555 | 512 | 9,094 | 24,664 | 8,838 |
+| Qwen3-4B | GPQA Diamond | 990 | 2,048 | 642 | 64 | 64 |
+| Qwen3.6-27B | MMLU | 4,593 | 8,192 | 1 | 46 | 0 |
+| Qwen3.6-27B | MMLU-Pro | 36,096 | 8,192 | 77 | 229 | 70 |
+| Qwen3.6-27B | BBH | 19,533 | 8,192 | 2 | 444 | 1 |
+| Qwen3.6-27B | GPQA Diamond | 594 | 8,192 | 24 | 6 | 1 |
+
+“Both” counts responses that hit the limit and yielded no answer under the
+original filter. Empty and invalid extractions count as missing. A capped
+answer may still score. On 4B GPQA, 125 of the 642 capped responses were
+correct. On BBH, 15,826 missing answers ended before the cap. Longer
+generation alone cannot address that extraction problem.
+
+The 4B MMLU archive used the 14,042-question test split. The 27B archive and
+the pinned FLAN task above use the 1,531-question validation split. The
+archives also differ in decoding and checkpoint selection. These counts
+motivate the new settings without establishing an accuracy improvement.
+The HF profile uses the public task definitions and seed 42. It does not
+reproduce the archived vLLM runs. GSM8K and Minerva Math retain the existing
+16,384-token recommendation without a new comparison in this audit.
 
 ### When the model needs two GPUs
 
@@ -184,8 +260,8 @@ model's maximum context length. On a long-context model that probe can
 run out of memory even when the real prompts fit. Use a copy of the
 generated config to set a fixed batch size. This example keeps every
 question, the zero-shot chat prompt, extraction rules and seed 42.
-It deliberately keeps the harness's 256-token budget to reproduce the
-timing comparison below. For the longer runs above, add `--max-gen-toks 16384`.
+It sets the historical 256-token limit explicitly to reproduce the timing
+comparison below. Omit the override to use the longer standard profile.
 
 ```bash
 python scripts/model_configs.py --model qwen3_4b
@@ -202,7 +278,7 @@ PY
 
 python scripts/evaluate_lm_eval_utility.py \
   --config outputs/configs/qwen3_4b/gpqa.json \
-  --output-dir outputs/utility/qwen3_4b/gpqa --reuse-model --execute
+  --output-dir outputs/utility/qwen3_4b/gpqa --max-gen-toks 256 --reuse-model --execute
 ```
 
 For an offline run, cache the checkpoint and the authorized
@@ -218,7 +294,9 @@ We ran all **198 questions** with Qwen3-4B-Instruct-2507, BF16, the
 model's chat template, and the harness's default 256-token generation
 budget. The task logs a row per filter. Its 396 logged rows cover 198
 distinct `doc_id` values. The two runs gave 20/198 on `flexible-extract`
-and 0/198 on `strict-match`. Check the `max_gen_toks` setting before
+and 0/198 on `strict-match`. Re-encoding each of the 198 saved answers
+with the native tokenizer gave 256 tokens. The logs omit the finish reason.
+Check the `max_gen_toks` setting before
 comparing with runs that give the model more room for reasoning.
 
 | HF runner | Wall time | Matching raw responses |
