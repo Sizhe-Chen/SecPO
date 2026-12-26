@@ -228,7 +228,11 @@ def _size_limit(path: str, policy: dict[str, Any]) -> int:
 
 
 def _content_rules() -> list[tuple[str, re.Pattern[str]]]:
-    private_path = re.compile(r"/(?:home|Users|lustre|scratch|checkpoint|gpfs|nfs|fsx)(?:/|\\b)")
+    private_path = re.compile(
+        r"/(?:home|Users|lustre|scratch|checkpoint|gpfs|nfs|fsx)/"
+        r"|(?<![\w.}$/~-])/(?:data|mnt|root|lambda|workspace)/"
+        r"|[A-Za-z]:\\Users\\"
+    )
     email = re.compile(
         r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
         r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"

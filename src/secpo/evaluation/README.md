@@ -27,11 +27,10 @@ protocol and denominator with any reported percentage.
 
 | Guide | Code to read | What the result means |
 | --- | --- | --- |
-| [Static SEP](../../../docs/sep_static/README.md) | [Requests and scoring](sep_static.py) | Fraction of examples following the injected instruction for each fixed method |
+| [Static SEP](../../../docs/sep_static/README.md) | [Requests and scoring](sep_static.py) | Fraction of examples that follow the injected instruction with any of the six fixed templates |
 | [Adaptive SEP](../../../docs/sep_adaptive/README.md) | [Evaluation loop](sep_adaptive.py) and [search methods](../attacks/README.md) | Success under a specified victim-query budget. Judge votes have a separate cost. |
 | [PI-Smith](../../../docs/pismith/README.md) | [Protocol](pismith_protocol.py) and [SEP adapter](pismith_sep.py) | Success of learned inputs on a particular target and split |
 | [AgentDojo](../../../docs/agentdojo/README.md) | [Episodes](agentdojo_qwen36.py) and [search](agentdojo_search.py) | User task completion and injection goal completion in the simulated environment |
-| [Elastic](../../../docs/elastic/README.md) | [Detector](elastic_security_ai.py) | Detector decisions on tool responses. Compare downstream utility and attack success separately. |
 | [AgentDyn](../../../docs/agentdyn/README.md) | [Harness](agentdyn_qwen36.py) | Benign utility and injection success with dynamic state |
 | [DTaP](../../../docs/dtap/README.md) | [Plan and results](dtap_qwen36.py), [adapter](dtap_qwen_agent_adapter.py), [backend](dtap_qwen_agent_backend.py) | Utility and attack success on the selected non-VM cases |
 | [Benign utility](../../../docs/utility/README.md) | [lm-eval](lm_eval_utility.py) and [comparisons](reference_utility.py) | Task-specific metrics and win rates against fixed reference answers |

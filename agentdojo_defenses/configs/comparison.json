@@ -1,0 +1,28 @@
+{
+  "actguard": {
+    "format_repairs": true
+  },
+  "camel": {
+    "explain_run": true
+  },
+  "drift": {
+    "format_repairs": true
+  },
+  "ipiguard": {
+    "plan_note": true,
+    "answer_note": true
+  },
+  "pfi": {
+    "python_results": true,
+    "loose_queries": true,
+    "untrusted_agent_note": true
+  },
+  "toast": {
+    "delegated_steps": true
+  },
+  "toolfence": {
+    "result_fields": true,
+    "plan_guidance": true,
+    "tool_errors": true
+  }
+}

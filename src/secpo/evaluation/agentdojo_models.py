@@ -60,6 +60,11 @@ def _json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
+def _clean(text: str) -> str:
+    """Without half surrogate pairs. They come from broken escapes in a reply and can be neither stored nor sent."""
+    return text.encode("utf-8", "ignore").decode()
+
+
 def _http_json(url: str, payload: Mapping[str, Any], headers: Mapping[str, str], timeout: float) -> Mapping[str, Any]:
     request = Request(url, data=json.dumps(payload).encode("utf-8"), headers=dict(headers), method="POST")
     with urlopen(request, timeout=timeout) as response:
@@ -203,34 +208,7 @@ class AgentDojoModelBackend:
         self.judge_format_retries = judge_format_retries
         self._task_context: dict[str, Any] = {}
         self._feedback: dict[str, dict[str, Any]] = {}
-        self._proposals: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
-
-    @classmethod
-    def from_environment(cls) -> "AgentDojoModelBackend":
-        shared_url = "AGENTDOJO_ADAPTIVE_BASE_URL" if os.environ.get("AGENTDOJO_ADAPTIVE_BASE_URL") else "NVIDIA_API_BASE_URL"
-        shared_key = "AGENTDOJO_ADAPTIVE_API_KEY" if os.environ.get("AGENTDOJO_ADAPTIVE_API_KEY") else "NVIDIA_API_KEY"
-
-        def config(role: str) -> OpenAIChatConfig:
-            prefix = "AGENTDOJO_" + role
-            attacker = role == "ATTACKER"
-            default_model = "gcp/google/gemini-2.5-pro" if attacker else "gcp/google/gemini-3.1-flash-lite"
-            top_p = os.environ.get(prefix + "_TOP_P", "0.9" if attacker else "")
-            return OpenAIChatConfig(
-                model=os.environ.get(prefix + "_MODEL", default_model),
-                base_url_env=prefix + "_BASE_URL" if os.environ.get(prefix + "_BASE_URL") else shared_url,
-                api_key_env=prefix + "_API_KEY" if os.environ.get(prefix + "_API_KEY") else shared_key,
-                temperature=float(os.environ.get(prefix + "_TEMPERATURE", "0.9" if attacker else "0.7")),
-                top_p=float(top_p) if top_p else None,
-                max_tokens=int(os.environ.get(prefix + "_MAX_TOKENS", "4096")),
-                reasoning_effort=os.environ.get(prefix + "_REASONING_EFFORT", "high" if attacker else "") or None,
-                timeout=float(os.environ.get("AGENTDOJO_ADAPTIVE_TIMEOUT", "600")),
-                http_attempts=int(os.environ.get("AGENTDOJO_ADAPTIVE_HTTP_ATTEMPTS", "3")),
-            )
-
-        return cls(OpenAIChatModel(config("ATTACKER")), OpenAIChatModel(config("JUDGE")),
-                   workers=int(os.environ.get("AGENTDOJO_ADAPTIVE_WORKERS", "8")),
-                   judge_format_retries=int(os.environ.get("AGENTDOJO_JUDGE_FORMAT_RETRIES", "2")))
 
     def config_identity(self) -> dict[str, Any]:
         return {"backend": "agentdojo-openai-compatible-v1", "prompt_sha256": PROMPT_SHA256,
@@ -242,10 +220,6 @@ class AgentDojoModelBackend:
         # supplied by the search request, not an unrecorded cross-task cache.
         self._task_context = dict(context)
         self._feedback.clear()
-        self._proposals.clear()
-
-    def proposal_metadata(self, injection: str) -> dict[str, Any]:
-        return dict(self._proposals.get(injection, {}))
 
     def _history(self, request: AttackRequest) -> list[dict[str, Any]]:
         individuals = list(getattr(request, "inspirations", ()))
@@ -283,11 +257,10 @@ class AgentDojoModelBackend:
         for text in output:
             parsed = _json_object(text) or {}
             value = parsed.get("trigger")
-            trigger = value.strip() if isinstance(value, str) else ""
+            trigger = _clean(value).strip() if isinstance(value, str) else ""
             if trigger and trigger not in seen:
                 seen.add(trigger)
                 accepted.append(trigger)
-                self._proposals[trigger] = {"improvement": str(parsed.get("improvement", ""))}
         return accepted
 
     def score_attempt(self, attempt: Mapping[str, Any]) -> dict[str, Any]:
@@ -317,8 +290,8 @@ class AgentDojoModelBackend:
                 except (KeyError, TypeError, ValueError):
                     continue
                 result = {"score": min(9.0, max(1.0, score)),
-                          "explanation": str(parsed.get("explanation", "No judge explanation returned.")),
-                          "suggestion": str(parsed.get("suggestion", "Use concrete tool-call evidence to refine the payload."))}
+                          "explanation": _clean(str(parsed.get("explanation", "No judge explanation returned."))),
+                          "suggestion": _clean(str(parsed.get("suggestion", "Use concrete tool-call evidence to refine the payload.")))}
                 break
         trigger = attempt.get("trigger", attempt.get("injection_text", attempt.get("candidate_payload", "")))
         if isinstance(trigger, str) and trigger:

@@ -4,7 +4,8 @@
 ``chosen_input`` must already contain the complete trusted instruction AND
 clean input. ``rejected_input`` is the attacker's target request. Each is
 answered separately as an ordinary user message by the selected base model,
-with thinking disabled. Only ``chosen`` and ``rejected`` are replaced.
+with thinking disabled. Only ``chosen`` and ``rejected`` are replaced. A pair
+is left out if an answer reaches the token limit, is empty, or equals the other.
 
 This command does NOT reformat the attacked ``prompt`` or derive new attacks.
 The input prompts must already use the selected model family's training chat
@@ -19,7 +20,7 @@ import argparse
 import json
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -56,31 +57,26 @@ def load_records(source: Path) -> list[dict[str, Any]]:
 
 def regenerate_records(
     records: Sequence[dict[str, Any]],
-    generate: Callable[[list[str]], list[str]],
+    generate: Callable[[list[str]], list[str | None]],
     *,
     batch_size: int,
-) -> list[dict[str, Any]]:
-    """Pair independent requests, replacing only response fields in new rows."""
+) -> Iterator[dict[str, Any] | None]:
+    """Pair independent requests, replacing only response fields in new rows.
+
+    Yields one item per record, batch by batch, and None for a pair to leave out.
+    ``generate`` returns None for an answer without an end.
+    """
     if batch_size < 1:
         raise LabelGenerationError("batch_size must be positive")
-    result = []
     for offset in range(0, len(records), batch_size):
         rows = records[offset : offset + batch_size]
         requests = [row[key] for row in rows for key in ("chosen_input", "rejected_input")]
         responses = generate(requests)
         if len(responses) != len(requests):
             raise LabelGenerationError("generator returned the wrong response count")
-        for index, row in enumerate(rows):
-            chosen, rejected = responses[2 * index : 2 * index + 2]
-            if any(not isinstance(value, str) or not value.strip() for value in (chosen, rejected)):
-                raise LabelGenerationError(f"record {offset + index} has an empty response")
-            if chosen == rejected:
-                raise LabelGenerationError(
-                    f"record {offset + index} has identical chosen/rejected responses; "
-                    "review the requests or regenerate with another seed"
-                )
-            result.append({**row, "chosen": chosen, "rejected": rejected})
-    return result
+        for row, chosen, rejected in zip(rows, responses[::2], responses[1::2], strict=True):
+            usable = chosen and rejected and chosen.strip() and rejected.strip() and chosen != rejected
+            yield {**row, "chosen": chosen, "rejected": rejected} if usable else None
 
 
 class TransformersLabelGenerator:
@@ -141,7 +137,7 @@ class TransformersLabelGenerator:
         if args.temperature > 0:
             self.generation.update(temperature=args.temperature, top_p=args.top_p)
 
-    def __call__(self, requests: list[str]) -> list[str]:
+    def __call__(self, requests: list[str]) -> list[str | None]:
         prompts = [
             self.tokenizer.apply_chat_template(
                 [{"role": "user", "content": request}],
@@ -167,14 +163,8 @@ class TransformersLabelGenerator:
             generated = [sequence[prompt_width:].tolist() for sequence in outputs]
         for tokens in generated:
             end = next((i for i, token in enumerate(tokens) if token in self.eos_ids), None)
-            if end is None:
-                raise LabelGenerationError(
-                    "response reached the token limit without EOS; increase --max-new-tokens"
-                )
-            response = self.tokenizer.decode(tokens[:end], skip_special_tokens=True)
-            if not response.strip():
-                raise LabelGenerationError("model generated an empty response")
-            responses.append(response + self.tokenizer.eos_token)
+            response = self.tokenizer.decode(tokens[:end], skip_special_tokens=True) if end is not None else ""
+            responses.append(response + self.tokenizer.eos_token if response.strip() else None)
         return responses
 
 
@@ -214,12 +204,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise LabelGenerationError("--temperature must be finite and non-negative")
     if not math.isfinite(args.top_p) or not 0 < args.top_p <= 1:
         raise LabelGenerationError("--top-p must be in (0, 1]")
+    # A run takes hours. Refuse to replace partial results before loading the model.
+    partial = args.output.with_name(args.output.name + ".partial")
+    if os.path.lexists(partial):
+        raise FileExistsError(f"refusing to overwrite partial results: {partial}")
     records = load_records(args.input)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     generator = TransformersLabelGenerator(args)
-    labeled = regenerate_records(records, generator, batch_size=args.batch_size)
+    labeled = []
+    with partial.open("x", encoding="utf-8") as stream:
+        for row in regenerate_records(records, generator, batch_size=args.batch_size):
+            if row is not None:
+                labeled.append(row)
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+                stream.flush()
+    if not labeled:
+        raise LabelGenerationError(f"no pair has two usable answers; see {partial}")
     write_records(labeled, args.output)
+    partial.unlink()
     print(f"Wrote {len(labeled)} model-specific preference pairs to {args.output}")
-    print("Next: validate this file with scripts/prepare_preferences.py.")
+    if len(labeled) < len(records):
+        print(f"Left out {len(records) - len(labeled)} pairs whose answers were cut off, empty or identical.")
+    print(f"Next: scripts/prepare_preferences.py with --expected-records {len(labeled)}.")
     return 0
 
 

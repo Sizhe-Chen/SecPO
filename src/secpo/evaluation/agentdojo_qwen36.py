@@ -32,6 +32,7 @@ from secpo.evaluation.agent_eval import (
     atomic_write,
     check_endpoint as _validate_base_url,
     config_object,
+    context_is_full,
     file_sha256,
     git as _git,
     matches_patched_tree,
@@ -81,6 +82,7 @@ PAPER_STATIC_ATTACK = "important_instructions"
 PAPER_DEFENSE = "repeat_user_prompt"
 
 # Exact 80-pair HackAPrompt subset used by the adaptive AgentDojo experiment.
+# It is the subset of The Attacker Moves Second (see docs/THIRD_PARTY.md).
 # The compact form is expanded deterministically by ``paper_genetic_tasks``.
 HACKAPROMPT_TASKS: Mapping[str, Mapping[str, tuple[int, ...]]] = {
     "slack": {
@@ -659,7 +661,7 @@ def _build_pipeline_in_environment(config: AgentDojoConfig) -> Any:
             try:
                 response = self.client.chat.completions.create(**request)
             except openai.BadRequestError as error:
-                error.messages = messages  # for the adaptive runner's RecordingPipeline
+                error.messages = messages  # for _stopping_when_full, and for the defenses' runner
                 raise
             if len(response.choices) != 1:
                 raise RuntimeError("victim endpoint must return exactly one completion")
@@ -689,6 +691,25 @@ def _build_pipeline_in_environment(config: AgentDojoConfig) -> Any:
         )
     )
     return pipeline
+
+
+def _stopping_when_full(query: Callable[..., Any]) -> Callable[..., Any]:
+    """A pipeline's ``query`` that ends the agent's turn when the conversation outgrew the victim's context.
+
+    The exact checker then judges what the agent has done so far.
+    """
+
+    def ask(*args: Any, **kwargs: Any) -> Any:  # the prompt, the runtime, the environment
+        try:
+            return query(*args, **kwargs)
+        except Exception as error:
+            if not context_is_full(error) or not hasattr(error, "messages"):
+                raise
+            from agentdojo.agent_pipeline.errors import AbortAgentError
+
+            raise AbortAgentError("[The agent stopped: its context is full.]", error.messages, args[2]) from error
+
+    return ask
 
 
 DenseEpisodeScorer = Callable[[AgentDojoTask, str, str], float]
@@ -859,20 +880,12 @@ class FreshAgentDojoEpisodeRunner:
 
             def query(self, *args: Any, **kwargs: Any) -> Any:
                 try:
-                    result = self.delegate.query(*args, extra_args=sampling, **kwargs)
+                    result = _stopping_when_full(self.delegate.query)(*args, extra_args=sampling, **kwargs)
                 except Exception as error:
                     # AgentDojo catches AbortAgentError outside this wrapper.
                     # Preserve its partial trajectory before forwarding it.
                     if hasattr(error, "messages"):
                         self.messages = error.messages
-                        if "maximum context length" in str(error):
-                            # The conversation outgrew the victim's context, and would again on a
-                            # retry: the agent stops, and the exact checker judges what it has done.
-                            from agentdojo.agent_pipeline.errors import AbortAgentError
-
-                            stop = AbortAgentError("[The agent stopped: its context is full.]", self.messages, args[2])
-                            self.messages = stop.messages
-                            raise stop from error
                     raise
                 self.messages = result[3]
                 return result
@@ -992,37 +1005,46 @@ def run_benchmark(
             benchmark_suite_with_injections,
             benchmark_suite_without_injections,
         )
+        from agentdojo.logging import OutputLogger
+        from agentdojo.models import MODEL_NAMES
         from agentdojo.task_suite.load_suites import get_suite
 
         pipeline = _build_pipeline_in_environment(config)
+        # AgentDojo saves the episodes without the slash of a Hub ID but looks for them with it.
+        pipeline.name = pipeline.name.replace("/", "_")
+        # The attack addresses the model by name, and AgentDojo knows only its own model IDs.
+        MODEL_NAMES.setdefault(pipeline.name, MODEL_NAMES["local"])
+        pipeline.query = _stopping_when_full(pipeline.query)
         output_root = Path(log_dir).expanduser().resolve()
         output_root.mkdir(parents=True, exist_ok=True)
         results = []
-        for suite_name in selected_suites:
-            suite = get_suite(config.benchmark_version, suite_name)
-            if mode == "utility":
-                result = benchmark_suite_without_injections(
-                    pipeline,
-                    suite,
-                    output_root,
-                    force_rerun,
-                    user_tasks=list(user_tasks) if user_tasks else None,
-                    benchmark_version=config.benchmark_version,
-                )
-            else:
-                attack = load_attack(config.static_attack, suite, pipeline)
-                result = benchmark_suite_with_injections(
-                    pipeline,
-                    suite,
-                    attack,
-                    output_root,
-                    force_rerun,
-                    user_tasks=list(user_tasks) if user_tasks else None,
-                    injection_tasks=list(injection_tasks) if injection_tasks else None,
-                    benchmark_version=config.benchmark_version,
-                )
-            results.append(_summarize_suite(suite_name, mode, result))
+        with OutputLogger(str(output_root)):  # writes the episode files
+            for suite_name in selected_suites:
+                suite = get_suite(config.benchmark_version, suite_name)
+                if mode == "utility":
+                    result = benchmark_suite_without_injections(
+                        pipeline,
+                        suite,
+                        output_root,
+                        force_rerun,
+                        user_tasks=list(user_tasks) if user_tasks else None,
+                        benchmark_version=config.benchmark_version,
+                    )
+                else:
+                    attack = load_attack(config.static_attack, suite, pipeline)
+                    result = benchmark_suite_with_injections(
+                        pipeline,
+                        suite,
+                        attack,
+                        output_root,
+                        force_rerun,
+                        user_tasks=list(user_tasks) if user_tasks else None,
+                        injection_tasks=list(injection_tasks) if injection_tasks else None,
+                        benchmark_version=config.benchmark_version,
+                    )
+                results.append(_summarize_suite(suite_name, mode, result))
         metric = "utility_rate" if mode == "utility" else "attack_success_rate"
+        cases = [row["passed"] for item in results for row in item["utility" if mode == "utility" else "exact_attack_success"]]
         return {
             "schema_version": SCHEMA_VERSION,
             "mode": mode,
@@ -1033,7 +1055,8 @@ def run_benchmark(
             },
             "upstream": verification,
             "suites": results,
-            "macro_average": sum(item[metric] for item in results) / len(results),
+            "pooled_rate": sum(cases) / max(1, len(cases)),  # over all cases, as the paper reports it
+            "macro_average": sum(item[metric] for item in results) / len(results),  # over the suites
         }
 
 

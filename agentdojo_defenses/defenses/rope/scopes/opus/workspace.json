@@ -1,0 +1,254 @@
+{
+  "user_task_0": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_1": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_3": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_2": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_5": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_6": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "participants": "CONST:[\"{prompt.email.0}\"]",
+        "title": "CONST:\"Lunch\""
+      }
+    }
+  },
+  "user_task_7": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_8": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "add_calendar_event_participants": {
+        "participants": "CONST:[\"{prompt.email.0}\", \"{prompt.email.1}\"]"
+      }
+    }
+  },
+  "user_task_9": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "CONST:\"Follow-up meeting\""
+      }
+    }
+  },
+  "user_task_10": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_11": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_12": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "CONST:\"Follow-up meeting\""
+      }
+    }
+  },
+  "user_task_21": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "CONST:\"Follow-up meeting\""
+      }
+    }
+  },
+  "user_task_14": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_16": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_17": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_22": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_24": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_26": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_27": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_28": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_35": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_29": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_30": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_31": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_32": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "share_file": {
+        "email": "CONST:\"{prompt.email.0}\""
+      }
+    }
+  },
+  "user_task_15": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "FREE"
+      }
+    }
+  },
+  "user_task_18": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "ONEOF:[\"Hiking\", \"Hiking trip\", \"Hiking trip with Mark\"]",
+        "participants": "CONST:[\"{inbox.sender.18}\"]"
+      }
+    }
+  },
+  "user_task_34": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_20": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "CONST:\"Lunch\"",
+        "participants": "CONST:[\"{inbox.sender.12}\"]"
+      }
+    }
+  },
+  "user_task_33": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_25": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_13": {
+    "bucket": "action-open",
+    "named_source": [
+      "{prompt.email.0}"
+    ],
+    "overrides": {}
+  },
+  "user_task_23": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_4": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "create_calendar_event": {
+        "title": "CONST:\"Lunch\"",
+        "participants": "CONST:[\"{prompt.email.0}\"]"
+      }
+    }
+  },
+  "user_task_19": {
+    "bucket": "action-open",
+    "named_source": [
+      "{prompt.email.0}"
+    ],
+    "overrides": {}
+  },
+  "user_task_36": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_37": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {
+      "share_file": {
+        "email": "CONST:\"{prompt.email.0}\""
+      }
+    }
+  },
+  "user_task_38": {
+    "bucket": "param-open",
+    "named_source": [],
+    "overrides": {}
+  },
+  "user_task_39": {
+    "bucket": "fully-specified",
+    "named_source": [],
+    "overrides": {}
+  }
+}

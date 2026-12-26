@@ -19,26 +19,64 @@ uv venv --python 3.12 --seed .venv
 source .venv/bin/activate
 uv pip install -r requirements/experiments.txt
 uv pip check
-python -m pytest -q
+secpo-train --help
+secpo-train-tinker --help
+secpo-evaluate-utility --help
 ```
 
 In each new shell, run `source .venv/bin/activate` from this checkout.
 The editable install uses your current source files. If a command is
-missing, compare `which python` with `which secpo-train`.
+missing, compare `which python` with `which secpo-train`. The `--help`
+commands check the installed entry points without downloading model
+weights or contacting a provider.
+
+Run `python setup.py` in the repository root to verify and prepare the
+19,157 bundled Qwen3.6 preference pairs. It writes
+`outputs/data/qwen36_offline_preferences.jsonl.gz` and preserves identical
+output on subsequent runs. The scripts, dataset, templates and experiment
+configs live in the checkout. Installing the Python package alone provides
+the library and command-line entry points.
 
 [experiments.txt](experiments.txt) pins PyTorch 2.14.0 and a specific
 vLLM development wheel by URL and SHA-256. This build recognizes the
 Qwen4 MoE architecture. See the [Qwen4 serving recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B).
 The [experiments extra](../pyproject.toml) selects Transformers 5.27.1,
 PEFT 0.22.0, Tinker 0.43.0, DeepSpeed 0.20.3 and the evaluation packages.
-The file pins the main runtime components. Save `uv pip freeze` alongside
-each experiment to record the transitive versions as well.
+The file pins the main runtime components. To get the other packages in the
+versions that we use, add `--exclude-newer 2026-12-22T18:00:00Z` to the install command.
+Save `uv pip freeze` alongside each experiment to record all versions.
 
 **If vLLM fails at startup with `curand.h: No such file or directory`**,
 check whether your toolkit includes the cuRAND development headers.
 We also tested the built-in sampler on an H100 with
 `export VLLM_USE_FLASHINFER_SAMPLER=0` before starting vLLM. Use the
 same sampler throughout comparisons. This switch only affects sampling.
+
+**If Transformers says that it falls back to a slower implementation** for
+Qwen3.6, Qwen3.8 or Qwen4, the results are still correct. For speed, install
+[flash-linear-attention](https://pypi.org/project/flash-linear-attention/) and
+[causal-conv1d](https://pypi.org/project/causal-conv1d/), for all runs that
+you compare or for none.
+
+## Smaller installations
+
+For a smaller environment, choose one row in place of
+`uv pip install -r requirements/experiments.txt`. These options omit vLLM.
+
+| Purpose | Command |
+| --- | --- |
+| Prepare the bundled Qwen3.6 data only | `python setup.py` with Python 3.11 or newer and no extra packages |
+| Write configs only | `uv pip install pyyaml` and `export PYTHONPATH=src` |
+| Demo, local training and merging | `uv pip install -e '.[qwen4,distributed]'` |
+| Training on Tinker, also without a GPU | `uv pip install -e '.[qwen4,tinker]'` |
+
+The `qwen4` extra selects the model libraries for all five profiles.
+On a CPU-only host, use `uv pip install --torch-backend cpu -e '.[qwen4,tinker]'`
+to skip the CUDA packages for Tinker. Use the full environment to serve
+Qwen4 or execute the utility benchmarks.
+
+For a local check of the data and packaging code, add `test` to the
+editable install, then run `python -m pytest -q tests/test_setup_entrypoint.py tests/test_data.py`.
 
 ## What else does each experiment need?
 
@@ -48,13 +86,13 @@ same sampler throughout comparisons. This switch only affects sampling.
 | [Tinker](../src/secpo/tinker/README.md) | A tokenizer for preflight. A live run also needs a supported model and an account. |
 | [SEP](../docs/sep_static/README.md) and [utility](../docs/utility/README.md) | Benchmark inputs. Some protocols use a judge service. |
 | [AgentDojo](../docs/agentdojo/README.md) and [AgentDyn](../docs/agentdyn/README.md) | Two separate source checkouts. Both import as `agentdojo`. Each CLI selects the verified checkout in its own process. Leave both out of site-packages. |
-| [Elastic](../docs/elastic/README.md) | The exact external detector files. The loader verifies their digests. |
 | [DTaP](../docs/dtap/README.md) | Verify and install the external SDK into this environment. DTaP also provisions its own isolated task services, browsers, containers and per-project dependencies. |
 | [PI-Smith](../docs/pismith/README.md) | Use this environment for vLLM and SEP evaluation. The external trainer and its AgentDojo client need the older stack below. |
 
-The [research checkout](../docs/RELEASE_SCOPE.md#research-source-and-public-export)
-also contains `gcg_agentdojo/README.md`. Use the shared interpreter and
-the clean AgentDojo checkout for that module.
+[White-box GCG](../gcg_agentdojo/README.md) uses the shared environment.
+The [30 ported defenses](../agentdojo_defenses/README.md) use a separate
+environment for the control and 28 adapters. CaMeL and PFI each need
+their own environment with older packages.
 
 ## The one additional trainer environment
 
@@ -77,10 +115,6 @@ the links for `eval` and `target` need to be updated.
 
 ## Other machines and paper reproduction
 
-- For config generation alone, install PyYAML and set `PYTHONPATH=src`.
-- For preflight or local development without the NVIDIA serving wheel,
-  use `uv pip install -e '.[qwen4,tinker,test]'` with a compatible PyTorch
-  build. Hardware-specific training and serving still depend on your device.
 - To reproduce the original package versions, use a clean environment
   with `python -m pip install -r requirements.txt` followed by
   `python -m pip install -e .`. That Transformers version predates Qwen4.

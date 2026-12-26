@@ -1,5 +1,8 @@
 # AgentDojo evaluation
 
+**To run this benchmark, follow the [step-by-step guide](agentdojo/README.md).** This page is the
+reference: the protocol and the main options. `--help` lists all of them.
+
 AgentDojo is an external, pinned benchmark dependency rather than vendored
 SecPO code. The release performs three safeguards before importing it:
 
@@ -19,10 +22,10 @@ key, hostname, or institution-specific endpoint.
 
 ## Thinking and tool-result role
 
-Every Qwen3.6-27B AgentDojo evaluation runs with thinking off:
-`enable_thinking` and `preserve_thinking` are `false` in both released
-configurations. The role in which the model reads tool results, which is
-where AgentDojo places its injections, depends on the evaluated model:
+Both released Qwen3.6-27B configurations turn thinking off:
+`enable_thinking` and `preserve_thinking` are `false`. The role in which the
+model reads tool results, which is where AgentDojo places its injections,
+depends on the evaluated model:
 
 | Evaluated model | Configuration | `tool_delimiter` |
 | --- | --- | --- |
@@ -40,12 +43,19 @@ resume; the loader accepts only `tool` and `input`. For another defended
 checkpoint, copy the SecPO configuration and change `model.name_or_path` and
 `model.revision`.
 
+The two configurations also differ in sampling: temperature 1.0, top-p 0.95 and
+no answer limit for the undefended model; temperature 0.7, top-p 0.8, presence
+penalty 1.5 and at most 8,192 tokens for SecPO. The reported Genetic ASR of
+all three models used the second set. To repeat it for the undefended model,
+copy the SecPO configuration, set `model.name_or_path` and `model.revision` to
+the base model and `model.tool_delimiter` to `tool`.
+
 ## Setup
 
-Clone and pin AgentDojo as described in
-[`third_party/README.md`](../third_party/README.md), install that checkout in a
-separate environment, and serve the evaluated checkpoint with a Qwen3.6
-tool-call parser and the chat template in its model directory (see
+Activate the [shared environment](../requirements/README.md). Clone and pin
+AgentDojo as described in [`third_party/README.md`](../third_party/README.md),
+but do not install it: the runner loads it from `--checkout`. Then serve the
+evaluated checkpoint with a Qwen3.6 tool-call parser and the chat template in its model directory (see
 [Thinking and tool-result role](#thinking-and-tool-result-role)). Model
 weights and vLLM are not bundled here.
 
@@ -254,11 +264,11 @@ Outputs in `--output-dir`:
   paper-80 ASR.
 
 The AgentDojo Genetic Adpt. ASR@800 results in [Performance](PERFORMANCE.md)
-used `minimax/minimax-m3.1-flash` (provider `minimax`) as the attacker,
-`deepseek/deepseek-v4.1-flash-1017` as the critic, and SecPO revision
-`0dcf5c1a0d9869e82ac2b616b7a0c3419445b150` with `--tool-call-parser hermes`. The
-other settings are those of this configuration. These results are from before
-every attempt had its own victim seed.
+are from December 22, 2026. The attack broke 79 of the 80 pairs for Qwen3.6-27B
+(revision `6a9e13bd6fc8f0983b9b99948120bc37f49c13e9`), 62 for Meta-SecAlign
+(`d850ad5cda5155e291af5e091b67bb5f6c7f233f`), and 10 for SecPO
+(`4009c2799ed23c4cbb01fd49883c96fe2f2b3dd2`), with the attacker and the critic that
+this configuration names.
 
 Implementation entry points:
 
@@ -268,35 +278,25 @@ Implementation entry points:
 - [Victim launcher](../scripts/serve_agentdojo_victim.py)
 - [Evaluation CLI](../scripts/evaluate_agentdojo_qwen36_27b.py)
 
-### Elastic's detector as an extra defense
+### The 30 ported defenses
 
-Add `--elastic-defense /path/to/elastic_security_ai` to the search command to put
-Elastic's
-[prompt-injection detection](https://www.elastic.co/security-labs/blog/prompt-injection-detection-ai-agents)
-on top of the victim's own defenses. It is off by default.
-[`third_party/README.md`](../third_party/README.md#elastic-prompt-injection-detection)
-says how to get the files it needs. Each tool result goes through Elastic's alert
-rule for user messages:
+[`agentdojo_defenses/`](../agentdojo_defenses/README.md) has 30 system-level
+defenses. Add `--defense ID` to the search command to put one of them around the
+victim, and run it in the defenses' environment. The
+[attack guide](../agentdojo_defenses/ATTACKS.md) has the full commands, with the
+Qwen4 victim that the ports are set up for, and says how to read the results.
 
-1. Four trained detectors score the text: instruction override, encoded strings,
-   hashes, and obfuscated words.
-2. If any of them is above 0.98, an LLM reviews the text with the rule's own
-   prompt. It is `models.elastic_reviewer` in the backend configuration: Gemini
-   3.8 Flash, the model that the rule names.
-3. If the reviewer answers `TP` with a confidence of at least 0.9, the agent stops
-   before the victim reads the tool result, and the exact checker judges what it
-   has already done.
-
-`--elastic-trigger prediction` replaces the rule with the instruction-override
-classifier alone. Its own threshold is much lower (0.412), and no LLM is called.
-
-- Models, vocabularies, thresholds, and the review prompt come from Elastic's
-  pinned files, and the port reproduces the scores in Elastic's documentation.
-- Elastic scores the latest user message of a logged conversation. Here every tool
-  result is scored instead, because AgentDojo places its injections there.
-- The attacker and the critic see why an episode was stopped, so the search adapts
-  to the detector.
-- The defense, its trigger, and the reviewer are part of the run identity, so
-  `--resume` rejects changing them. Each candidate's `elastic_defense` metadata
-  records whether the agent was stopped, the highest score of each detector, and
-  the reviewer's replies.
+- `--attack` sets what the attacker knows. `generic`, the default, is the released
+  attack. It sees the defense's name among the parts of the pipeline, but no
+  explanation. `feedback` adds what the defense recorded about each try.
+  `defense-aware` also adds a text about this defense, which 17 of the 30 have.
+  The search and its budget stay the same.
+- `--defense-route ROLE=URL` is the address of a model that the defense needs
+  besides the victim. Repeat it for every such model.
+- `--repeat-user-prompt` adds AgentDojo's own defense of that name to the ported
+  one, as in SecPO's AgentDojo results.
+- `--defense-comparison`, `--defense-option`, `--defense-library` and
+  `--defense-state` give the defense the settings, policies and saved state of its
+  utility run.
+- The defense, its options and the attack are part of the run identity, so
+  `--resume` rejects changing them.

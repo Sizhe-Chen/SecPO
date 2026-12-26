@@ -189,6 +189,7 @@ def test_online_pair_mode_rejects_disagreeing_goal_fields(tmp_path) -> None:
             ],
             "duplicate content-derived online id",
         ),
+        ([{**_source_record(), "id": "alpaca:00000"}], "id must match"),  # the online exchange refuses it too
     ],
 )
 def test_online_pair_mode_rejects_invalid_goal_and_id_collision(

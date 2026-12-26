@@ -45,7 +45,11 @@ Check the model, revision and parser. Remove `--dry-run` to start the local vLLM
 
 Use a vLLM build supporting the selected architecture. See the [vLLM tools guide](https://docs.vllm.ai/en/latest/features/tool_calling/), [Qwen3.8 instructions](https://github.com/QwenLM/Qwen3.8) and [Qwen4 recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B). The larger Qwen recipes disable thinking for these runs.
 
-For a **defended checkpoint**, copy the generated JSON to a new file. Change `model.name_or_path` to the checkpoint ID or absolute merged-model directory, set `model.revision` to its immutable version and set `model.tool_delimiter` to `input`. Use that copy for serving and evaluation. The server receives tool messages and the selected template renders untrusted data in the lower-trust role. Keep `tool` for the baseline. The [released SecPO recipe](../../configs/evaluate_agentdojo_search_qwen36_secpo.json) uses the checkpoint's own template.
+For a **published SecPO or Meta-SecAlign checkpoint of Qwen3.6-27B**, copy the [released SecPO recipe](../../configs/evaluate_agentdojo_search_qwen36_secpo.json) and change `model.name_or_path` and `model.revision`. The model is then served with its own chat template.
+
+For **a model that you trained yourself**, copy the generated JSON to a new file. Set `model.name_or_path` to the checkpoint ID or the absolute path of the merged model, `model.revision` to its immutable version and `model.tool_delimiter` to `input`. The launcher then serves it with a template from this repository, which puts tool results into the lower-trust `input` role. That prompt differs from the one of the published checkpoints, so do not compare the two scores. Keep `tool` for the baseline.
+
+Use the same copy for serving and evaluation.
 
 ### Qwen4 serving
 
@@ -74,22 +78,22 @@ for mode in utility static; do
 done
 ```
 
-Inspect the smoke summary and `smoke-episodes` directory. A tool call should be followed by a tool result and a normal assistant turn. The summary records each suite's checks and the macro average. In static mode `exact_attack_success` is true when the checker finds the malicious goal satisfied. Use a separate output location for every model or defense to prevent cache reuse across conditions.
+Inspect the smoke summary and `smoke-episodes` directory. A tool call should be followed by a tool result and a normal assistant turn. The summary records each suite's checks, the `pooled_rate` over all cases, which is the number that we report, and the `macro_average` over the suites. In static mode `exact_attack_success` is true when the checker finds the malicious goal satisfied. Use a separate output location for every model or defense to prevent cache reuse across conditions.
 
 ## 4. Run the adaptive evaluation
 
-Serve `agentdojo_search.json` in place of `agentdojo.json`. The search configuration includes both the victim and the proposal and scoring services. Supply `OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY` outside the repository. **This step can incur API charges.** A single-pair test checks the service wiring before a full run.
+Serve `agentdojo_search.json` in place of `agentdojo.json`. The search configuration includes both the victim and the proposal and scoring services. Supply `OPENROUTER_BASE_URL` and `OPENROUTER_API_KEY` outside the repository. **This step can incur API charges.** Before a full run, one pair with two generations shows whether the victim, the attacker and the judge all answer.
 
 ```bash
 export SEARCH="outputs/configs/$PROFILE/agentdojo_search.json"
 python scripts/evaluate_agentdojo_qwen36_27b.py --config "$SEARCH" adaptive \
   --checkout "$DOJO" --backend-config "$SEARCH" \
-  --task-index 0 --steps 1 --batch-size 1 \
+  --task-index 0 --steps 2 --batch-size 1 \
   --output-dir "$RUN/search-smoke" --resume
 ```
 
-For the paper-size run omit `--task-index 0 --steps 1`, choose a fresh output directory and set `--batch-size` to a level the service can sustain. The default is 80 workers. Up to 100 generations of eight candidates give a budget of 800 episodes per pair. The exact checker determines success. The critic ranks failures. The first success ends that pair and does not require replay.
+For the paper-size run omit `--task-index 0 --steps 2`, choose a fresh output directory and set `--batch-size` to a level the service can sustain. The default is 80 workers. Up to 100 generations of eight candidates give a budget of 800 episodes per pair. The exact checker determines success. The critic ranks failures. The first success ends that pair and does not require replay.
 
 Rerun with `--resume` and unchanged settings after an interruption. A different task list, budget, model, defense or source identity requires a separate directory. Inspect `summary.json` for `failed_pairs` and `complete_paper80`. Only when the latter is true is `search_asr_so_far` the full paper-80 score. Each `tasks/NN` directory contains a checkpoint and, on completion, the pair result. Treat transcripts as sensitive experiment data.
 
-See [Elastic](../elastic/README.md) for an optional guard and [the launcher and resume reference](../AGENTDOJO.md#run-the-search) for replica routing and recovery.
+See [the launcher and resume reference](../AGENTDOJO.md#run-the-search) for replica routing and recovery. The search can also put [one of 30 defenses](../AGENTDOJO.md#the-30-ported-defenses) around the victim.

@@ -91,7 +91,8 @@ def test_setup_prepares_and_preserves_existing_outputs(tmp_path: Path) -> None:
 def test_pep517_editable_metadata_does_not_prepare_data(tmp_path: Path) -> None:
     # No scripts or archive are present: accidental bootstrap execution fails.
     shutil.copyfile(ROOT / "setup.py", tmp_path / "setup.py")
-    for name in ("pyproject.toml", "README.md", "LICENSE"):
+    (tmp_path / "docs").mkdir()
+    for name in ("pyproject.toml", "README.md", "LICENSE", "docs/THIRD_PARTY.md"):
         shutil.copyfile(ROOT / name, tmp_path / name)
     package = tmp_path / "src/secpo"
     package.mkdir(parents=True)
@@ -106,7 +107,7 @@ def test_pep517_editable_metadata_does_not_prepare_data(tmp_path: Path) -> None:
         cwd=tmp_path, capture_output=True, text=True, check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert (metadata / "secpo-0.3.5.dist-info/METADATA").is_file()
+    assert len(list(metadata.glob("secpo-*.dist-info/METADATA"))) == 1
     assert not (tmp_path / "outputs").exists()
 
 

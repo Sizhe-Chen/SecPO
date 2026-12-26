@@ -1,0 +1,10 @@
+/official/
+/agentdojo/
+/models/
+/results/
+/envs/
+/.venv*/
+/defenses/datafilter/tool_result_to_str.py
+/defenses/secureclaw/final_output.py
+__pycache__/
+.pytest_cache/

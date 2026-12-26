@@ -4,6 +4,9 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+
+import pytest
 
 
 RELEASE_ROOT = Path(__file__).parents[1]
@@ -87,6 +90,22 @@ def test_committed_manifest_has_complete_decision_inventory() -> None:
     assert "agentdyn" in by_id
     assert "dtap_qwen_agent" in by_id
     assert by_id["dtap_qwen_agent"]["classification"] == "external"
+
+
+def test_the_manifest_lists_exactly_the_tracked_files() -> None:
+    result = subprocess.run(["git", "ls-files"], cwd=RELEASE_ROOT, capture_output=True, text=True)
+    if result.returncode:
+        pytest.skip("not a git checkout")
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert sorted(result.stdout.splitlines()) == sorted(manifest["profiles"]["public_release"]["allow_globs"])
+
+
+@pytest.mark.parametrize("path", ["data/someone/run", "mnt/disk/run", "root/run", "home/someone/run"])
+def test_paths_of_one_machine_are_found(path) -> None:
+    rule = dict(validator._content_rules())["machine-local absolute path"]
+    assert rule.search(f'folder = "{chr(47)}{path}"')
+    assert rule.search("C:" + chr(92) + "Users" + chr(92) + "someone")
+    assert not rule.search("see outputs/data/pairs.jsonl and ../data/README.md")
 
 
 def test_manifest_does_not_require_unused_classifications() -> None:

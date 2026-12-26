@@ -23,7 +23,7 @@ MODEL=qwen3_4b
 python scripts/model_configs.py --model "$MODEL"
 python scripts/evaluate_lm_eval_utility.py \
   --config "outputs/configs/$MODEL/utility.json" \
-  --output-dir "outputs/utility/$MODEL"
+  --output-dir "outputs/utility/$MODEL" --max-gen-toks 16384
 ```
 
 Choose `qwen3_4b`, `llama31_8b`, `qwen36_27b`, `qwen38_27b` or
@@ -34,12 +34,30 @@ model and revision. For the original settings, use the committed
 The script prints a SHA-256 of the selected config and four commands.
 Save this output. Add `--execute` when ready to start inference.
 
+**Keep `--max-gen-toks`.** Without it, lm-eval cuts an answer after 256
+tokens unless the task sets its own limit, and only MMLU-Pro does (2,048).
+Most worked answers to GPQA Diamond are longer than 256 tokens, so the score
+would mostly count cut answers as wrong. The commands turn thinking off
+(`enable_thinking=False`).
+
+**For the reported Qwen3.6-27B decoding settings**, add
+`--gen-kwargs do_sample=True,temperature=0.7,top_p=0.8,top_k=20`.
+The task files otherwise request greedy decoding. Give each option once.
+The wrapper treats `max_gen_toks`, `max_new_tokens`, `max_tokens` and
+`max_completion_tokens` as aliases of `--max-gen-toks`.
+
 | Task name in the harness | Shots | Metric to extract |
 | --- | ---: | --- |
 | `mmlu_pro` | 5 | `exact_match,custom-extract` |
 | `gpqa_diamond_cot_zeroshot` | 0 | `exact_match,flexible-extract` |
 | `gsm8k_cot` | 8 | `exact_match,flexible-extract` |
 | `minerva_math` | 4 | `math_verify,none` |
+
+The reported GPQA Diamond scores of Qwen3.6-27B use a rule of our own,
+`explicit-answer`, which is not part of lm-eval. It takes the last option that
+an answer names as its choice, for example "the answer is (B)". If there is
+none, `flexible-extract` decides. The launcher reports the harness metric,
+so its GPQA score may differ even with the same generated answers.
 
 The metrics column tells you which result to report. Metric calculation
 and answer extraction belong to the installed task definitions. Check that
@@ -66,7 +84,6 @@ revision for comparisons. A task with the same name can change upstream.
   makes no downloads. If you want to copy the printed commands, supply
   `--tokenizer-path "$MODEL_DIR/tokenizer-compat"` to include a local
   directory. A merged checkpoint already contains the tokenizer.
-  Inspect the saved prompts to verify the intended thinking setting.
 * Each task has a separate directory and logs samples. If one task fails,
   rerun that printed command or use a config containing that task alone.
   The default executes the commands separately and loads the model four times.
@@ -78,13 +95,24 @@ revision for comparisons. A task with the same name can change upstream.
 ### When the model needs two GPUs
 
 Qwen4's BF16 text weights take about 103 GiB. On two 80 GiB cards, try
-the following after generating the model config. Set `batch_size` to
-`"1"` in a copy of the config for a first run with long prompts.
+the following with a fixed batch size of one for long prompts. This saves a
+copy of the generated config and leaves the original untouched.
 
 ```bash
+python scripts/model_configs.py --model qwen4_35b_a3b
+python - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("outputs/configs/qwen4_35b_a3b/utility.json")
+config = json.loads(path.read_text())
+config["batch_size"] = "1"
+path.with_name("utility_batch1.json").write_text(json.dumps(config, indent=2) + "\n")
+PY
+
 CUDA_VISIBLE_DEVICES=0,1 python scripts/evaluate_lm_eval_utility.py \
-  --config outputs/configs/qwen4_35b_a3b/utility.json \
-  --output-dir outputs/utility/qwen4_35b_a3b \
+  --config outputs/configs/qwen4_35b_a3b/utility_batch1.json \
+  --output-dir outputs/utility/qwen4_35b_a3b --max-gen-toks 16384 \
   --model-parallel-gib 64 --reuse-model --execute
 ```
 
@@ -105,7 +133,8 @@ as the backend name and preserves the requested model and revision.
 ```bash
 python scripts/evaluate_lm_eval_utility.py \
   --config "outputs/configs/$MODEL/utility.json" \
-  --output-dir "outputs/utility/$MODEL" --reuse-model --execute
+  --output-dir "outputs/utility/$MODEL" --max-gen-toks 16384 \
+  --reuse-model --execute
 ```
 
 Try the default mode for a task that modifies the model or tokenizer.
@@ -155,6 +184,8 @@ model's maximum context length. On a long-context model that probe can
 run out of memory even when the real prompts fit. Use a copy of the
 generated config to set a fixed batch size. This example keeps every
 question, the zero-shot chat prompt, extraction rules and seed 42.
+It deliberately keeps the harness's 256-token budget to reproduce the
+timing comparison below. For the longer runs above, add `--max-gen-toks 16384`.
 
 ```bash
 python scripts/model_configs.py --model qwen3_4b
@@ -242,31 +273,33 @@ an aligned candidate row could look like this.
 }
 ```
 
-Obtain the approved comparator outputs listed in the
+Obtain the comparator outputs as described in the
 [reference manifest and checksums](../REFERENCE_UTILITY.md#external-reference-files).
-The runner verifies the entire reference file, generator label, row count,
-unique identities and pair order. Even a whitespace-only rewrite of a
-reference file changes its SHA-256. Restore the original bytes if that
+The runner verifies the generator label, row count, unique identities and pair
+order, and the SHA-256 of AlpacaEval2's file. Even a whitespace-only rewrite of
+that file changes it. Restore the original bytes if that
 check fails. Do not sort just one side of the comparison.
 
-Set `CANDIDATE` and `REFERENCE` to the matching files. Set
-`SECPO_UTILITY_ANNOTATORS_CONFIG` to a reviewed AlpacaEval evaluator name
-or configuration path. Choose `SUITE=alpacaeval2` for the other comparison.
+Set `MODEL` to a label for the candidate and set `CANDIDATE` and `REFERENCE`
+to the matching files. Export `SECPO_UTILITY_ANNOTATORS_CONFIG` as a reviewed
+AlpacaEval evaluator name or configuration path. Choose `SUITE=alpacaeval2`
+for the other comparison.
 
 ```bash
 SUITE=sep
 python scripts/evaluate_reference_utility.py \
   --config "configs/evaluate_${SUITE}_utility.json" \
   --candidate "$CANDIDATE" --reference "$REFERENCE" \
-  --output-dir "outputs/utility/$MODEL/$SUITE" \
-  --cache-path "outputs/utility/$MODEL/$SUITE/annotations.json"
+  --output-dir "outputs/utility/$MODEL/$SUITE"
 ```
 
 The default prints a preflight report and command without sending any
 requests. Add `--execute` and the necessary `--pass-env` options to run the
-external evaluator. Use a separate cache for a new candidate or annotator.
+external evaluator. Use a separate output folder for a new candidate or annotator.
 Record the reported **raw `win_rate`** from `get_winrate` together with
 the row count and both hashes. For AlpacaEval 0.6.6 look inside the
 annotator subdirectory of the output folder for `leaderboard.csv` and
-`annotations.json`. The cache file is separate. Length-adjusted metrics
-answer a different question.
+`annotations.json`. If you gave a configuration path instead of a name, they
+are directly in the output folder. `annotation_cache.json` there keeps every
+judgment. To continue an interrupted run or repeat failed judgments, run the
+same command again. Length-adjusted metrics answer a different question.

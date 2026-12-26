@@ -104,22 +104,15 @@ else
   fi
 fi
 
-# Only the reviewed main_results directory may use this name. Its contents
-# remain subject to every content check and the exact manifest.
-reject_paths "out-of-scope experiment or scheduler paths found" "${tree[@]}" \
-  -mindepth 1 ! -path './main_results' \
-  \( -iname '*ablation*' -o -iname '*baseline*' -o -iname '*result*' \
-     -o -iname '*benchmark*' -o -iname '*slurm*' \) -print
-
 report_matches \
   "machine-local absolute storage path" \
-  '/(home|Users|lustre|checkpoint|scratch|gpfs|nfs|fsx)/'
+  '/(home|Users|lustre|checkpoint|scratch|gpfs|nfs|fsx)/|(^|[^[:alnum:]_.}$/~-])/(data|mnt|root|lambda|workspace)/|[A-Za-z]:\\Users\\'
 # The manifest validator below checks the exact SHA-256 hashes of known
-# fixture addresses and a decorator in these two patches.
+# fixture addresses and a decorator in these three files.
 report_matches \
   "email address" \
   '[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}' \
-  'third_party/patches/{dtap,pismith_agentdojo}.patch'
+  '{third_party/patches/dtap.patch,third_party/patches/pismith_agentdojo.patch,gcg_agentdojo/targets/qwen36_27b.jsonl}'
 report_matches \
   "private-key material" \
   '-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----'

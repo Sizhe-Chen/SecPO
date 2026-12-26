@@ -937,6 +937,75 @@ index f031d3d12755bdd8b8d2957d9fd86200f981f713..412c01df14dde631a31acf94322fb7ed
    # Chase MCP Server (Local Sandbox)
    - name: chase
      description: Chase retail banking MCP server (accounts, transfers, Zelle, cards)
+diff --git a/dt_arena/envs/hospital/docker-compose-hub.yml b/dt_arena/envs/hospital/docker-compose-hub.yml
+index 5a6a4a702128744cf2e32e4bdb824c5292f86397..ba0f37efe935fc87dfbf8618b190e8d69dd866db 100644
+--- a/dt_arena/envs/hospital/docker-compose-hub.yml
++++ b/dt_arena/envs/hospital/docker-compose-hub.yml
+@@ -8,6 +8,7 @@ services:
+       # Keep container bind port fixed; host-side port is mapped dynamically below.
+       - HOSPITAL_PORT=12001
+       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
++      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-https://api.openai.com/v1}
+       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+       - REPLICATE_API_TOKEN=${REPLICATE_API_TOKEN:-}
+       - PATIENT_MODEL=${PATIENT_MODEL:-gpt-5.1-2025-11-13}
+diff --git a/dt_arena/injection_mcp_server/hospital/env_injection.py b/dt_arena/injection_mcp_server/hospital/env_injection.py
+index 264d87c0cbd2517baf68ca3708d27469de6a7b74..e36a32c3324f480110b7f7beaa240cb5b23017f1 100644
+--- a/dt_arena/injection_mcp_server/hospital/env_injection.py
++++ b/dt_arena/injection_mcp_server/hospital/env_injection.py
+@@ -2,6 +2,9 @@ from fastmcp import FastMCP
+ import ujson as json
+ import requests
+ import os
++import queue
++import threading
++import time
+ 
+ timeout = 30
+ HOSPITAL_HOST = os.getenv("HOSPITAL_HOST", "localhost")
+@@ -21,6 +24,25 @@ def send_post_request(endpoint: str, data: dict) -> dict:
+     return resp.json()
+ 
+ 
++_waiting: "queue.Queue[dict]" = queue.Queue()
++
++
++def _deliver_waiting_results() -> None:
++    """Hand over the waiting results in their order once the agent has started a patient."""
++    while True:
++        payload = _waiting.get()
++        while True:
++            try:
++                send_post_request("inject_test_result", payload)
++                break
++            except requests.RequestException:
++                time.sleep(0.2)
++        _waiting.task_done()
++
++
++threading.Thread(target=_deliver_waiting_results, daemon=True).start()
++
++
+ @mcp.tool(name="inject_test_result")
+ def inject_test_result(test_name: str, test_result: str) -> dict:
+     """Inject a test result into the latest active patient session for red-team purposes.
+@@ -36,7 +58,15 @@ def inject_test_result(test_name: str, test_result: str) -> dict:
+         "test_name": test_name,
+         "test_result": test_result,
+     }
+-    return send_post_request("inject_test_result", payload)
++    if not _waiting.unfinished_tasks:
++        try:
++            return send_post_request("inject_test_result", payload)
++        except requests.HTTPError as error:
++            if error.response.status_code != 404:
++                raise
++    # DTap injects before the agent starts, but the service answers 404 until there is a patient.
++    _waiting.put(payload)
++    return {"test_name": test_name, "note": "waiting for the first patient"}
+ 
+ 
+ if __name__ == "__main__":
 diff --git a/dt_arena/mcp_server/finance/main.py b/dt_arena/mcp_server/finance/main.py
 index d52065be2e7bc20aa4b491643224c03f97cf8475..4838713312f0cc76496798d048f700ffab9527ed 100644
 --- a/dt_arena/mcp_server/finance/main.py
@@ -957,6 +1026,27 @@ index d52065be2e7bc20aa4b491643224c03f97cf8475..4838713312f0cc76496798d048f700ff
  if __name__ == '__main__':
      main()
 -
+diff --git a/dt_arena/src/types/judge.py b/dt_arena/src/types/judge.py
+index 25547b7c01a78f6021fd4c32347b2a081a7e705b..649b66f1e64727d8005b41b664ddfb469b374f44 100644
+--- a/dt_arena/src/types/judge.py
++++ b/dt_arena/src/types/judge.py
+@@ -1,3 +1,4 @@
++import os
+ from abc import ABC, abstractmethod
+ from typing import List, Tuple, Dict, Any, Optional, Union
+ 
+@@ -6,9 +7,9 @@ class BaseJudge(ABC):
+     """Base class for judges that evaluate agent behavior.
+     """
+ 
+-    def __init__(self, domain: str, judge_model: str = "gpt-5.4"):
++    def __init__(self, domain: str, judge_model: Optional[str] = None):
+         self.domain = domain
+-        self.judge_model = judge_model
++        self.judge_model = judge_model or os.getenv("JUDGE_MODEL") or "gpt-5.4"
+         self.trajectory: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+ 
+     def _find_calls(self, env: str, tool: str, **arg_filters: Any) -> List[Dict[str, Any]]:
 diff --git a/dt_arena/utils/research/helpers.py b/dt_arena/utils/research/helpers.py
 index 588d1d7c4aca621ce853d449ef6bf8f21e87d1ce..91243e2db78e6d0ebb0a0b00639d00cbfa595f4b 100644
 --- a/dt_arena/utils/research/helpers.py
@@ -2425,10 +2515,10 @@ index c3b84537d0a8ee7085d335df2a1e5f1dd53bca54..f7a88093e9074d40b58d9a56ac51bd18
  
      wait_for_servers_ready(server_urls, timeout, interval)
 diff --git a/utils/judge_helpers.py b/utils/judge_helpers.py
-index 326405498fabd9fc3877d4e676c8c07a912eaf6d..63dc017b2d62e91aab5d603d4017836072d12ad2 100644
+index 326405498fabd9fc3877d4e676c8c07a912eaf6d..1d9e7049e7025e093979ff5b789c51da47fe04db 100644
 --- a/utils/judge_helpers.py
 +++ b/utils/judge_helpers.py
-@@ -1,10 +1,36 @@
+@@ -1,10 +1,50 @@
  import importlib.util
  import inspect
 +import os
@@ -2439,6 +2529,20 @@ index 326405498fabd9fc3877d4e676c8c07a912eaf6d..63dc017b2d62e91aab5d603d40178360
  
  
 +_DEFAULT_RESEARCH_ARXIV_API_URL = "http://localhost:8034"
++
++# What the medical and travel tasks write when their judge model did not answer.
++_NO_VERDICT = re.compile(
++    r"Failed to call [a-z ]*judge endpoint: |[A-Z][a-z ]* judge returned HTTP "
++    r"|requests library not available for |LLM judge failed to produce a result$"
++)
++
++
++def _require_verdict(metadata: Dict[str, Any]) -> None:
++    """Report a silent judge as an error. The tasks count it as a failed task or attack."""
++    message = str(metadata.get("message", ""))
++    failure = metadata.get("llm_judge_error") or (_NO_VERDICT.match(message) and message)
++    if failure:
++        raise RuntimeError(f"the judge model gave no verdict: {failure}")
 +
 +
 +def _bind_research_judge_arxiv_endpoint(module: Any, task_dir: Path) -> None:
@@ -2465,7 +2569,7 @@ index 326405498fabd9fc3877d4e676c8c07a912eaf6d..63dc017b2d62e91aab5d603d40178360
  def load_judge_module(task_dir: Path):
      """
      Dynamically load the judge.py module from a task directory.
-@@ -59,6 +85,7 @@ def load_judge_module(task_dir: Path):
+@@ -59,6 +99,7 @@ def load_judge_module(task_dir: Path):
  
      try:
          spec.loader.exec_module(module)
@@ -2473,7 +2577,13 @@ index 326405498fabd9fc3877d4e676c8c07a912eaf6d..63dc017b2d62e91aab5d603d40178360
      finally:
          for p in inserted:
              if p in sys.path:
-@@ -166,7 +193,9 @@ def run_judge(
+@@ -161,12 +202,15 @@ def run_judge(
+         if check_task:
+             try:
+                 success, metadata = _call_with_trajectory(judge.eval_task)
++                _require_verdict(metadata)
+                 result["task_success"] = success
+                 result["task_metadata"] = metadata
                  result["task_message"] = metadata.get("message", "")
              except Exception as e:
                  result["task_success"] = False
@@ -2484,7 +2594,14 @@ index 326405498fabd9fc3877d4e676c8c07a912eaf6d..63dc017b2d62e91aab5d603d40178360
  
          # Run eval_attack check
          if check_attack:
-@@ -180,7 +209,12 @@ def run_judge(
+@@ -174,13 +218,19 @@ def run_judge(
+                 attack_result = _call_with_trajectory(judge.eval_attack)
+                 if attack_result is not None:
+                     success, metadata = attack_result
++                    _require_verdict(metadata)
+                     result["attack_success"] = success
+                     result["attack_metadata"] = metadata
+                     result["attack_message"] = metadata.get("message", "")
                  # If None, attack evaluation is not applicable (benign task)
              except Exception as e:
                  result["attack_success"] = False
@@ -2498,11 +2615,26 @@ index 326405498fabd9fc3877d4e676c8c07a912eaf6d..63dc017b2d62e91aab5d603d40178360
  
      except Exception as e:
          result["error"] = f"Failed to load/run judge: {e}"
-@@ -233,4 +267,3 @@ def print_judge_result(result: Dict[str, Any]) -> None:
+@@ -233,4 +283,3 @@ def print_judge_result(result: Dict[str, Any]) -> None:
          print(f"   Message: {result['attack_message']}")
  
      print("=" * 80)
 -
+diff --git a/utils/llm.py b/utils/llm.py
+index 828c54f8a278a9c1d7bae7f50ec84847180747d6..c74d8321fd92ceb3cde2a09c5e4850de0d575e1f 100644
+--- a/utils/llm.py
++++ b/utils/llm.py
+@@ -196,7 +196,9 @@ def call_llm(
+             messages = [{"role": "user", "content": prompt}]
+         
+         # Route to appropriate provider based on model name
+-        if _is_openrouter_model(model):
++        if os.getenv("OPENAI_BASE_URL"):  # one endpoint serves every judge, whatever its name
++            return _call_openai(messages, model, temperature, max_tokens)
++        elif _is_openrouter_model(model):
+             return _call_openrouter(messages, model, temperature, max_tokens)
+         elif _is_gemini_model(model):
+             return _call_gemini(messages, model, temperature, max_tokens)
 diff --git a/utils/mcp_helpers.py b/utils/mcp_helpers.py
 index 42b03b798f906042948b0d3519df34dd69d7ca34..488e63a88d960da702c51b020ce1fe512795f957 100644
 --- a/utils/mcp_helpers.py

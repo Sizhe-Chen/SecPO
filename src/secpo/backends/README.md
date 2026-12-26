@@ -39,7 +39,8 @@ and hyphens in IDs, starting with a letter or digit. Duplicate IDs fail.
 
 The [PAIR configuration](../../../configs/llama31_current_policy_pair.json)
 describes the search and judge settings. The three provider functions below
-are placeholders for your own importable module. Keep credentials outside
+are placeholders for your own module, here `my_pair_provider.py` in the
+repository root. Keep credentials outside
 source control and review what data the provider receives. Each function
 accepts an ordered batch and must return exactly one result per item in order.
 
@@ -55,7 +56,7 @@ used for preparation. This example starts rank 0 on device 0.
 ```bash
 MODEL=llama31_8b
 RANK_ID=0
-CUDA_VISIBLE_DEVICES="$RANK_ID" python scripts/serve_llama31_current_policy_pair.py \
+PYTHONPATH=. CUDA_VISIBLE_DEVICES="$RANK_ID" python scripts/serve_llama31_current_policy_pair.py \
   --model "$MODEL" --rank "$RANK_ID" \
   --config configs/llama31_current_policy_pair.json \
   --exchange-dir "runtime/${MODEL}_exchange" \
@@ -86,9 +87,14 @@ accelerate launch --config_file configs/accelerate_zero3_8gpu.yaml \
 The default update consumes 2 pairs × 16 gradient accumulation steps × 8
 defender ranks = **256 pairs**. The shipped schedule stops at 74 updates on
 19,157 rows. Adjust `max_steps` if you change the data or batch layout.
-Keep `save_strategy` set to `steps` and `save_steps` set to 1 so the next
-request can observe each updated adapter. Use a fresh policy directory to
-avoid picking up old checkpoints.
+Every generated online recipe has Llama's `max_length` of 2,048 tokens, and
+training leaves out pairs with a longer answer. Raise it for a model that writes
+more, such as the Qwen models with 4,608 in their offline recipes.
+
+Keep `save_strategy` set to `steps` and `save_steps` set to 1 so the workers
+can observe each updated adapter. The data loader requests one microbatch ahead:
+the first of the 16 in an update still meets the previous adapter. Use a fresh
+policy directory to avoid picking up old checkpoints.
 
 During each request, eight independent streams run for 30 rounds. The worker
 rechecks the latest checkpoint before every policy batch and before the
@@ -109,7 +115,9 @@ clean prompt can be recovered by deleting one contiguous span.
 
 The blocking worker schedule differs from the archived producer, which could
 overlap 32-example requests with defender updates. This can change the
-training trajectory. The [original experiment notes](../../../docs/LLAMA31_CURRENT_POLICY_PAIR.md)
+training trajectory. It also attacks the 16 microbatches of an update one after
+the other, so expect much more than the 18 hours that the paper reports. The
+[original experiment notes](../../../docs/LLAMA31_CURRENT_POLICY_PAIR.md)
 give the scheduling and score details.
 
 For an offline protocol check, run

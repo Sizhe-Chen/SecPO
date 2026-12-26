@@ -45,10 +45,10 @@ def render_generation(tokenizer, messages, template):
 class SecPOInputRoleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        config = json.loads((HERE.parent / 'config.json').read_text())
+        config = json.loads(Path(os.environ.get("GCG_CONFIG", HERE.parent / 'config.json')).read_text())
         path = Path(os.environ.get('AGENTDOJO_SECPO_TEMPLATE', config['defended_template']))
         if not path.exists():
-            raise RuntimeError('Pinned SecPO template missing; set AGENTDOJO_SECPO_TEMPLATE for a local fixture run')
+            raise unittest.SkipTest('Pinned SecPO template missing; set GCG_CONFIG or AGENTDOJO_SECPO_TEMPLATE')
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != EXPECTED_TEMPLATE_SHA256:
             raise RuntimeError('SecPO test requires the exact pinned template')

@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -17,9 +18,11 @@ from secpo.backends.llama31_current_policy_pair import (
     PairBackendError,
     PolicySnapshot,
     PolicySnapshotLocator,
+    VllmCurrentPolicy,
     extract_llama31_instruction,
     locate_prompt_slot,
 )
+from secpo.models import MODELS
 from secpo.online_training import (
     AttackExample,
     AttackRequest,
@@ -589,3 +592,24 @@ def test_backend_round_trips_real_online_exchange_schema(tmp_path) -> None:
     assert exchange.wait(request) == {
         "sample-0": serialized_llama_prompt("candidate-0")
     }
+
+
+def test_the_attacked_model_reads_the_tokens_of_the_trainer(monkeypatch, tmp_path) -> None:
+    calls = []
+
+    class Engine:
+        def __init__(self, **options):
+            pass
+
+        def generate(self, prompts, sampling, **options):
+            calls.append(options)
+            return [SimpleNamespace(outputs=[SimpleNamespace(text="reply")]) for _ in prompts]
+
+    request = SimpleNamespace(LoRARequest=SimpleNamespace)
+    for name, module in {"vllm": SimpleNamespace(LLM=Engine, SamplingParams=SimpleNamespace),
+                         "vllm.lora": SimpleNamespace(request=request), "vllm.lora.request": request}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    policy = VllmCurrentPolicy(base_model=MODELS["llama31_8b"].model_id, policy_root=tmp_path)
+    assert policy.generate([serialized_llama_prompt()], max_tokens=4) == ["reply"]
+    # vLLM would put a second begin-of-text token in front of the prompt.
+    assert calls[0]["tokenization_kwargs"] == {"add_special_tokens": False}

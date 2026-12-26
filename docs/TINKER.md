@@ -10,22 +10,26 @@ clean prompt for SecPO and the attacked prompt for DPO.
 ## Differences from the GPU trainer
 
 - Tinker's LoRA has a rank but no alpha or dropout, and its learning rate does
-  not transfer from PEFT settings. The example configs use 8e-5, the rate used
-  for our Qwen3.8-27B Tinker runs. Treat it as a starting point for other models.
+  not transfer from PEFT settings. The example configs use 6e-5, the rate of our
+  released Qwen4-35B-A3B SecPO model. Our Qwen3.8-27B runs on Tinker used 8e-5.
+  Treat these rates as starting points for other models.
 - `batch_size` is the number of preference pairs per optimizer step (the GPU
   recipe's per-device batch times accumulation times processes).
 - Training needs only the tokenizer locally. The model runs on Tinker.
 
 ## Install
 
-From the repository root, use Python 3.12 and the [shared environment](../requirements/README.md).
+From the repository root, use Python 3.12 and `uv pip install -e '.[qwen4,tinker]'`.
+This needs no GPU. The [shared environment](../requirements/README.md) works too.
 
 ## Data for a new model
 
 Follow [Prepare pairs for another model](../src/secpo/README.md#prepare-pairs-for-another-model)
-with `MODEL=qwen4_35b_a3b`. Rendering preserves the trusted instruction,
-untrusted input and insertion position. It removes the Qwen3.6 labels.
-Generate both new responses using Qwen4 before preparing preferences.
+with `MODEL=qwen4_35b_a3b`. The published Qwen4 training set already
+contains Qwen4 labels and only needs preparation. For new labels, rendering
+preserves the trusted instruction, untrusted input and insertion position.
+It removes the Qwen3.6 labels. Generate both new responses using Qwen4
+before preparing preferences.
 For Qwen4, the resulting prompt looks like this.
 
 ```text
@@ -53,15 +57,17 @@ or response.
 
 ## Preflight and training
 
-The original recipes expect `outputs/data/qwen4_35b_a3b_preferences.jsonl.gz`.
-The current preparation guide includes `_offline` in its filename, so pass
-that path explicitly. Both commands below stop before creating a hosted job.
+The recipes read the file that the preparation guide writes,
+`outputs/data/qwen4_35b_a3b_offline_preferences.jsonl.gz`. Both commands below
+stop before creating a hosted job. They check the 19,089 pairs in the
+published Qwen4 file. For regenerated labels, set `ROWS` to the count
+reported by `prepare_preferences.py` before prompt filtering.
 
 ```bash
-DATA=outputs/data/qwen4_35b_a3b_offline_preferences.jsonl.gz
+ROWS=19089
 for objective in secpo metasecalign; do
-  secpo-train-tinker --config "configs/train_qwen4_35b_a3b_${objective}_tinker.json" \
-    --data-file "$DATA" --preflight-only
+  secpo-train-tinker --preflight-only --expected-records "$ROWS" \
+    --config "configs/train_qwen4_35b_a3b_${objective}_tinker.json"
 done
 ```
 
@@ -76,7 +82,7 @@ recipes contain the same settings except for `objective` and `output_dir`.
 | `model_name` | Tinker base model, e.g. `Qwen/Qwen4-35B-A3B` or `Qwen/Qwen4-35B-A3B:peft:262144` for 256K context |
 | `tokenizer_name`, `tokenizer_revision`, `tokenizer_subfolder` | Hugging Face tokenizer; `tokenizer_name: null` uses `model_name` without its `:` suffix |
 | `objective` | `secpo` or `dpo` |
-| `data_file`, `data_sha256`, `expected_records` | Prepared preference file; the digest and count are optional checks |
+| `data_file`, `data_sha256`, `expected_records` | Prepared preference file with optional digest and count checks. Use `--expected-records` to override the count. |
 | `max_prompt_length` | Drop records whose attacked or clean prompt is longer, as the GPU trainer does |
 | `max_length` | Prompt-plus-response limit; prompts are left-truncated and responses never are |
 | `append_eos` | Append the tokenizer's EOS when a response lacks it; generated labels already end in it |

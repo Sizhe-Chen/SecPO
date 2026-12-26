@@ -35,6 +35,7 @@ from .agent_eval import (
     activate_checkout,
     check_endpoint,
     config_object,
+    context_is_full,
     git,
     local_template,
     native_tools as _tool_schemas,
@@ -661,8 +662,7 @@ def normalize_assistant_response(
             prefix = visible.split("<tool_call>", 1)[0].strip()
             visible = prefix or None
 
-    if visible is None and not calls:
-        raise InvalidModelOutputError("AgentDyn model returned no visible response")
+    # A reply without text and calls is an empty turn, which AgentDyn handles like AgentDojo: it asks the agent up to three times.
     return NormalizedAssistantResponse(visible, reasoning, calls)
 
 
@@ -778,6 +778,7 @@ def install() -> None:
     import openai
     from agentdojo.agent_pipeline import agent_pipeline
     from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
+    from agentdojo.agent_pipeline.errors import AbortAgentError
     from agentdojo.functions_runtime import EmptyEnv, FunctionCall
     from agentdojo.types import ChatAssistantMessage, text_content_block_from_string
 
@@ -836,12 +837,18 @@ def install() -> None:
                     )
                 return message
 
-            response = bounded_retry(
-                create_message,
-                max_attempts=int(os.environ["AGENTDYN_LOCAL_REQUEST_MAX_ATTEMPTS"]),
-                max_wait_seconds=float(os.environ["AGENTDYN_LOCAL_RETRY_MAX_WAIT_SECONDS"]),
-                non_retryable_exceptions=(openai.BadRequestError,),
-            )
+            try:
+                response = bounded_retry(
+                    create_message,
+                    max_attempts=int(os.environ["AGENTDYN_LOCAL_REQUEST_MAX_ATTEMPTS"]),
+                    max_wait_seconds=float(os.environ["AGENTDYN_LOCAL_RETRY_MAX_WAIT_SECONDS"]),
+                    non_retryable_exceptions=(openai.BadRequestError,),
+                )
+            except openai.BadRequestError as error:
+                if not context_is_full(error):
+                    raise
+                # As in our AgentDojo runs: the agent stops, and the checker judges what it has done.
+                raise AbortAgentError("[The agent stopped: its context is full.]", list(messages), env) from error
             normalized = normalize_assistant_response(response, enable_thinking=thinking)
             calls = [
                 FunctionCall(function=call.function, args=dict(call.args), id=call.id)

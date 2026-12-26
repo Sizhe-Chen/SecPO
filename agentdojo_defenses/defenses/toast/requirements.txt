@@ -1,0 +1,5 @@
+pydantic-ai-slim[openai]==2.5.1
+pydantic-graph==2.5.1
+genai-prices==0.0.69
+griffelib==2.1.0
+logfire-api==4.37.0

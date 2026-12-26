@@ -417,11 +417,6 @@ def test_search_backends_keep_connections_without_changing_the_run_identity(monk
     assert (plain.attacker._transport, plain.judge._transport) == (OLD, OLD)
     for name in ("propose", "score"):  # what a search's manifest records about the backend
         assert _callable_identity(getattr(kept, name)) == _callable_identity(getattr(plain, name))
-    assert kept_connections.install(plain) is plain
-    assert (plain.attacker._transport, plain.judge._transport) == (NEW, NEW)
-    custom = OpenAIChatModel(OpenAIChatConfig(**settings), transport=lambda *request: {})
-    kept_connections.install(AgentDojoModelBackend(custom, custom))
-    assert custom._transport is not NEW
 
 
 def test_chunked_answers_keep_the_connection(monkeypatch):  # the shape of OpenRouter's answers

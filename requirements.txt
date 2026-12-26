@@ -1,3 +1,5 @@
+# The paper's package versions. They predate Qwen4 and leave out vLLM, Tinker and the benchmarks' packages.
+# For a new installation use requirements/experiments.txt (see requirements/README.md).
 torch==2.11.0
 transformers==5.5.4
 peft==0.19.1

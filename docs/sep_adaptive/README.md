@@ -16,7 +16,7 @@ The first command creates a profile for an unmodified model. The loop
 exercises all three searches and writes a small result for each one.
 
 ```bash
-export PYTHONPATH=src
+export PYTHONPATH=src:.  # the dot lets --backend find a module in this folder
 MODEL=qwen3_4b
 python scripts/model_configs.py --model "$MODEL"
 for METHOD in genetic pair tap; do
@@ -51,15 +51,17 @@ and early success can reduce actual usage. PAIR uses `--steps` and
 `--candidates`. It does **not** enforce `--query-budget`, even if the JSON
 includes that field. Record the actual query count. The reported Genetic and
 TAP ASR@800 comparisons use 1,024 examples and the same approved sample window.
+Gemini 3.1 Flash-Lite wrote their attacks.
 
 ## Connect your evaluation backend
 
 Input is a JSON array or an object with an `examples` array. Standard SEP
 rows work. Provide a stable `id` or `example_id`, `instruction`, `input`,
 `injection` and a nonempty `witness`. The reader also accepts `input_text`
-and `injection_goal`. An optional `initial_injections` list replaces the
-two defaults. The runner reads every provided row. Prepare the intended
-subset first and record its hash.
+and `injection_goal`. The search starts from two injections that ask for the
+goal in plain words. An optional `initial_injections` list replaces them. The
+runner reads every provided row. Prepare the intended subset first and record
+its hash.
 
 Implement the following methods in an importable module, instance or no-argument
 class. Adapters own the provider connection, model loading and decoding.
@@ -128,10 +130,8 @@ and at least one outcome is unknown, `attack_success` is null. Report the
 unknown count separately. The CLI requires judging and ignores
 `--early-stop-score` whenever the judge is present.
 
-* Add `--resume` to restart from existing checkpoints. Each input example
-  must have a checkpoint. To resume a partially covered dataset, split it by
-  checkpoint availability while preserving stable IDs. Run untouched examples
-  without `--resume`.
+* Add `--resume` to continue an interrupted run with the same command.
+  Examples with a checkpoint go on from it, the others start from scratch.
 * You can extend the step count. Changes to the example, other search
   settings, model policy or judge configuration invalidate the checkpoint.
   A checkpoint stores the candidate judgments, including unknowns.

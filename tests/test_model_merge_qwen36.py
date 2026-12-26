@@ -7,11 +7,13 @@ import pytest
 from secpo.model_merge_qwen36 import (
     MERGE_SCHEMA_VERSION,
     MULTIMODAL_CAUSAL_LM_KEY_MAPPING,
+    PROCESSOR_FILES,
     TOKENIZER_FILES,
     _require_tokenizer_assets,
     _tensor_keys,
     _write_manifest,
     copy_tokenizer,
+    merge_qwen36_lora,
 )
 
 
@@ -54,6 +56,37 @@ def test_merge_manifest_omits_source_paths(tmp_path) -> None:
     value = json.loads((tmp_path / "merge_manifest.json").read_text())
     assert value["schema_version"] == MERGE_SCHEMA_VERSION
     assert "base" not in value and "lora" not in value
+
+
+def test_merged_model_holds_all_that_a_server_reads(tmp_path) -> None:
+    """A text-only LoRA goes into a multimodal base whose files are links, as in the cache of the Hub."""
+    import torch
+    from peft import LoraConfig, get_peft_model
+    from safetensors.torch import load_file
+    from transformers import AutoModelForCausalLM, Qwen3_5Config, Qwen3_5ForConditionalGeneration
+
+    text = dict(vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2, head_dim=8,
+                layer_types=["linear_attention", "full_attention"], num_attention_heads=2, num_key_value_heads=2,
+                linear_num_key_heads=2, linear_num_value_heads=2, linear_key_head_dim=8, linear_value_head_dim=8)
+    vision = dict(depth=1, hidden_size=16, intermediate_size=32, num_heads=2, out_hidden_size=16, num_position_embeddings=16)
+    blobs, base, lora, output = (tmp_path / name for name in ("blobs", "base", "lora", "merged"))
+    Qwen3_5ForConditionalGeneration(Qwen3_5Config(text_config=text, vision_config=vision)).to(torch.bfloat16).save_pretrained(blobs)
+    needed = ["tokenizer.json", "tokenizer_config.json", *PROCESSOR_FILES[:2]]
+    for name in needed:
+        (blobs / name).write_text("{}")
+    base.mkdir()
+    for file in blobs.iterdir():
+        (base / file.name).symlink_to(file)
+    policy = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16)
+    get_peft_model(policy, LoraConfig(r=2, target_modules=["q_proj"], init_lora_weights=False)).save_pretrained(lora)
+
+    merge_qwen36_lora(base=base, lora=lora, output=output)
+
+    assert all((output / name).is_file() and not (output / name).is_symlink() for name in needed)
+    before, after = (load_file(folder / "model.safetensors") for folder in (blobs, output))
+    assert before.keys() == after.keys()
+    changed = [key for key in before if not torch.equal(before[key], after[key])]
+    assert changed == ["model.language_model.layers.1.self_attn.q_proj.weight"]
 
 
 def test_tokenizer_assets_are_required() -> None:

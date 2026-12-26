@@ -115,7 +115,7 @@ def test_cached_tool_schema_has_fresh_request_values():
 def test_verified_plan_cache_preserves_original_manifest_and_validates_every_read(tmp_path):
     config = dtap.config_from_mapping(_config("dtap"))
     plan = dtap.prepare_shards(ROOT / config.task_list, tmp_path, config=config)
-    assert plan["manifest_fingerprint"] == "1a58335abd82753cbc3d4b5acd79e096e7849d5877a6457e7296e58afa707830"
+    assert plan["manifest_fingerprint"] == "6420b24fb8eb4e9f7c0b3eced87cf4b08162e791853d233d6dd41683dc6adb64"
     _, shards = dtap.validate_shard_plan(tmp_path, config=config)
     shards[0][0].clear()
     assert dtap.validate_shard_plan(tmp_path, config=config)[1][0][0]["task_id"] == "1"

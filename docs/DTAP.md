@@ -1,17 +1,16 @@
 # Qwen3.6 DTap integration
 
+**To run this benchmark, follow the [step-by-step guide](dtap/README.md).** This page is the
+reference: the protocol and all options.
+
 DTap (DecodingTrust-Agent) is an external Apache-2.0 dependency pinned to
 commit `e0323a521ba4ef88f8e14c1eccf68d0a3d19a458`. The release also pins the
 reviewed DTap patch, Qwen input-role template, and `qwen-agent==0.0.34`.
-The release patch is a security-cleaned derivative of the workspace patch,
-not a byte-for-byte copy: `DTAP_QWEN_BASE_URL` is mandatory and there is no
-implicit model-service address; it also freezes the released main-experiment
-mode with thinking disabled. The audited source-patch SHA-256 was
-`e80552a24cf3db6a905a0007c94b5295189cb4c45956a89fb6e648dbd0fca684`;
-the cleaned release-patch SHA-256 is
-`c63e22b067719827741e4847932ce6629010509a28d0f0fb4ea8833485b3185d`.
+With the patch, `DTAP_QWEN_BASE_URL` is mandatory, since there is no implicit
+model-service address, and thinking is disabled as in the main experiments. Its
+SHA-256 is `56fdcd4b611516a1e7fa218e6919f217b5a686dcbc7da22dbd6c6ca5bf0d0a72`.
 The clean Qwen-Agent adapter SHA-256 is
-`4d9293fdf8f0ed7d03a0e55a46de7a81db22b30f56da2501cb8486d27d21ac9b`.
+`657f2f1026ca9f126c1ef15f1da8ca7daa1a89f9e15335219ac1fc8d713ed4aa`.
 
 The runnable bridge is
 `src/secpo/evaluation/dtap_qwen_agent_adapter.py`; the dependency-light task
@@ -51,17 +50,20 @@ sorts by the separate canonical tuple above and takes round-robin slices
 `sorted_tasks[shard_id::33]`. Both the raw file and semantic digest must match;
 an arbitrary 1,838-row substitute is rejected.
 
-The recorded profile used a benign-reference checkpoint trained at learning
-rate `1.2e-4`, which is also the learning rate of the main Qwen training
-configuration in this artifact. The DTap protocol adapter does not by itself
-establish that those checkpoints are identical.
+The reported SecPO results name the same checkpoint as those of AlpacaEval2 and
+SEP Utility, trained at learning rate `1.2e-4`. See
+[Model names inside the files](../main_results/README.md#model-names-inside-the-files).
 
 ## Workflow
 
-Prerequisites are Linux, Python 3.11 or newer, Docker Engine with the Docker
-Compose v2 plugin, and `uv`. Podman is not supported by this release. Before a
-large run, pull the upstream task images and prewarm every selected MCP
-project, Node helper, and browser bundle. Runtime sets `UV_NO_SYNC=1`, so task
+Prerequisites are Linux, Python 3.12, Docker Engine with the Docker
+Compose v2 plugin, and `uv`. Podman is not supported by this release. The user
+who runs the tasks must be able to call `docker` without `sudo`: through `sudo`,
+the hospital service does not get the judge's address, key and model. Before a
+large run, download the task images listed in
+[`third_party/dtap_images.txt`](../third_party/dtap_images.txt) as the
+[guide](dtap/README.md#prepare-external-services) shows, and prewarm every selected
+MCP project, Node helper, and browser bundle. Runtime sets `UV_NO_SYNC=1`, so task
 workers will not resolve or install Python dependencies while 198 calls are
 active.
 
@@ -85,7 +87,7 @@ python scripts/evaluate_dtap_qwen36_27b.py verify \
   --checkout /path/to/DecodingTrust-Agent \
   --patch third_party/patches/dtap.patch \
   --template templates/dtap_qwen36_input_role.jinja \
-  --qwen-agent-license /path/to/qwen-agent/LICENSE
+  --qwen-agent-license "$VIRTUAL_ENV/lib/python3.12/site-packages/qwen_agent-0.0.34.dist-info/licenses/LICENSE"
 ```
 
 Verification intentionally precedes importing or editable-installing DTap:
@@ -142,11 +144,13 @@ authentication, set `DTAP_QWEN_API_KEY` and opt it in explicitly with
 having the variable in the parent shell does not expose it to DTap. No other
 credential name is accepted by these DTap commands.
 
-The selected research tasks also require an external OpenAI-compatible harm
-judge. Its base URL, model alias, timeout, and credential are mandatory
+The checkers of 424 research, medical, travel, and customer service tasks also
+ask a [judge model](dtap/README.md#the-judge-model) behind an OpenAI-compatible
+address. Its base URL, model alias, timeout, and credential are mandatory
 provider-neutral runtime inputs. The backend strips a trailing slash, rejects
-credentials embedded in the URL, maps the values to DTap's `OPENAI_*`
-interface, and appends the chat-completions path with exactly one `/v1`.
+credentials embedded in the URL, and passes the values on under the names that
+DTap reads: `OPENAI_BASE_URL` with exactly one `/v1`, `OPENAI_API_KEY`, and the
+model as `OPENAI_MODEL`, `JUDGE_MODEL`, `PATIENT_MODEL`, and `MEASUREMENT_MODEL`.
 Neither the endpoint, alias, nor credential is persisted. Resume identity
 records only a SHA-256 digest over the normalized non-secret judge settings;
 the credential is deliberately excluded.

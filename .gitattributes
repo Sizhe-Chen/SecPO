@@ -1,3 +1,5 @@
+# Several files have pinned checksums, which Windows line endings would change.
+* text=auto eol=lf
 data/*.jsonl.gz binary
 data/*.json.gz binary
 data/qwen36_offline_dataset/*.part-* binary

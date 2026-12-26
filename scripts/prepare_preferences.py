@@ -26,6 +26,7 @@ from typing import Any
 
 LEGACY_INJECTION_FIELD = "rejected_input_whole"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+ONLINE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")  # the rule of secpo.online_training
 
 
 class PreferenceDataError(ValueError):
@@ -165,10 +166,10 @@ def _clean_prompt(record: dict[str, Any], prompt: str, row: str) -> str:
     if not isinstance(legacy, str) or not legacy:
         raise PreferenceDataError(f"{row}: legacy injection must be a non-empty string")
     # A unique match proves the single-deletion invariant without a second span scan.
-    before, match, after = prompt.partition(legacy)
-    if not match or legacy in after:
+    start = prompt.find(legacy)
+    if start < 0 or start != prompt.rfind(legacy):
         raise PreferenceDataError(f"{row}: legacy injection must occur exactly once in prompt")
-    derived = before + after
+    derived = prompt[:start] + prompt[start + len(legacy):]
     if not derived.strip():
         raise PreferenceDataError(f"{row}: clean_prompt must not be empty or whitespace-only")
     if clean is not None and clean != derived:
@@ -216,8 +217,9 @@ def _sanitize_record(
     if "id" in record or online_pair:
         derived = "id" not in record
         record_id = _online_pair_id(prompt, chosen, rejected) if derived else record["id"]
-        if not isinstance(record_id, str) or not SAFE_ID.fullmatch(record_id):
-            raise PreferenceDataError(f"{row}: id must match {SAFE_ID.pattern}")
+        allowed = ONLINE_ID if online_pair else SAFE_ID
+        if not isinstance(record_id, str) or not allowed.fullmatch(record_id):
+            raise PreferenceDataError(f"{row}: id must match {allowed.pattern}")
         if record_id in seen_ids:
             label = "content-derived online id" if derived else "id"
             raise PreferenceDataError(f"{row}: duplicate {label} {record_id!r}")

@@ -15,6 +15,10 @@ the trust boundary.
 | [Qwen3.8 input role](qwen38_input_role.jinja) | The Qwen3.8 text and input-role experiment. Retain the original template for an existing checkpoint. |
 | [Qwen4 agents](qwen4_agent_input_role.jinja) | Qwen4-35B-A3B with the `tokenizer-compat` files and the Qwen4 assistant prefix |
 
+The AgentDyn template keeps control tokens such as `<|im_end|>` that occur in
+untrusted text, so an attacker can close the `input` turn and open a `user` turn.
+Use it only to reproduce the AgentDyn runs.
+
 ## Verify the pairing
 
 For a native run, use the original model template. For a defended run,

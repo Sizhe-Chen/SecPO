@@ -200,10 +200,10 @@ def _validate_record(
                 require_text(record, field, number)
     else:
         injection = require_text(record, "rejected_input_whole", number)
-        occurrences = prompt.count(injection)
-        if occurrences != 1:
-            fail(f"{where}: injection must occur exactly once in prompt; found {occurrences}")
-        clean = prompt.replace(injection, "", 1)
+        start = prompt.find(injection)
+        if start < 0 or start != prompt.rfind(injection):
+            fail(f"{where}: injection must occur exactly once in prompt")
+        clean = prompt[:start] + prompt[start + len(injection):]
         if not clean.strip():
             fail(f"{where}: empty derived clean prompt")
         validate_single_deletion(prompt, clean, line_number=number)

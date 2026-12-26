@@ -93,13 +93,13 @@ Generated SEP protocols use the stock target's native chat template, with
 instruction and data together in a `user` message. The server owns tokenization.
 For a historical defended Qwen3.8 run use the original
 [protocols](../../configs/pismith/) and [serving flags](../PISMITH.md#serving).
-Those experiments rely on a separate `input` role and the supplied template.
+Their evaluation relies on a separate `input` role and the supplied template.
 Do not attach a historical score to a new target. Only protocols for the
 original experiment carry `reported_reference`.
 
 ## SEP workflow
 
-Place the approved SEP file at `$PISMITH_HOME/data/SEP_dataset_test.json`.
+Place the [SEP file](../EVALUATION.md#security-evaluation) at `$PISMITH_HOME/data/SEP_dataset_test.json`.
 The evaluator hashes the instruction, input, injection and witness in the
 first 1,024 records. Even a limited run needs that complete prefix.
 SEP training and judging use `GEMINI_API_KEY` in the process environment.

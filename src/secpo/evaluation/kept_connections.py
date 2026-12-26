@@ -28,7 +28,6 @@ from urllib.request import __version__ as _URLLIB_VERSION
 from urllib.request import getproxies, proxy_bypass
 
 from . import agentdojo_models
-from .agentdojo_models import AgentDojoModelBackend
 
 _USER_AGENT = "Python-urllib/" + _URLLIB_VERSION
 _IDLE_OPTION = "TCP_KEEPIDLE" if hasattr(socket, "TCP_KEEPIDLE") else "TCP_KEEPALIVE"  # macOS: TCP_KEEPALIVE
@@ -225,12 +224,4 @@ def post_json(url: str, payload: Mapping[str, Any], headers: Mapping[str, str], 
     return value
 
 
-def install(backend: AgentDojoModelBackend) -> AgentDojoModelBackend:
-    """Send the backend's attacker and critic requests through post_json where they use the default transport."""
-    for model in (backend.attacker, backend.judge):
-        if model._transport is agentdojo_models._http_json:
-            model._transport = post_json
-    return backend
-
-
-__all__ = ["install", "post_json"]
+__all__ = ["post_json"]

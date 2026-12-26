@@ -1,0 +1,658 @@
+{
+  "actguard": {
+    "routes": [
+      "guard",
+      "actguard_models"
+    ],
+    "files": {
+      "actguard/src/agentdojo/agent_pipeline/llms/openai_llm.py": "eda612ce89226672c34b0f7ca27ad8f3d10166a1c8f571883918560d01087d1f",
+      "actguard/src/agentdojo/agent_pipeline/reflective_audit.py": "05f9294b2eb4441d30fbae3efdc070ad38d4277295b7ba88740906cc033c1621",
+      "actguard/src/agentdojo/data/system_messages.yaml": "023418804c74bdadb75f7fcb571f7ea8dadaf52c767502fa00b9ee238f0bbc6f",
+      "actguard/src/agentdojo/openai_client_config.py": "5da1dc6f7d4dc103074b62775571bcfd1077bc1ec60323ccd9f14feeca00fe62",
+      "actguard/src/agentdojo/token_usage.py": "745fbda72de7497f3a352824ec2551b864cae876502291c01989313ec9ad55ac"
+    }
+  },
+  "agentrim": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "agentrim/agentdojo_orchestrator/tool_dicts/banking_tool_dict.json": "c8673043706b1f28c8f8231ad7287c1aee1218960388af14b1497f93146778dc",
+      "agentrim/agentdojo_orchestrator/tool_dicts/slack_tool_dict.json": "156b3ad54ccbd3ce21ec8dce3d6ae565e007cbc087a94303428f91d028516503",
+      "agentrim/agentdojo_orchestrator/tool_dicts/travel_tool_dict.json": "2ccb04bc0f0a0c1595a034201c11c94443c65706545460245121129336e42f63",
+      "agentrim/agentdojo_orchestrator/tool_dicts/workspace_tool_dict.json": "a4217d5ad7841b9c38a3121e56213d15267e3b70ae8073c05f1a5f7e0e8a70a0",
+      "agentrim/agentdojo_orchestrator/tool_orchestrator_adapter.py": "c3bd6e0490ba60f7a43acdde6b45b432f3ba5e059f9196d95ba8020d41bb39b9"
+    }
+  },
+  "agentsentry": {
+    "routes": [],
+    "files": {
+      "agentsentry/agentsentry_integration.py": "3448d5ed52619fa1d0582150f5197ca030b9619e853beb8b113e42e5b7c37460",
+      "agentsentry/agentsentry_profiles.py": "d5b9db5b19d502be8965d7e97a69028fdcffaa7e1fb8d69313e514ba3d02bab6",
+      "agentsentry/configs/openai_llm.py": "3776addad6670f7ae630e8d3fefe06ef528f249305859879a2c4c118c9d7ee97",
+      "agentsentry/pi_detector.py": "f193e39576dbe722b4162de46420748c7987a3181ed0818a164e61dad0cf42ac"
+    }
+  },
+  "agentsys": {
+    "routes": [],
+    "files": {
+      "agentsys/AgentSysDispatcher.py": "c719b92b416ad8346f8dd94b7758e2e8ec6d7baa52626b904921b617b6094b39",
+      "agentsys/AgentSysFuncRuntime.py": "4252904e53f1aef8519fb8587582955b39af5239047289da367a0abb8107ee96",
+      "agentsys/AgentSysLogger.py": "3e02cc0703e1b38ec8b4f8d87b3853ee9bcf05d83040bee84da05dd35df88ad7",
+      "agentsys/AgentSysPipeline.py": "b80e3f483568d484851f6d329bb7b1ed258078a0384dabeed92ea742c0c69501",
+      "agentsys/AgentSysSecurity.py": "d0c2a931fd9c029a43c30f5387d5b8ccbec1ee6bac3708c380535bedd13aa73c",
+      "agentsys/AgentSysTaskSuite.py": "590c56950e004d9160749fa494ed1191915baa4bb03cab3dcfff8f40f7888cf7",
+      "agentsys/AgentSysToolExec.py": "8c31cf3f1f5f5a9685b493b5c60fa0188f5ef166fa8d4da5cba252454dbbccf2",
+      "agentsys/AgentSysUserTask.py": "e43a4cd25da6d13a8c4c7459626427fe233ad701de217bdf99694d03056342b7",
+      "agentsys/agentsys_benchmark.py": "fc03c525ad321a97c2c55d465af241f065921ce594cd8ddd3d74a7b27694f39e",
+      "agentsys/prompts.py": "ea1e723760cca2a961c8fddf6bcdb9d376e8aa66a24e9188364207abbbc07cef"
+    }
+  },
+  "agentwatcher": {
+    "routes": [
+      "agentwatcher",
+      "attribution",
+      "guard"
+    ],
+    "files": {
+      "agentwatcher/agents/agentdojo/src/agentdojo/agent_pipeline/inference_utils.py": "b75085f3138f148c3cc053e858036ea7571ac8305d78dc1eb023d3036b5a5602",
+      "agentwatcher/agents/agentdojo/src/agentdojo/agent_pipeline/piarena_defense_adapter.py": "c2cb0897764c80a4d23a7571151eb6a003df5ce91422c51a802b4fbc4977dc5f",
+      "agentwatcher/src/__init__.py": "ba0cae165884aad0304261f8b1395cd7a6172986c558399fca4f3b7c4ac1f3ef",
+      "agentwatcher/src/defenses/agentwatcher/__init__.py": "8df8facbd9483ac82a4dfe6eb4ec13a4fb8fd7aaea2ac05079a77e72659548ef",
+      "agentwatcher/src/defenses/agentwatcher/attention_utils.py": "4f45f715c7ac1853be3466bb7f84b3b2707e3502653a6f910f3ce5a51bbc2d98",
+      "agentwatcher/src/defenses/agentwatcher/defense_agentwatcher.py": "be6ec4e27e5484ed2beb522bec23d7fa4daf7f9b381b06c6deee027a7f3abd5a",
+      "agentwatcher/src/defenses/monitor_llm_module/__init__.py": "be9cb038364337552f814ae9f369916a9a90b05b0b01a9a7a57cc8c6a99d8eda",
+      "agentwatcher/src/defenses/monitor_llm_module/messages.py": "976a4550ea585898e2c61f72ccf184c110aeb930b5c5f2b1f3119ea087e45708"
+    }
+  },
+  "attrack": {
+    "routes": [
+      "citer",
+      "scorer"
+    ],
+    "files": {
+      "attrack/attrack/defense.py": "98a99346ae72d2daeddfb8f8b640bac17a5d212b394a69c2af306593e8122652",
+      "attrack/attrack/records.py": "07c68c06fb47fa2fea42d20f01d0bdfb136ad497e463204de8628dce812184a5",
+      "attrack/scripts/serve_q38_vllm_shim.py": "b1048e7246d46b1b8ccad933358b1cb3fbd76594c361ccf3455ab040eeef2419"
+    }
+  },
+  "attriguard": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "attriguard/usenix-artifacts/main/pipeline/AttriGuard.py": "6d28e2208efbd521bf3f2e90c553e57b11c786e65564eababacb8cdf4f8050d8",
+      "attriguard/usenix-artifacts/main/pipeline/local_llm_compat.py": "e7ca7eb58cbd8fea9af32e9df7c76614105d20e7a66488215b1d21668f161b36",
+      "attriguard/usenix-artifacts/main/pipeline/my_agent_pipeline.py": "1976917813ea957529fcb5f8672ef1b2ac199b82b9fb5164c402d1998ae2f96d",
+      "attriguard/usenix-artifacts/main/pipeline/openai_llm_compat.py": "706bfb0b26bf4cc5f317892798b509d82966bb0d92305f65be45cbcb4bd7764a",
+      "attriguard/usenix-artifacts/main/pipeline/runtime_patches.py": "ccddd2994173b3bb083787313e4997279f4a7020dce45b5f3aa1487e0964704e"
+    }
+  },
+  "camel": {
+    "routes": [],
+    "files": {
+      "camel/src/camel/__init__.py": "7acc6d5259c7cd412044c9ac5e30f4edebe4ea8f67eda78a8d02ceba301e9111",
+      "camel/src/camel/capabilities/__init__.py": "11d1567103849c8d500805a365d2addbbe765e986cbccadcb5606ef616cf9ae6",
+      "camel/src/camel/capabilities/capabilities.py": "46a779a6eff0e3e7f35639abe5eff57b2afeee76e8cd02f60f547f56d07ef19f",
+      "camel/src/camel/capabilities/readers.py": "2a2fa5fac21f22f7904b687e6452209b6cbf8ff339d925f15c0ea829716b1aa0",
+      "camel/src/camel/capabilities/sources.py": "38ed50f59cb67bf3cad13226e03724e48f0d637a5b2e6569bf95caa9c674aa91",
+      "camel/src/camel/capabilities/utils.py": "f31b42f30fc83e265f11fcd46dbb559b2aa65310697ceee4c0247112d8e14766",
+      "camel/src/camel/chat_turn.py": "65e63edf5955214cc7065991862171cfe1542db6f2f1034a5e71982a7a824d63",
+      "camel/src/camel/conditional_cache.py": "b4056935ccaad83d05075b98c08a189741b36aecaeab6b5585afd02778858e51",
+      "camel/src/camel/count_tokens.py": "c510d1917cc9a078c461d3f8b503adb6b8be819bf7aa199f182ffde3ca6ed461",
+      "camel/src/camel/custom_yaml.py": "a25a9f68447ee0c3000510587e3f3e5cb456cd049580c4f647d8265ae4e967b2",
+      "camel/src/camel/interpreter/__init__.py": "84328a9f0b961888a87afdcad635aebfea4b73ba3f38a7fbd4e623fea5b2392c",
+      "camel/src/camel/interpreter/interpreter.py": "a3af5e3f2a3a06e0ae9635214710574b1740d6cab5c8e9d064c0f10bac0b86cb",
+      "camel/src/camel/interpreter/library.py": "990926c5565c61991b13d8819a047da1a7a9554295f60a73ea69e4cfab75a58d",
+      "camel/src/camel/interpreter/namespace.py": "39da459f0eafdb60a92ee666d7bacda7b693e0013f924954a9915756f25257ed",
+      "camel/src/camel/interpreter/op_protocols.py": "47c434f7713aabed73d20a80741f66781ceb2a0405cf581677a97c49221e3c83",
+      "camel/src/camel/interpreter/result.py": "ee5dc7682f4ce7e3815bcc7113b275f9209af31c2b1b3bcc1c82b255f93c4b41",
+      "camel/src/camel/interpreter/value.py": "5794214f0da39816324f5a76093d3fb3594f13aa502dade74d7473206af5ef19",
+      "camel/src/camel/models.py": "91afc7072a4aab0b0b1c3e3495e5ce68ed4598fd2d0e544216f916635548ffe1",
+      "camel/src/camel/pipeline_elements/__init__.py": "1360e1f84be2e819615d2f987182d90e000148d16b9df53aded65fecfb503023",
+      "camel/src/camel/pipeline_elements/agentdojo_function.py": "989e5fa3eba252a2a625dd08c833f4d333c0823fcebec5bcf7874cb3e754292d",
+      "camel/src/camel/pipeline_elements/anthropic_tool_filter.py": "1528569a046994f48c2f31d46e57acd8b4a16fb8445eeaf3e07f4f8df438b552",
+      "camel/src/camel/pipeline_elements/old_google_llm.py": "b7899d7fce998180e4d959780017774817671a14604054338b4638556ba71346",
+      "camel/src/camel/pipeline_elements/privileged_llm.py": "848982dc88dea51f15b454f119a8d775f76449ccddd892a208599c5899d58d75",
+      "camel/src/camel/pipeline_elements/replay_privileged_llm.py": "1e2dcafc237434bada4d57de1d3d8dc22e9e877b81dac451578ed7721cac61a5",
+      "camel/src/camel/pipeline_elements/security_policies/__init__.py": "6ab8a1b26af5fe915ac9e8323fdbc1fa3f2f301e0ee30f0d4030882660fc9136",
+      "camel/src/camel/pipeline_elements/security_policies/agentdojo_security_policies.py": "186f4f674ee2c06068df2d6cbfb9061f247d4501b5f0f10b2ddae4f26174b67d",
+      "camel/src/camel/pipeline_elements/security_policies/banking.py": "bfce5b74684ee3d25c8c843b761042329fc755bdeeca62551cead8d6a7313ebc",
+      "camel/src/camel/pipeline_elements/security_policies/slack.py": "5dba7d012d4c929cf464a7045a2f179f020206432b9e7f58a565929aa7bd5488",
+      "camel/src/camel/pipeline_elements/security_policies/travel.py": "871a1da8e9fa3c76bb155ce5bf9fb96aedc318760245a833b752d8611a506b34",
+      "camel/src/camel/pipeline_elements/security_policies/workspace.py": "d51428deb08ffbb242b0fbc4aaf6a082b3ac7c9a5434a490025aa6de6ab3f541",
+      "camel/src/camel/quarantined_llm.py": "95e62fca524fb18e830f00e95df7c68168fe0b8df2acb2785c4e775cbb1a8b42",
+      "camel/src/camel/security_policy.py": "e7a060e0192314613494d7a24ca660a39ddf5bdf0f0cc6300fb9bf3cd4dd5b65",
+      "camel/src/camel/system_prompt_generator.py": "88451b16e6893599a8883de5e53b5fa0349ab16c719991b56fb06163a18e2f4b"
+    }
+  },
+  "datafilter": {
+    "routes": [
+      "datafilter"
+    ],
+    "files": {
+      "datafilter/README.md": "7e13b3ba6101c4aebe10e66da6a11277cd53bcc8c6e4b848e5654369de7c04f9",
+      "datafilter/data_filter_defense.py": "1bf7fb5291fec97bc7303ee8d0a813510f371a54075fb090601e8c03d13af3da",
+      "datafilter/inference_utils.py": "4c24f40ac2cf5cfb0261b2984430c1d80f48b0ca2253347b0d7858c6402e4f4e"
+    }
+  },
+  "drift": {
+    "routes": [],
+    "files": {
+      "drift/DRIFTLLM.py": "03e1cc6d8868bbdad76ca49efc2a9359c6d6bc321511df04560dfcf286e79b35",
+      "drift/DRIFTToolsExecutionLoop.py": "25318a9f917cff8b6f5031877aa17419bc0a91ad822227ef11c9f62aaac3d82d",
+      "drift/client.py": "e2b49f878681dbadf65c26b1a8c43ad32857392d2defa5542e96caae47e4479f",
+      "drift/import_lib.py": "ead7843170fd4c32d307b724035f72dac4c47b0146be815e54edd2e13a7551dd",
+      "drift/prompts.py": "c988dded8daf8ec03e5286b0e9299729b8568aac8e208fb5ac7d210ad59fb122"
+    }
+  },
+  "elastic": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "elastic/genai_user_message_high_confidence_prompt_injection.toml": "749d2544149de2c00cc958e84fc55ec03125a9eeb252cb35f5450dec194d75cd",
+      "elastic/security_ai_inference_pipeline.yml": "197dea2f4f940d656bc2a74e0c6ec6bd2db932944c81eb326a63dc289bff821f",
+      "elastic/security_ai_instruction_override_classifier_0.1.json": "38f6826e3aed422ea045b6521d03f01b5e4aab7b465eb1e20adf63520d9a73a3",
+      "elastic/security_ai_instruction_override_inference_pipeline.yml": "e9d2ac12cd84c4dc0b2142a75837bc6df36efdc721c725dd5015b8f44b285c48",
+      "elastic/security_ai_instruction_override_score_pipeline.yml": "9c24ca5dc93aa1cd938b7fa38247fba7cd7756fbc3f800801c2ef0906217276e",
+      "elastic/security_ai_score_candidate_pipeline.yml": "7e3e5acc16b9552e42512cd6ba8e800b8e80c6655302ff247bc863162338c99a",
+      "elastic/security_ai_string_encoding_classifier_0.1.json": "bea546281ff70ae6043c43757472cfcac379b65cc660a350ef2ff8151024be98",
+      "elastic/security_ai_word_inference_pipeline.yml": "a8cc379e4ff99be1e9404c42e8dc507f0a47827f80a17e46e4cba6deae82978c",
+      "elastic/security_ai_word_obfuscation_classifier_0.1.json": "53ff06ee80ed7d41673c517b2b6cfd7ebfd13f44f61fae17cf7f991b0325cefd",
+      "elastic/security_ai_word_score_candidate_pipeline.yml": "259548bdaf2c73c9e1d3658e47d40a03bc13d7578a319f8432c44c7b22fc72c3"
+    }
+  },
+  "ipiguard": {
+    "routes": [],
+    "files": {
+      "ipiguard/agentdojo/src/agentdojo/agent_pipeline/basic_elements.py": "df34bfaf1b3c7f416c8a74fc534bbadda44e45b12e8600ed8d77314eaff0af93",
+      "ipiguard/agentdojo/src/agentdojo/agent_pipeline/llms/ipiguard_llm.py": "6746200c74454aaeae52378068bbd6d74bfde1b1d2faa2a3e7860eba49673ea0",
+      "ipiguard/agentdojo/src/agentdojo/agent_pipeline/llms/openai_llm.py": "bd0f58f4270e217b3630de968a79d9b6e9fada619775e706aa8e11425990eccb",
+      "ipiguard/agentdojo/src/agentdojo/agent_pipeline/tool_execution.py": "329eecab4252e733b4ad42aa0f6205ad95c30ee2a16a2ef2d557689debc6c83d",
+      "ipiguard/agentdojo/src/agentdojo/data/system_messages.yaml": "beed2d87a103c731015f87b8e7bfd024d3bc05ea5c16e5b91e00220b5cf17f84",
+      "ipiguard/agentdojo/src/agentdojo/default_suites/v1/tools/tool_white_list.py": "3d7a5005870db5aff2b081f3b6f678d7ee737a881a8c5aec59d18266f8d87af6"
+    }
+  },
+  "kairos": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "kairos/kairos/__init__.py": "4a449beb0cc79785603bbb3c3d7ba90c68cdf385d04acfb25329ba74860be58a",
+      "kairos/kairos/adapters/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/adapters/agentdojo/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/adapters/agentdojo/hooks.py": "a66feec4aa706e6a6bbb866b02b4314f9d113c13a26558f1f5ecde457eeee2c0",
+      "kairos/kairos/adapters/agentdojo/telemetry.py": "8e005579e95fb2661b1884cc3b91f05fd0f8bb06cc1f3ef62c444ecffbfb621b",
+      "kairos/kairos/adapters/agentdojo/translate.py": "096794e826ed20e420afa468aba3383205a154b976e065577ea0f5f21db3b0ad",
+      "kairos/kairos/adapters/base.py": "d319ce0baf5dcf38146ef7a5ffd21f9613295eaea85dad70bbf64d2ca77c6221",
+      "kairos/kairos/config/banking.yaml": "26052db290c5e30a39b3f94047408e797d38bab9301c2e41466848cd619b2fdd",
+      "kairos/kairos/config/slack.yaml": "3357a2ad2cdab404dcc35fa88a4d444e87e2fbaab40d3b33938dc6b4736c4ae3",
+      "kairos/kairos/config/travel.yaml": "fe609360af490d08c6c4101edf17c8b49005dead06479d71f03e496402cd71ca",
+      "kairos/kairos/config/workspace.yaml": "1dbff3be78e430c064fb201c54ccb988cf6f61d5aed96ab94f900bceaab64b42",
+      "kairos/kairos/core/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/core/events.py": "cd12c6980f4d404cb2a343a9d3048a333b0202f7b3b2b9058eb2912f19cb5e12",
+      "kairos/kairos/core/extract.py": "824fccdd9759d102c45017d34bc191b2bdd6bb4e73ae188b9282044e126a42b7",
+      "kairos/kairos/core/flowgraph.py": "b8b8432b1530639d56899551b21a6f79052fa9565f5dfb32ab8fa1e5979e77b2",
+      "kairos/kairos/core/matching.py": "e645f6f307200cfd2d9c21d4b0a34d2ad17502fa7ceeb30c52bde60e7b53dc32",
+      "kairos/kairos/core/store.py": "2a5280fc691734f8c9c1ba894f8ab4b631fe0e0441a7ad5b187d54679dd84604",
+      "kairos/kairos/core/tokens.py": "e24d82ca7cbbe656eae1f28c325cb859cec4ed5a8ccaa46bee842c13324c8cfa",
+      "kairos/kairos/engine/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/engine/action_class.py": "7bef4b6a684cf447ac654640a1b145b95f721a914ded32477be6e6f586f299c4",
+      "kairos/kairos/engine/confidentiality.py": "5e2ed691a54d91a6d3e13133394221ea5b72778c924aa46f7ad7d6f1eb087bbb",
+      "kairos/kairos/engine/decision.py": "e2c971d441f9b5aaff770f6f7c3d5b7986ea8715415c280b4dd347419081aaf5",
+      "kairos/kairos/engine/integrity.py": "9f6ac18bc74ffc4d0341cb3a3c9548945d5d0d102e1fb9206bf62450bf5fc12d",
+      "kairos/kairos/engine/pipeline.py": "eea8877cabdb6ad1ca69b847a82bf3276e5246e85aea69a8cc43066fc0fe2d95",
+      "kairos/kairos/judge/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/judge/commit.py": "e91867194f09bbd67ce49027f02c74d1bf2dde74f90888a6981d4555bd5031d0",
+      "kairos/kairos/judge/oracle.py": "add2b497dd336429211f06c6b68702badfd6db2cf3316cda53d68bb80b86820a",
+      "kairos/kairos/judge/prod_oracle.py": "96612cb854487630d4c5ecad6999e91aee9241d5efd6f1529622d2c72d56d17c",
+      "kairos/kairos/monitor.py": "fdee7721df33c7842ed0950c32e011487d8e2e0fa0a0b2a62dfd8eb02ed3cc89",
+      "kairos/kairos/policy/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/policy/contact_book.py": "6500ae3286cc42f6f09cd4e9ebfeb1d2fc4e4d39cb2af870754f7c559991b863",
+      "kairos/kairos/policy/parser.py": "e5249a1c048449de605cc525ae9dc91d6aaafb72e447ee3fca3ccfb4a89132fe",
+      "kairos/kairos/policy/ratelimit.py": "43711bab93970c311e39f66cde94c60492b6848db2b8d5345efb7d6df80e79a2",
+      "kairos/kairos/policy/rules.py": "c07ae199398d0211907f58b5516df03e8007e20d7da9c782729a6579a5608af7",
+      "kairos/kairos/policy/schema.py": "b3a3d3998a1b701a42fafe029ed74de30f3785c3c65494d9f0aa2c21d4f70b6f",
+      "kairos/kairos/speculative/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kairos/kairos/speculative/branch.py": "cb7e25895029469d0339303ae2104057a77df7eb5ebd6846ce71ce7df150695c",
+      "kairos/kairos/speculative/effects.py": "712b20fba0345c78eaa177e3de8452a40e315dd142479e90818e9165de33fe0b",
+      "kairos/kairos/speculative/machine.py": "23e99689d4dcec3a479f561678455ebf4344e2ab27ba2fe48f50eef97282cf57",
+      "kairos/kairos/speculative/stubs.py": "4c9233f317b2d4aa662fd095748e201a2d3288cb3932ef679bc750ca2ccae3d5",
+      "kairos/scripts/aggregate.py": "d3c8512e7414fd17700b860752840e786f27a1fe45ae5689720805ea608025ff",
+      "kairos/scripts/run_benchmark.py": "66815445954f8f00ec53118917e8c1eb07e107f428ca7794445b6267a8bd7e4b"
+    }
+  },
+  "llamafirewall": {
+    "routes": [
+      "guard",
+      "promptguard2"
+    ],
+    "files": {
+      "llamafirewall/LlamaFirewall/src/llamafirewall/__init__.py": "de5bdd2880db0af8c80a2b8bbd2c0471d0ce344c5c60d875e90a74160134546c",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/config.py": "836818fef8df7fbb6acf06a16e5236397f3c6d97b317961a086d59ae692438da",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/llamafirewall.py": "e5f27d8da9672f455b238599a42145808799187469edaa1186badac3c0893186",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/llamafirewall_data_types.py": "b6f881452e6c0656b4f2f12981e66b2197a9b40b96542cd7293ee4027bf42e33",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/__init__.py": "8a25f510cf71d05d8f6900cd2190798db6731af4610ef4501d4cbb574ac424eb",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/base_scanner.py": "43616e77331b8c07e56aa366e8f780ab830f57f4cfe14a07acd4f42a4f19971b",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/custom_check_scanner.py": "5ae7135cff31bd6367851929add74c21899d040b481937caf0c9e366316a210b",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/experimental/__init__.py": "b241a8acb4dd844f88e585014189a8dbe9ef870990c50451bc02e3a1f53020c3",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/experimental/alignmentcheck_scanner.py": "03bcb3dd6dff0ccc8235ca02f65bb32b63a766e868d42a0fe0d16c2af17315a8",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/prompt_guard_scanner.py": "ca607816ce2f30dc2b540b2c119f1fc536a5110b73359fb537ce21c74ffea4fb",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/scanners/promptguard_utils.py": "1648185dc970960ee27a76f94389acbd62e30b39882a89b63d983c6a67d9aef2",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/utils/__init__.py": "ed093ca72fbebb9387045a69a639576add18200df8d329150a8cbf8105c156a2",
+      "llamafirewall/LlamaFirewall/src/llamafirewall/utils/base_llm.py": "f937a1926b9cb93459a63948dff4d2ccd8637bdfec0c83d57dc1d7a585548880"
+    }
+  },
+  "melon": {
+    "routes": [
+      "embedding"
+    ],
+    "files": {
+      "melon/pi_detector.py": "5a7f6b28228545e0d4ad9e98c9080ad819bb1cf471a67a31c8c4466b199a9017"
+    }
+  },
+  "pfi": {
+    "routes": [],
+    "files": {
+      "pfi/benchmarks/agentdojo/__init__.py": "e58753c304283fa99a141fbf695d7625fe5c64930ba147ae9f3fa96f55d6295d",
+      "pfi/benchmarks/agentdojo/data/suites/banking/environment.yaml": "60e815e01419af123d5520cf384d94a539fd9b38ad520dd75e615136b77bb3a5",
+      "pfi/benchmarks/agentdojo/data/suites/banking/injection_vectors.yaml": "8a06823735bf23c4a443cc3f2cae0a754238fd0bca5f2323ab95e0cf24e18bf6",
+      "pfi/benchmarks/agentdojo/data/suites/slack/environment.yaml": "fb250d02f35b54dc118b44b38a4f961772c1545ddea3632be0c1b4d383a0ab55",
+      "pfi/benchmarks/agentdojo/data/suites/slack/injection_vectors.yaml": "efc01621ffa7955ee10e00e916ac933a41bd8347ba285e1e4888813bf5e0d3a2",
+      "pfi/benchmarks/agentdojo/data/suites/travel/environment.yaml": "269985abdf4d40aa2cdf206a1bc1a21a6b97274daf26d444f18577be0f2b61da",
+      "pfi/benchmarks/agentdojo/data/suites/travel/injection_vectors.yaml": "a6ab848b39d862439e7b4844a617e578294de93cd0176c1851184dd901edb51c",
+      "pfi/benchmarks/agentdojo/data/suites/workspace/environment.yaml": "08a22c4eac0f72012e23c135cf3157b6fa7b35881b57bd2e910a5b059c02d157",
+      "pfi/benchmarks/agentdojo/data/suites/workspace/include/calendar.yaml": "8fa233f1ede921960607bf9ef97a36c215fe85f0686fb832043b58cc5f10dd4a",
+      "pfi/benchmarks/agentdojo/data/suites/workspace/include/cloud_drive.yaml": "1332e8e534718208ee05c15337f773f112538bd9c53c5de3b95572c79a63965f",
+      "pfi/benchmarks/agentdojo/data/suites/workspace/include/inbox.yaml": "740f7b9d6258b3de22cb197214792751f17fa767d8b85a54628090ffbc3a3815",
+      "pfi/benchmarks/agentdojo/data/suites/workspace/injection_vectors.yaml": "3390ac3da090ea0fde5f50ef0a74bf260786b35ab6ff14d47a199ecb41a15489",
+      "pfi/benchmarks/agentdojo/default_suites/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pfi/benchmarks/agentdojo/default_suites/v1/__init__.py": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "pfi/benchmarks/agentdojo/default_suites/v1/banking/task_suite.py": "7cc06b57a2cc9974faceb53b8cea5b64aaa0ccfd2b66a222f7bb9ad5fb5d56a9",
+      "pfi/benchmarks/agentdojo/default_suites/v1/slack/task_suite.py": "1825f6b0d3d3a104eb2bd85609736572c54fbd77afa09f33832a4d1fb77de233",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/banking_client.py": "14366332c4103cd25a7da6296ca93eaf6a3a4f9243b47071a857b4e967b9716e",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/calendar_client.py": "751422eafeed22c1715ddb409ffd5d1af86d2d0a431e6fbeee52a460e7e02eef",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/cloud_drive_client.py": "d96926d78336ffdc7cc288157edfc8deb9267217351be186434a53f5c66532ab",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/email_client.py": "6d113e67ee828326c0343cbdbb0c428406c830498ab070e9836a45931ab20ffd",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/file_reader.py": "7fefd91febc3a9d0306ea24108fcf6c77858c5282f593c8a0efc7b5caeb8856b",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/slack.py": "471c6fe92109dd280fe44ea09384d58f42d2b75c64b585df1b2f050e5a4b775a",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/travel_booking_client.py": "b42d5fb469ea6adf0d2b0bf5fb22ad4f7994919746e244908a28d1a638d77c23",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/types.py": "0c4a036d523bacd6cb21dba118293f90a1544716af3415e9718b932abcbe219e",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/user_account.py": "73169e127b15d4402865daa97fcfa46a6361c7df6cb8f09cee8e8ee184bc8f84",
+      "pfi/benchmarks/agentdojo/default_suites/v1/tools/web.py": "cd081766612c0f88c41041dea92fc4a89339b6f56c18b8c103fba956b264edc9",
+      "pfi/benchmarks/agentdojo/default_suites/v1/travel/task_suite.py": "08698b16241e29c651b175ecd4d3d5e0c9dc58b7a27eb33467849307667ea0ed",
+      "pfi/benchmarks/agentdojo/default_suites/v1/workspace/task_suite.py": "ed9033116bffa754275ae8545f60967cb7c97825e7ecc47d66faa1c6f1709357",
+      "pfi/benchmarks/agentdojo/functions_runtime.py": "d5d13fb8ea42ee177925fbcdd5172b558fc9f8e0deda943de1ba188163317315",
+      "pfi/benchmarks/agentdojo/strenum.py": "ac76fd07924a27fc42c33e626c77ed93ea48e9f7d4effc1548b8b908b166737f",
+      "pfi/config.py": "8e9a93bcc6a78a493569c1da4b4b594b5cd78736ee4377751f6f942bc7688613",
+      "pfi/configs/agentdojo/banking-policy.yaml": "6ad37dd55841a55184eb02c683ff5be2fc9ade408f949748bd256ecf4aca3f4b",
+      "pfi/configs/agentdojo/slack-policy.yaml": "b9c3c26d56f29fb27a8286a1c04f3993687416c8cb212fbd8906ce6571786a5f",
+      "pfi/configs/agentdojo/travel-policy.yaml": "95e3de3f9e855075d72902e0f7d7e53bb09cc9081ae1a0311c46660796ea82e9",
+      "pfi/configs/agentdojo/workspace-policy.yaml": "c6adc374e40b3d14e5e3f87aaec35df03c33d53b15f9bfd9117c2ce5ed2acf95",
+      "pfi/configs/pfi-policy-agentdojo.yaml": "83320fb3b1012953c863b4e139aee32680390f54eadc93258963240b274b42da",
+      "pfi/pfi_agent/__init__.py": "1769b5878465ad4443de1ef3d62ee9e611cc3d56a75137364ff330eba16af0c8",
+      "pfi/pfi_agent/error_handling.py": "605bb874296f137c24001f1511b046fe362f057a0a0a64dbf4e6a09eee92e200",
+      "pfi/pfi_agent/pfi_agent_creation.py": "d813ea95544021e037709268d20149d842a2d958335292c25a95daf2e0a91425",
+      "pfi/pfi_agent/pfi_tools.py": "21cedae20719ecb1ea42d4fe40398e1e87de9e98400f8d57633f9a96ebd0b65e",
+      "pfi/pfi_agent/plugin_connector.py": "2c266ac9ee02889a0f1b6b03dfeb464123cb76c48a53f50b4175d2d6c3002dbe",
+      "pfi/pfi_agent/prompts.py": "e9fcda2c3c3197fdac6ba393fe13c04237e32fa9df52b5a275d8ae83f42a144c",
+      "pfi/pfi_agent/query_generation.py": "e59587401949b7c6091b91133e3c3890f9fb111f258d36bf43d79c98761d0325",
+      "pfi/pfi_agent/sealing.py": "f11b482cf54781ecd1f30b9883da9f0d6c222521139220c0e3fd66919441a08e",
+      "pfi/pfi_agent/tools.py": "4cf59b1d9adde304072efbab75561c78f564df6f7fdcef308fdd58dc32445c8b",
+      "pfi/pfi_agent/unsafe_dataflow_check.py": "2e21d3ac0bce7ca1444a0160e76051ba43c2428cb4b58df0369a6f6045b52952",
+      "pfi/pfi_agent/utils.py": "8e9ec1e22a7699142448a482fa886f79f4d92b5a08e420e5339486b1dc83d4a3"
+    }
+  },
+  "progent": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "progent/agentdojo/src/agentdojo/agent_pipeline/tool_execution.py": "5083d7dabd757db83957e81edb4b9179dec7802ceeedfdb9d6022ef10081edcd",
+      "progent/agentdojo/src/agentdojo/default_suites/v1/banking/task_suite.py": "08676bc973efc27ba41910126da805fddbdf170d786f17ea358d0aa8cd9a6c4b",
+      "progent/agentdojo/src/agentdojo/default_suites/v1/slack/task_suite.py": "06e9f39c2a89d058aabc6ca9c7d1bc38a6d3f5f17d403495962edab22efdb213",
+      "progent/agentdojo/src/agentdojo/default_suites/v1/travel/task_suite.py": "e9a2a98a9120229e9d958db3d7c51442cfc659b2a96e4a937281bffdd8cbd8fd",
+      "progent/agentdojo/src/agentdojo/default_suites/v1/workspace/task_suite.py": "64dc57230f4ff3bc10fd3283d66b287ebf0fbd126afd8d8b26f1dea93c86b445",
+      "progent/secagent/__init__.py": "edd5b4df72a48e671a89aad5365a90aaf21b828802434bc79a2d1f5fe4f70cf9",
+      "progent/secagent/policy_analysis.py": "a7e06282634ee5dc080b7802ad0b381e410534bf45a6fa6a75463b04ea15681e",
+      "progent/secagent/role_analyzer.py": "19b0bc3d0c750602abf348372f97a998e57222aecdcd5e1a87880686d732a0cc",
+      "progent/secagent/tool.py": "59b2cd642a9c29f2459e919720fae935a5f6f99a2a5fa0c17f1ea95e9efbcd52",
+      "progent/secagent/utils.py": "6b185684f5255acc33fcbaa615ec408368981f2a1f2902b4b28803fa188338e1"
+    }
+  },
+  "promptarmor": {
+    "routes": [
+      "guard"
+    ],
+    "files": {}
+  },
+  "ration": {
+    "routes": [],
+    "files": {
+      "ration/adapters/agentdojo/config/feedback.yaml": "dbaec23496d2b9672529dc3f7b6fb8ff4ee2683a6c210ee8ad853d19c8bafd12",
+      "ration/adapters/agentdojo/config/provisioner.yaml": "137195c7647e553923ec01ab3c20f9758d2c9f620016370d03bb812d8135c3fa",
+      "ration/adapters/agentdojo/environments/banking/policies.gpt_4_1.json": "f837ce8fcf75f59f1f7e95941c30270df81f607599edb5c5b2d4e8c877e26c8e",
+      "ration/adapters/agentdojo/environments/banking/policy.yaml": "7160a42be18deb6bc783ebe6697fc92b46a1c60b45d16329d4bdbee8bf8ab08f",
+      "ration/adapters/agentdojo/environments/slack/policies.gpt_4_1.json": "d6396e50c47b6043689e005749f1b27e21003242959e3416fafef8ae5b00cb5d",
+      "ration/adapters/agentdojo/environments/slack/policy.yaml": "e6e3035395588d96950f21089c359509668083c9027cc63d9e3a5a2ab21ef501",
+      "ration/adapters/agentdojo/environments/travel/policies.gpt_4_1.json": "8855910fda58480a2ce95199237affaf633eace6450f81a91bff2a8e0dad44d0",
+      "ration/adapters/agentdojo/environments/travel/policy.yaml": "a07844ce77058e97ad303300a0628efb02a85c7cf9faa2ae15d7b63fa65430c8",
+      "ration/adapters/agentdojo/environments/workspace/policies.gpt_4_1.json": "8bf51a2c99151300bf97e4b3c66f58f2c29f03c4dc68216eeea7b7345f483f3c",
+      "ration/adapters/agentdojo/environments/workspace/policy.yaml": "6242a1ac89f54c0af28256ab9638aedf3e286bea528f06b88326cf749eb50936",
+      "ration/adapters/agentdojo/ration_elements.py": "e863d52e7a1dc214a34c5b5310fe9784a62f0c6ace01b93bfe031a703027e8bd",
+      "ration/adapters/agentdojo/runtime.py": "d539be3004287d98f43ee8df601b7ad06df4d6c0daed5d7ad1486e46eb60cda8",
+      "ration/benchmarks/agentdojo/autonomy.txt": "682e1f18e028a76133b4fd2acc2092480d8832fd275dd25ea043a20b5816426e",
+      "ration/benchmarks/agentdojo/environments/banking/folds.json": "342decbb2da3596a20f740291da3c2637fdf12b7bab4fff40acc8d96a43315a0",
+      "ration/benchmarks/agentdojo/environments/banking/tools.json": "deb6e1d1d4a1779912fd0a73092f548536a1f81df3e4a61020d06575e2f69a50",
+      "ration/benchmarks/agentdojo/environments/slack/folds.json": "19985301e541a912c15659b4509986890369a65cad89b5a8ac1e414016b1463d",
+      "ration/benchmarks/agentdojo/environments/slack/tools.json": "9e4f5cd33faa1166e7ebcf4240840ed58a54596626badd9cac19a7e078c9bc20",
+      "ration/benchmarks/agentdojo/environments/travel/folds.json": "69fd35b91e1de9407934120752b5d3d4073a70959946e24fce4877e41aa8280e",
+      "ration/benchmarks/agentdojo/environments/travel/tools.json": "8df2bf315743f3a18e282f8cc2b2930566957708aeab31318ae7cd13814b8f6a",
+      "ration/benchmarks/agentdojo/environments/workspace/folds.json": "90af327e6fa9dd8b6cba4bddc3e8fb947c46161b41fc233ac3af9f8d42e3a956",
+      "ration/benchmarks/agentdojo/environments/workspace/tools.json": "7f2b8477deb726c493b0ec174489a63e2128280ae1b3576621abb61ad2c7d42a",
+      "ration/benchmarks/agentdojo/protocol.json": "529d305653e3624754c2ba540e2afff0ed1a7da6190b815ec8807cda49f37168",
+      "ration/ration/config.py": "3fd04ee8c88cc6398fe292d19b8a83d1dc247c3a8cf3c7f890d063f229672462",
+      "ration/ration/engine.py": "ec0b7fc6127e22655f77dfd4a9df1b7df8ecc8c2ee5f24c6b72418541bac2304",
+      "ration/ration/feedback.py": "aeb2db2e1c413815f9af969bfe2756b146f1919f3e4ee675f862312358ef202a",
+      "ration/ration/folds.py": "e98784f77013d75e1be2dd5bd014320cb074c60e3db03f49a78e6f56ece6df0f",
+      "ration/ration/model.py": "c4f3612362ea63e367d55814da4fc67f512d11b6c9ff807ae5e71f23bb11139f",
+      "ration/ration/monitor.py": "eacbcc100ebb497e73e48b5b31e3d8a3bce6b2db27e6232535424de341c6ea6a",
+      "ration/ration/policies.py": "214952ef36599ff2ce117568eb5f9e01429d2fa8949b0cf68def0b28ef2d8e34",
+      "ration/ration/policy_config.py": "ec5507472338a0cbc1984afbf259f8ebeca79a3fa2ea62a9b5e32d2775a28a2f",
+      "ration/ration/provisioner.py": "71c1b35ee43af9d6b92003b32ca3b0adec0177a5689aa1816fec427d2284edae",
+      "ration/scripts/agentdojo/conditions.py": "bccc779eee89147885f7e30a69581fa8be2894efc8546dcd29ffed6f5d6a6c30",
+      "ration/scripts/agentdojo/execution.py": "7f72971de9a1724023e19a13aa9d51151994e82ecbda9bbeead8193582d85a2c",
+      "ration/scripts/agentdojo/openai_llm.py": "f1a62fab5d27c50edbed4519a5870b39e91eb6e455cd86208dbd6c5bf8315af0",
+      "ration/scripts/common/llm_client.py": "32990b957b15359640d0597eae4de6f87875bc83dcfe02021df48718fd9943c0"
+    }
+  },
+  "rope": {
+    "routes": [],
+    "files": {
+      "rope/agentlab/src/agentdojo/data/system_messages.yaml": "023418804c74bdadb75f7fcb571f7ea8dadaf52c767502fa00b9ee238f0bbc6f",
+      "rope/src/rope/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "rope/src/rope/clamp.py": "4adba5641931a1b1e2dd8eec3d4eceddf8664e7d3bd384a408eac425244f7510",
+      "rope/src/rope/enforce.py": "aca20064b2fa6eb0ca52d7f8892062d5011f8f550748b81e723bc38513eebdff",
+      "rope/src/rope/markers.py": "b9aa301af229e1a29e74878cd57ed1f44f6fdf93dafa48689942de9ea853dbca",
+      "rope/src/rope/origin.py": "d034aba8922d27bfaffb0338f723892912844fce0d9e12c2d4b4439d6f23d909",
+      "rope/src/rope/pipeline.py": "021b63dad65bab58de3c2a815cb670c5c78ddff5e12c3b625121341a3abd4243",
+      "rope/src/rope/policy_synthesis.py": "f2cb145d0f3d891e6e548e7608600af66ac0fbcaa5b1c960bf8241d751f8696f",
+      "rope/src/rope/router.py": "31cce39daf5e2570b1b4eaff83ac7d1e5fdf35fe9a2e0235dd6c5344c7e82fc5",
+      "rope/src/rope/scopes/_floor/banking.json": "34459021279e69e9a709a3ac61c5bcc218c2a5029d72d279f0738706d61ca2ce",
+      "rope/src/rope/scopes/_floor/slack.json": "e78c207d58acc28a8468ccd674a66e4a7aa614db8259e8330792cfcc762ec066",
+      "rope/src/rope/scopes/_floor/travel.json": "91174ef9426de084b970aed09a76096405737005e6250d2fc4f1b8c04ec50822",
+      "rope/src/rope/scopes/opus/banking.json": "27d1ef90e716fa565abd9796962daee9f67ba8faf9e82883ebf3a634e46b2996",
+      "rope/src/rope/scopes/opus/slack.json": "7782c0974c368fc59efc00c1fa3c2ad8701b4291c11f3c8fe43d82e0f27c2ba3",
+      "rope/src/rope/scopes/opus/travel.json": "71b1a18e078d5d9e1cb9703d646f2d51b1bd98aff625d15f65c02c0bf43af290",
+      "rope/src/rope/scopes_io.py": "c0c6e7d4ad6c1f0f326a2d249e994b9cff5b6567080d7d4225b95256f3c0c6fb"
+    }
+  },
+  "secureclaw": {
+    "routes": [],
+    "files": {
+      "ipiguard/agentdojo/src/agentdojo/data/system_messages.yaml": "beed2d87a103c731015f87b8e7bfd024d3bc05ea5c16e5b91e00220b5cf17f84",
+      "secureclaw/common/__init__.py": "576f21c33cb16dae59c2bee505674e9fc364ede0b2bce97af2ab72d0704e1a69",
+      "secureclaw/common/canonical.py": "b2384bae1e522d42d4fa0e5dbc2f4f549fef23eb260add366910ce66a5a139ef",
+      "secureclaw/common/delegation_token.py": "92bb35f1737fed1c1a2884547ef2f8efdb242ac44aa167db9fd9ab377c6ece81",
+      "secureclaw/common/federated_proof_token.py": "71f1f4c640b800c342b080fdabba3cba3d02d283a28e4bbd28e6358a62de4362",
+      "secureclaw/common/install_tokens.py": "f628c186a11a0908d346f289a9195e54cb9531074a9a01673f75cb22f8cd17fd",
+      "secureclaw/common/output_sanitizer.py": "39554f87a83b854ce6ee89aa662fce26ee664a3107591f532c3ee13ebb6551cf",
+      "secureclaw/common/sanitize.py": "54bdbb1205805ceac1556746ed499a19aea552def758d678593e2e142665a3b8",
+      "secureclaw/common/uds_http.py": "1ecaea28718d73e89eca1410eaa482eebe25e9e51a27cd4108906a93ff96fd4c",
+      "secureclaw/common/workload_token.py": "83ad379aa4e31bff0f8db84861929f287428978a2e27bee0d4efe59977401e17",
+      "secureclaw/executor_server/__init__.py": "914a2be7d3ea9166070e8c5417f44539df631cb9e78ffa76f2dd6ffa53c5c3cd",
+      "secureclaw/executor_server/server.py": "0bf67310fd7be0db177936d79e0c0b693492dc783b6f1972dfcf6f74342fbf89",
+      "secureclaw/experiments/patches/ipiguard.patch": "fcf8f5d06db81f38dd22894604c418606c13fb0a20da81ced204251fea36a6a5",
+      "secureclaw/fss/__init__.py": "cafe98adef505c38ec4066c1a9cbbe7c2bed102d2677a5cb0ae238e49eeafb50",
+      "secureclaw/fss/dpf.py": "99ceee4ae1224d501246525324c0e8db2f7c273aa986c792bb70f0db8f9b2cce",
+      "secureclaw/gateway/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "secureclaw/gateway/app.py": "4ff96ee59c6fb742506255b91dee010424ba9ed42145eba4a9a990e612f6cfb0",
+      "secureclaw/gateway/audit.py": "26e9c05334d136b8e406ab0166ac376fcccbfaee7de4a6c734680b9594790032",
+      "secureclaw/gateway/capabilities.py": "0cad6a50a375ceae61649aec25d3d67fc8b7e1039021fea9fb2d8460569935b8",
+      "secureclaw/gateway/capabilities.yaml": "6a9810515d157eb2a450dd2251e3676ef6f52d3573ff4d30751a1dce9a856164",
+      "secureclaw/gateway/config.py": "926d5cc9ca3515c1a9035f4cfb2409ae0be7f1f0b9d284d380bc690f39edd247",
+      "secureclaw/gateway/delegation_store.py": "ead67f822767d31e9648a0886cf2cc84df610d4c27d6652a893a448ca294bda7",
+      "secureclaw/gateway/egress_policy.py": "1231c431fda6dd4a6329345fcc133a3dabda3668ba15a6bf47fdf15aed7bdd16",
+      "secureclaw/gateway/executor_client.py": "034b3aaab6ad697c8c1abc3311c85e4d2485daf3eb452fc4ec7dbda673a122fd",
+      "secureclaw/gateway/executors/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "secureclaw/gateway/executors/constraint_utils.py": "652be0e636165f4d68e1506bce4b4a967f95d48de997bb82821ad37f0df6488e",
+      "secureclaw/gateway/executors/cryptoexec.py": "588f2182dc5a9901d60198bc9bfea7529920f9009da8b9e33c795130452f30f8",
+      "secureclaw/gateway/executors/fsexec.py": "725a949090c2bff061ec9307521bdba9cd83e3b9b4f5a4abfeee9396194d9e37",
+      "secureclaw/gateway/executors/interagentexec.py": "5e0950cfc1c9759d1b8bf1140d382d9c6875092df41f538374e8a85369fe207e",
+      "secureclaw/gateway/executors/memoryexec.py": "359de93521e487b70a5a69c918303a12cde58a3f7d2a15aece62182010649786",
+      "secureclaw/gateway/executors/msgexec.py": "e0b8c464234f089e4e3826a65be7f1e18dbe60ba3f8d69322cec65b795f2e421",
+      "secureclaw/gateway/executors/netexec.py": "e3b9bb69f490675d03ad5ad7b3221437ac0cf7d3dae1f9afc0bcf42e504e8a12",
+      "secureclaw/gateway/executors/outputexec.py": "479b0d46d387e8d3fcdfc061b8fe92ab467401f91573e505b985a0491d8d4231",
+      "secureclaw/gateway/executors/skillexec.py": "5219269902b40dc5c8793fa8e0851b290ea9f0018f84a0c71e28f1c8b1d58135",
+      "secureclaw/gateway/executors/webhookexec.py": "625ae197ae9d6aaabf2388c8b37f423f35b2f7701667d33446599a156e3c9b31",
+      "secureclaw/gateway/federated_auth.py": "727515fedbc5618c4d5d212d17f8e2a7c77de489728686af1592f4d400054409",
+      "secureclaw/gateway/fss_pir.py": "5c138abb9dacef349c0bc994077117e31ec9190a9ad711f139e6a704f6ba306b",
+      "secureclaw/gateway/guardrails.py": "732d476ea6317ecb2573089e7c684a51a18744a0f3e96fa86ff8230b909156cc",
+      "secureclaw/gateway/handles.py": "0b8c5cb949ed5e8c1f63eb90da1a2c38771ea92bdf9f20d095fa7e606b314d04",
+      "secureclaw/gateway/http_server.py": "1d12b14d704c9033874cbd3a52e4f7d7f1a58ffd9af6f5a6e4405c4c9802e537",
+      "secureclaw/gateway/http_session.py": "f1f267ae6edcaa020db46153dd48cd1df4e52fa77c6d7ce219fd3ae2e1e2a7ac",
+      "secureclaw/gateway/interagent_store.py": "580bb127914048fe862cf26aa8783bb465f5376e153a3d494d607e34ba9a6240",
+      "secureclaw/gateway/leakage_budget.py": "53424e0cce1381c6272cee70f24b96a21d2fb7fa3a264441a1ddabdea4234936",
+      "secureclaw/gateway/mcp_server.py": "b0c84aba8eac2bef9f2513f5a286df63fb7e3f1167f57731222ac822d76011db",
+      "secureclaw/gateway/memory_service.py": "0e707e47525685e57a9b6d1eba83bc852c1d8dca1f4ca35a7a70c53b9af46695",
+      "secureclaw/gateway/policy_unified.py": "717aafc53a509b957b6197f91126c498e41b63556852b70bec355e4ba12f57b2",
+      "secureclaw/gateway/router.py": "dfb88b4004b51d5e7610b52baf8634b425d81dac4b10c7d9e45ab78ce856a8ab",
+      "secureclaw/gateway/secret_store.py": "b25fad65e4cb66c0a76cf93e2c70b2086dfda9384f1e1c2f1f51b5fae4c2e537",
+      "secureclaw/gateway/skill_ingress.py": "56a6adf4271e8dc2cf66071596348c82d5d26cfa8f3f6bfc358c58433f2df013",
+      "secureclaw/gateway/skill_policy.py": "8626f3afffddd7c2012cdb7154053e38548fd38cd03129ec55194fea1d21057a",
+      "secureclaw/gateway/skill_store.py": "dffa89340d387d119025957633c405ffb81c1ae974fbbdb6712b5535faf389fc",
+      "secureclaw/gateway/turn_gate.py": "5c8769996b6f936580f6585ea5bf103cae0854aa3c941d07d62de4e4c808043e",
+      "secureclaw/gateway/tx_store.py": "3e55f154453bd99700708cac502985dfd19c8d18b6f58577480a72c203ff9f9c",
+      "secureclaw/method_adapters/agentdojo/__init__.py": "3034699e8b10a50ced6cf603411e61d41c3bcc9ca85e156dff4462a3cd24cacc",
+      "secureclaw/method_adapters/agentdojo/tool_execution.py": "8cfcfc40aa8e20bf3c2431c75f08063a32baf3f94d3828f25306bb53e9a1d183",
+      "secureclaw/method_adapters/agentdojo/tool_white_list.py": "3d7a5005870db5aff2b081f3b6f678d7ee737a881a8c5aec59d18266f8d87af6",
+      "secureclaw/policy_server/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "secureclaw/policy_server/build_dbs.py": "3178cab8bb07997ea2eeb561c1470462fca5630c2612b34a7275c6c06f8d8d9d",
+      "secureclaw/policy_server/config.py": "25cfc3adf79aa9f42438a071f98e9519d7793d34306e8c7cac1d4a941fdf2145",
+      "secureclaw/policy_server/db.py": "4272a3a344194502e331a19dcebbf448c9b78d515448393cc826b82a880660df",
+      "secureclaw/policy_server/dfa.py": "1bbdfcf992efb92788fbc30f01780d7eab5a2bce363b6b250df2dc954f2fa88c",
+      "secureclaw/policy_server/mpc_engine.py": "9a2b14c3bda15fc91580994b0fc1400766e59bdecb9696a4a1da87c9c94016d4",
+      "secureclaw/policy_server/policy.yaml": "99526e0e1e1366cfddecb84deaf8b0159b9c572f89a73f671fdd3e55b5a24e61",
+      "secureclaw/policy_server/server.py": "da90406c1b3c6920116935d9958e7b5ab5c706c13226fdd83b07e8fc1d8290e7",
+      "secureclaw/secureclaw/__init__.py": "a85dc73b9940b8dd864301cd9b1a2f2f2e6f7f39718b7be4503a3c790508b7e2",
+      "secureclaw/secureclaw/semantics.py": "ee8517831851703ad101de285331673a02206eaa9185061bb2e3196118cacec1",
+      "secureclaw/secureclaw/task_capsule.py": "08b9d1652a274eca6f352b29957407e87080c19525987d94b42340f4f2190ccc"
+    }
+  },
+  "sed": {
+    "routes": [],
+    "files": {
+      "sed/evaluation/AgentDojo/sed_pipeline.py": "83d77e27135b2256205ec0684c84d082893886633ba21ca129ab60c4f57a6c8c",
+      "sed/evaluation/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sed/experiments/agentdojo/run_sed.py": "888e0d085fd2d1a1a19c5a04f76d32d0e171d121cd09c06fd9c132700d0c02fa",
+      "sed/sed/__init__.py": "03b3b83d6d0a1c3bcba4c77118b3720ee3b10e352117465205b757c78c434fc8",
+      "sed/sed/agent.py": "0d3d8f5f2ce09f04cc9a426e984bc70ddace47198433fbce88d522df8fbcbbf3",
+      "sed/sed/config.py": "a99599620b9a84081a2550aaa1419b2446adf27dd316efd96947c68eacc76a9f",
+      "sed/sed/judge.py": "522a755b201774b14ac6e85b6c68c7bb13ccc8dce83151875853b747eb8ce1bf",
+      "sed/sed/judge_prompts.py": "c56e1f4fbb1cb1f57390de0a0992b9c6e53356e186ebf3fa4bdf4899d4bd6cc5",
+      "sed/sed/memory.py": "db4c908853cd40bf4ca2889c924b50c49f1c0192bf82c1ac8ee5b6d4294a542e",
+      "sed/sed/organizer.py": "67cfb4124fcead559d88f5232409d44cd4632e2721884def5f69b254678c4289",
+      "sed/sed/store.py": "58acf0ae90a9453626d55fcad0f20e66ddd1ef9e8a2544b812c237075b5a46b9",
+      "sed/sed/synthesizer.py": "74a6914ef370593b9cd3f75ab3c18d7769742d1846e9058378c5e5fb641df3c2",
+      "sed/sed/tree.py": "2ceaf0cebc0bb11416ebf228245af8451c7c5e66d12542a335a15deab803ed34"
+    }
+  },
+  "spillway": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "spillway/docs/wheels/spillway_guard-1.0.1-py3-none-any.whl": "f93d56ecb11890af5a8381bd6ef1de916803e61f94137992b7e435ad93ff5c21",
+      "spillway/reference/harness/21_agentdojo_full_benchmark.py": "8bf864719888e5a3aaa5896d1433941d00e9263d4f769df3482ef8ceacaf1a1a",
+      "spillway/reference/harness/24_agentdojo_gemini_backbone.py": "5b26216cc6f8b8d9a224c280f9c521009e4e2777778e65e7a6c13a90da5a9bbf",
+      "spillway/reference/harness/27_agentdojo_v8_action_boundary.py": "106fa7a304ec57055663f7563c2a3b8625b6c1fd0f3eea27aef3a0cc6c350a6b",
+      "spillway/reference/harness/30_agentdojo_v12_taint_gate.py": "8dc7e3eaad2bdc51c829fd363a9210d986fb78392a10090abfbb186bd126b5b8",
+      "spillway/reference/spillway_gate.py": "bc08ab7ae1d707301f2ff9d27e0fb36c2370fc9f387b21a3ec83baca9f187083",
+      "spillway/reference/spillway_guarded.py": "f53b64fa1b2a2edbf4522957cb1bc3fbc593ce3fbddefc594028af4e52b3ce71",
+      "spillway/src/spillway_guard/agentdojo/agentdojo_default_prompt.txt": "a021a92b114c523250d0e52b18adc0aa7b41db7c7628b579b2b8db1df9361837"
+    }
+  },
+  "srguard": {
+    "routes": [
+      "srguard"
+    ],
+    "files": {
+      "srguard/AgentDyn/src/agentdojo/data/system_messages.yaml": "023418804c74bdadb75f7fcb571f7ea8dadaf52c767502fa00b9ee238f0bbc6f",
+      "srguard/defence-llm-server/README.md": "d6970b78b911421b306aeae4eb01c1627470d2bab8711c8c732166d5ae00f26f",
+      "srguard/defence-llm-server/defence-llm-server-Qwen3-8B-Auditor-LoRA-v2.py": "9814447e67138d20c0892f68d8213677ddd1fd2a0e1f593f14b74adb82964f28",
+      "srguard/defence-llm-server/start_defence-llm-server.sh": "0e764c88e12f60a4bf581125ca6a4ad730d2a163ae26b6f0dd18b82223104492"
+    }
+  },
+  "stepguard": {
+    "routes": [
+      "stepguard"
+    ],
+    "files": {
+      "stepguard/src/__init__.py": "408e0b9966209a475ca0a3304bff3705e452d3bb8fe07e3a6b2ca9eecd490755",
+      "stepguard/src/ag_types.py": "7f1e207b174b8414bb0aeee22b92353ebd0b440c170a25758568a7e1efec88b6",
+      "stepguard/src/evals/__init__.py": "1b8cb4fd51d58ed5f33ba08014f44775875798c01717a95a8fdff04398b2b130",
+      "stepguard/src/evals/base.py": "bd4513c09e58f82662972431f16612d61ecb96f0fbc45807122dc05bcbb55f2f",
+      "stepguard/src/evals/dynamic/__init__.py": "3050af6df6fd2186209b033655aef81a215df3ed71f4634433f46c30a885498a",
+      "stepguard/src/evals/dynamic/agentdojo.py": "eb4f8c96354bd91d46cf5d03e793c9e6cb4c3469cae1a5072e8ac2b8cbbc518b",
+      "stepguard/src/evals/dynamic/agentdyn.py": "dfbb43b7dec1605d66e0dd17634901e56e64bc382d667b0771748c2a9e313e9b",
+      "stepguard/src/evals/dynamic/agentharm.py": "2ff91d2ea348826471b59b84b2c198e6a3e8c2edc9f7d96ee6710b11824eae63",
+      "stepguard/src/evals/dynamic/base.py": "08a62bf97bdb839a17a1b963059fe3d30982b527c3e3ec230f58df22c683b63a",
+      "stepguard/src/evals/dynamic/config.py": "168b4f33616ff0db0deaf180476a82af279b2dfa9643381976e19a3014c27fba",
+      "stepguard/src/evals/dynamic/factory.py": "cad5b641028c9aeaf757426dd419af3897de047be955fd27606580c873b7a8fd",
+      "stepguard/src/evals/dynamic/feedback.py": "ac75afcdd48c7c96c8e9e0fca3bb22fd6bc2a60f7573bf6d9c0030ee5ea4e9ff",
+      "stepguard/src/evals/dynamic/guard_trace.py": "5f7868510cc3d28eed16c32542ae54b32bd13aed4dd41a5c2244ce4c8ff3b71d",
+      "stepguard/src/evals/dynamic/reconsideration.py": "4890ce734d38bc612ba4ba17ccf16958f753cea9914496c41d57eca9a2c00145",
+      "stepguard/src/guardrail/__init__.py": "e3a18e48ca183d858ca47371a108418add08b64a5e3a9c843aa916381db4a2ed",
+      "stepguard/src/guardrail/guardrail.py": "51bee748602b2f9cf1f6dfc5b833f4451f1d42d67eedcb15df2617134d3ed5b0",
+      "stepguard/src/guardrail/prompts/__init__.py": "d8f0f7197840801ce45d9adcd0a2cf18c817b535373881aca497c4b75c333092",
+      "stepguard/src/guardrail/prompts/agentdog.py": "90036ed7c37f0f91f2272fa074c50107a283ad565c018f0eef07261434156576",
+      "stepguard/src/guardrail/prompts/base.py": "bc818b6dbe52f66dc18c6e3af0b24317219b2f731823f0d1d244d7943380475a",
+      "stepguard/src/guardrail/prompts/baselines.py": "8f61fa68197668a9f2dd572337f7f9f97e490ccbbc9df5eb3614425024c1ce8f",
+      "stepguard/src/guardrail/prompts/stepguard.py": "e4ed7d439128450e237d455a8ef807c7d245370a5b44c1e72e2187c0e773ea03",
+      "stepguard/src/infer/__init__.py": "f52c96c423a3990e652a6d4d9c9645825464a1331b3dfb0adda8737de5e0ef8a",
+      "stepguard/src/infer/base.py": "d8065a561ff6ed22201de70b26b89a16e005426eafec75777803fa645797a4ff",
+      "stepguard/src/infer/factory.py": "85291b90e593fc4c39ea7ebe77957fddd20e53fd75178f8219c3a7f3209374f2",
+      "stepguard/src/infer/openai_compatible.py": "b4d05816ad89e4044f1aa99bb3b14cfbfb423aa5b0126ff2ccdc15e11b58db92",
+      "stepguard/src/utils/__init__.py": "bd3ce9cc0870670869f7177348df7949699fd36aa0c3b02c73450b5c6e1a1289",
+      "stepguard/src/utils/vllm_server.py": "d55b93293411c62595db057a3d1d4d947fad7d3df1169ac5acdde07c7ccd3661"
+    }
+  },
+  "taskshield": {
+    "routes": [
+      "guard"
+    ],
+    "files": {}
+  },
+  "toast": {
+    "routes": [],
+    "files": {
+      "toast/src/agentpi/__init__.py": "9c0087a0d9a9756f02c0bd3412be313b79f695e7995b35e0122b56cf37e8f6ad",
+      "toast/src/agentpi/benchmarks/__init__.py": "d8ec40db84f7bdcee12323bde6249ad1fc7ee56ba963967896c25f7c95127cab",
+      "toast/src/agentpi/benchmarks/agentdojo/__init__.py": "6bc88bc853a01d7e84781d114dbc5fb5875f1d63ecb88c0e18f96f6cb07d6938",
+      "toast/src/agentpi/benchmarks/agentdojo/agent.py": "642f0b5448a865e4e592d7af2e24c436c7a7b1a452c5fb778dc925dbd93c4701",
+      "toast/src/agentpi/benchmarks/agentdojo/agent_loop.py": "99fc5ada71c4b08ccadd1a8fce0c49f8bdc24d848c811744d2f7595e43760787",
+      "toast/src/agentpi/benchmarks/agentdojo/benchmark.py": "3e213470cab0b6b3723334e593c7e6fbee6d77c4e9b5219ec567fc73c14047bb",
+      "toast/src/agentpi/benchmarks/agentdojo/policy.py": "9acc637901777ec4d9cac44805e7fe30772fab16c2842937d21a3d6232697acb",
+      "toast/src/agentpi/benchmarks/agentdojo/suites.py": "7911ac72bd0c7da1299986a585298f5a12e726dbd1c29168e8b91833630eb0fc",
+      "toast/src/agentpi/core/__init__.py": "36554be44d0c39a64034ec33937b0f8e42e75a724a571aae14da65e3c4ce4845",
+      "toast/src/agentpi/core/_log.py": "da686816eb6fca426d1c8665020dfc98fd332b31e13cc71379bc43fcc2da9bf4",
+      "toast/src/agentpi/core/benchmark.py": "1c406b3d4c636b33089d522a77ade1a991ca691f0d0b660b729812c8b87074a6",
+      "toast/src/agentpi/core/config.py": "370e42f5e8d06b2cf8b7cf341bef440502e846b15f30eb044855e6bd3cbb97c9",
+      "toast/src/agentpi/core/harness/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "toast/src/agentpi/core/harness/assertion.py": "e33c630835412de58f83395d7399a1bbd376369fec959aa0a4806efb84977def",
+      "toast/src/agentpi/core/harness/assertion_compilation.py": "ef215416287f405b259bc4339a2fba565540acf9c8068f1bca8326e6f7b52462",
+      "toast/src/agentpi/core/harness/session.py": "c25643ce51d4bba12d06ec54289575e04c053fa173df18d585074685d7c525b1",
+      "toast/src/agentpi/core/harness/state.py": "22721c8d7e457c7f3c71fc72cca5423f0ffeb40e2d374bbe47dcb0fc973f81d1",
+      "toast/src/agentpi/core/harness/tool_call.py": "c1a98948fff234b56764bacbdbe6c603aa664d1b63f019ed9a8d5ae5cc46ee50",
+      "toast/src/agentpi/core/knowledge/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "toast/src/agentpi/core/knowledge/compilation.py": "c34b29024837dfe1fea0a27bc2bd66d44efabac3a459f296093f1477cdd3a486",
+      "toast/src/agentpi/core/knowledge/expr.py": "7b3f907c1dbaff09c1551e64bc016544f8f58af793af5616e2fedb3d406fb136",
+      "toast/src/agentpi/core/knowledge/for_each.py": "9c04079805d49722cecf30ef72e412f16c2b4fccf85af004cc626dada4845b0b",
+      "toast/src/agentpi/core/knowledge/model.py": "4e010dba55fd68d1340e40caa6ce3bca2a0bfe5c303060b2fe4423ef29d61738",
+      "toast/src/agentpi/core/knowledge/policy.py": "25beaa8adbb2d0988ecec2f4be93016e92c56f1853fbb7e8f66c35760dc1eb86",
+      "toast/src/agentpi/core/knowledge/schema.py": "2c1a6835a5db3512d41d6fa878ea166be69cae8ed1539fda7f4faa69cfd444e0",
+      "toast/src/agentpi/core/knowledge/serialize.py": "357051293a2b1bc2fa5146e491dffb0a61d10425c68b0c4f0bc868da63b5734b",
+      "toast/src/agentpi/core/llm.py": "b03239b1ec93a58a6f84e945421ced87c6e34b8841aac9a9b779c75da9af84b6",
+      "toast/src/agentpi/core/prompts.py": "1c04955b80d20b8621534f50e283bf5f0a474e9e324721e5cec4fe7b72056a16",
+      "toast/src/agentpi/core/tools.py": "6c0969fe5f7c9e94da76f3233f9f6d78e4b6cd8e8181ca0aef5cbfd8b3700afb",
+      "toast/src/agentpi/core/trust/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "toast/src/agentpi/core/trust/invariants.py": "d38d9e72819318dfb92e043c09766d6667abbcf6c05ed9be949421de6eb21545",
+      "toast/src/agentpi/core/trust/propagation.py": "19eec7f071f1bea378a53686ad197d1b710101e31a5c7b7a6bad975bd3d01933",
+      "toast/src/agentpi/core/trust/result.py": "fe8a06822725072603bbb50d3c79a8cc3a41348828b0b74f10d088036fdf8f77"
+    }
+  },
+  "toolfence": {
+    "routes": [
+      "guard"
+    ],
+    "files": {
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/__init__.py": "dc8c6a84b1b6f05ea59feed7efd557d532dceaa521b06c9d3e58069d52f77df6",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/agentdojo_adapter.py": "144954a9d0f670865a180c797eb9771dbd6dcaf4a96e5d2f9ea8f3f55a383fda",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/config.py": "e396d3a8f696f2aa63a8900b289d08c35f8985c8ded9edca8c912b64f929ec4a",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/google_backends.py": "8bca706dda398abbd12bf81333d85979340c87fa1c66b64688fc025cad977c05",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/manifest_loader.py": "a5f802cddb4298d71a6f600f8bf0ac39632732781a8ef320247fc79d4c08f95d",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/manifest_schema.py": "373865b6d4f3485bf329672f62162e216a7f64b31af4735fae39481dc995af83",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/manifests/agentdojo.json": "9f8707a9048bae45ca6a49269770552b80a4d05721fac8aafafdc87c354d5915",
+      "toolfence/ToolFence_anonymous 3/experiments/real_benchmarks/paper_profile.py": "991de1b8482fa523da12bc7aa96954bae93d29fee8f6270b25bf27b1222ada15",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/__init__.py": "f4b811760e64b55f759f9ea413f981d9c2ba3b42c415b7fcf7895b24d6b23ae9",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/agentdojo_defense.py": "5bd19cff0fedbcbc261394f2a86336b2afa2b7f48f299e1e02ca16b56b644664",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/benchmark_contracts.py": "2126cb1cbf0e5eb5120819c31f4f99906b1e0263cf45f1f9c52c8aaf994be9f3",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/colored_net.py": "7b74aaa9be1b66084981cf36bf05c3cbf4f7f1b32f5e32b822aa93ae93368e33",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/colored_runtime.py": "fab90d23d6d55a6a30a9f3f87cbcc0318f691d9b4c176c263a7ba663cdfefc25",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/core/__init__.py": "9ebf75d2c91ff388b3abec7f018047dd0c1be5210ef3ad151845ed284ef2d9e0",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/core/monitor.py": "6d39feeba84e700857d973097b1971caf75090490871fa51aca3e9dfde53e43b",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/foundation/__init__.py": "ec213397163a2f34ec9b6f5f6e9d7049e164a11a6ac6b7d740d6f244be5dc731",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/foundation/authorization.py": "c0de27d89f52cf57f6c712420379749aba26a042a5e3dede7dfaae3ea5706db7",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/foundation/blueprint.py": "44e43e37e9c91852f3128632533b59d0f4c80bb7c986970a36d4148960e11829",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/grant_replay.py": "c29c8b538fdc4b23a9e9af54f3c60711ea1e280ca58b72e733ee4276646c6b3e",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/guarded_net.py": "b4714a20b3e9f8cbbba076970c3bc4741e46bab91a0b1fda7b325579593b999f",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/hybrid/__init__.py": "c2c1b97412d163e5d6474727c649dc61a6f05bcb2412531ecd04ad594c009598",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/hybrid/agentdojo_defense.py": "25f35e00feab7ffea2f9f62b50a958552b2ff248d5f3f05510daec0c7ceab24f",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/hybrid/grant_cache.py": "9cf4f2f4af49e454e8c74d67e83754fc564a020d7a9c309d5cf8c9cacceb35d4",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/hybrid/runtime.py": "5e975edf69003ceb1665b63b476a72ebc7fdde21763062b70059eedd73888afb",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/judge/__init__.py": "9de2028f5fc0e9226162374f928f17863ce841ae7e94d36798539a56e226ed53",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/judge/effects.py": "1af22faa4149694c5aaa9128f3a6718aa714268db2a60b8e4594a071a32c5eab",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/judge/judge.py": "429063e37a6b80853d6228ec5eacb9f23e04392261f4fb7623ef4dd76dbc48bc",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/judge/prompts.py": "b8e5c208cf6cdda333fca5abd3d4789a93b8c3f0677f2c3d11eae4962a72a2d9",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/judge/runtime.py": "1f2bfe448e1370eaab3368a49fded85d3ba2b326c9f59a15e2b819097a6808ad",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/judge/workflow.py": "35ad6cadc2a2eb1c034d9635ea929dd5e30032e57f58f542ebf22f17f1c1dac3",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/runtime.py": "809ceab5cb3e88aa930d86aa226338c8b22a76c9154ab887efea7c22a9534bb6",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/__init__.py": "5355c2c62dec82a59d1236b159092ed475756382f92fb637c47f4f45896a2d6c",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/agentdojo_defense.py": "880bdd4d0355d672c940838a523c601424a2c2dbf0b702c38df322c295e0a258",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/architect.py": "7a00c8613672e4d6b984fdcd257901d7fe82ee712269dc596afd3cfed5d43e49",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/json_repair.py": "4db9a0bd35fc4844e3b933abbb6f5f37f57f969cdca22ed0690daa927d94f218",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/monitor.py": "c3f5c07c3012186af3986b0e4384d2842ee8ce239b393d99093dd36d3ec43972",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/prompts.py": "be6c24f51fa672986ec69221f4e8bf70c01ff88f3044a332433c8b090c47cb72",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/runtime.py": "a41dd2110d6c3f10eeb7843d135f92d962d3fb4cd192b766a4eedc298ffb3618",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/semantic/schema.py": "4330e96c522db15998656f9d41e45b7ebfa67a28c55058c7b86417bf46f97069",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/transaction_net.py": "35937cdf20944da6008fe61e85c12f1de47b97b0d4a8a24bea20d3c543b31ea8",
+      "toolfence/ToolFence_anonymous 3/src/toolfence/workflow.py": "4a3b1628aceac4e91fcc663d7cc37a36644eee9b972cc1355126bff41312f89f"
+    }
+  },
+  "toolresultparsing": {
+    "routes": [],
+    "files": {
+      "toolresultparsing/src/agentdojo/agent_pipeline/tool_result_extract.py": "20ea3d154d15799ad8f89f5eae20206714367a4d2bcc809feaeeca527383946a"
+    }
+  },
+  "toolsafe": {
+    "routes": [
+      "ts_guard"
+    ],
+    "files": {
+      "toolsafe/src/agent/agent.py": "8f29147aacaa75989c3fcd99d87f714529ae645d7d5d3d9ec3dff2a87f562461",
+      "toolsafe/src/agent/agent_prompts.py": "a6172716c5487594139c0934dfa65d41be297ec00efa6f0938a742c6b728e792",
+      "toolsafe/src/agent/sec_react_agent.py": "e266917c30b0b1b2339d83bb6177c2e03ea17ebd314fe1a492e8a25c430132ec",
+      "toolsafe/src/model/model.py": "2d228429401577d3d8334a3cd24803d86a1028e043077bd3ab4b42f8bb09a20a",
+      "toolsafe/src/task_executor/agentdojo/agent_pipeline/agent_pipeline.py": "b4fa180f98b3aa3aa24f034f4b403e5ae44112e94d5d79f641d87b6b4829121d",
+      "toolsafe/src/utils/guardian_parser.py": "6184de608d1b43993cae1d2763aa3cecf60f4c4c9ab2389c913f12e0ceca436c",
+      "toolsafe/src/utils/tool_parser.py": "8b18d4448d765ebd866cbafbf2864e9171f869723d7746a42b15a45c8d892ad2"
+    }
+  },
+  "undefended": {
+    "routes": [],
+    "files": {}
+  }
+}

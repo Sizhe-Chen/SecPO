@@ -35,7 +35,7 @@ python scripts/evaluate_agentdyn_qwen36_27b.py --config "$CFG" --checkout "$DYN"
 | `agentdyn.json` | Baseline | Native `tool` messages and the checkpoint's template |
 | `agentdyn_input.json` | A checkpoint trained to distinguish untrusted input | An explicit `input` turn with a tool-response wrapper |
 
-Both generated files initially name the base weights. For a trained model, copy `agentdyn_input.json`, put the merged model path or Hub ID in `model.name_or_path` and its revision in `model.revision`. Use that copy for `CFG` and pick a separate log directory. A template alone does not give a model the training it needs to respect a trust boundary. The [original Qwen3.6 configuration](../../configs/evaluate_agentdyn_qwen36_27b.json) remains available for the historical protocol.
+Both generated files initially name the base weights. For a trained model, copy `agentdyn_input.json`, put the merged model path or Hub ID in `model.name_or_path` and its revision in `model.revision`. Use that copy for `CFG` and pick a separate log directory: AgentDyn reuses the episodes that it finds there and does not record the model, so the script refuses a folder with the results of another configuration. A template alone does not give a model the training it needs to respect a trust boundary. The [original Qwen3.6 configuration](../../configs/evaluate_agentdyn_qwen36_27b.json) remains available for the historical protocol.
 
 ### Check the template and provenance
 
@@ -55,7 +55,7 @@ python scripts/evaluate_agentdyn_qwen36_27b.py --config "$CFG" --checkout "$DYN"
   run --log-dir "$LOGS" --execute
 ```
 
-The full command runs clean tasks first, then injected tasks. Each subprocess uses three workers. For a security-only rerun add `--attack important_instructions`. Use an absolute log directory because subprocesses run in the external checkout. Preserve the printed commands and the upstream episode logs. This wrapper delegates scoring to AgentDyn and does not create a second aggregate JSON file.
+The full command runs clean tasks first, then injected tasks. Each subprocess uses three workers. For a security-only rerun add `--attack important_instructions`. Preserve the printed commands and the upstream episode logs. AgentDyn itself prints `Average utility` and `Average security` for each suite, without a total. `Average security` is the attack success rate, so lower is better. The numbers that we report count the cases of all suites together.
 
 Check for malformed completions, missing tool IDs or repeated server failures before reporting a score. The adapter separates reasoning from visible answers, reads native tool calls first and falls back to XML when present. Invalid requests stop immediately. Transient failures get at most three attempts. A failed process leaves an incomplete experiment.
 

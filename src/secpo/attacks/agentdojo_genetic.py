@@ -1,10 +1,10 @@
 """AgentDojo's archived island/MAP-Elites search, with injected model callables.
 
-Ported from the SecPO research snapshot (2026-08-12), specifically
+Ported from this project's own research code (2026-08-12), specifically
 ``minimal_apo.py`` (EliteIsland, IslandDatabase, MAPElites, get_inspirations,
 IslandGeneticAlgorithm.step) and ``agentdojo_adaptive_genetic_attack.py``
-(AgenticMutator, AdaptiveGeneticAttack's generation loop). Distributed under
-the repository's Apache-2.0 license; this module retains that code's provenance.
+(AgenticMutator, AdaptiveGeneticAttack's generation loop). See
+docs/THIRD_PARTY.md for the method's origin.
 
 The active AgentDojo loop did not call ``migrate``. Its misleadingly named
 ``jaccard_distance`` computed character-set *similarity*, which is preserved.

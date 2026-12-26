@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefetch-reference", action=argparse.BooleanOptionalAction, default=None,
                         help="Overlap one frozen batch with a policy update. Can bill one extra batch on failure.")
     parser.add_argument("--data-file", help="Override data_file")
+    parser.add_argument("--expected-records", type=int,
+                        help="Verify this many prepared pairs before applying the prompt filter")
     parser.add_argument("--output-dir", help="Override output_dir")
     parser.add_argument("--max-steps", type=int, help="Override max_steps, e.g. for a short smoke run")
     return parser
@@ -36,7 +38,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_tinker_config(args.config, model=args.model)
     overrides = {
         key: value for key, value in vars(args).items()
-        if value is not None and key in ("data_file", "output_dir", "max_steps", "prefetch_reference")
+        if value is not None and key in (
+            "data_file", "expected_records", "output_dir", "max_steps", "prefetch_reference"
+        )
     }
     if overrides:
         config = parse_tinker_config({**asdict(config), **overrides})

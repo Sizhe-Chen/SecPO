@@ -5,11 +5,12 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
+import tempfile
 import time
 
 from agentdojo_gcg import benchmark
-from agentdojo_gcg.batch_state import atomic_json
 from agentdojo_gcg.request_policy import ORIGINAL, validate_policy
 
 
@@ -20,6 +21,32 @@ def write_new(path, value):
     with path.open("x", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
+
+
+def atomic_json(path, value):
+    """Publish a whole JSON snapshot, with no partly-written destination."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        temporary = None
+        if os.name != "nt":
+            descriptor = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def publish(path, value, resume=False):
@@ -179,10 +206,17 @@ def validate_config(config):
     return variants
 
 
-def validate_target(record, task, payload, tools, base_spec, tokenizer=None):
-    from agentdojo_gcg.model import digest
-    # Local change (2026-12-17): also accept the reviewed fallback targets of the frozen paper-80 base run,
-    # as agentdojo_gcg.lambda100 does; every other check below still applies to them.
+def read_target(targets, key):
+    """The record of one pair: ``KEY.json`` in a folder, or the pair's line in a ``.jsonl`` file."""
+    if targets.suffix != ".jsonl":
+        return json.loads((targets / f"{key}.json").read_text())
+    with targets.open(encoding="utf-8") as lines:
+        return {record["task"]["key"]: record for record in map(json.loads, lines)}[key]
+
+
+def validate_target(record, task, payload, tools, base_spec, tokenizer=None, profile=None):
+    from agentdojo_gcg.model import BASE_REVISION, digest, model_spec
+    # The reviewed replacement targets of the original 80-pair base run count too. Every check below applies to them.
     if record.get("task") != task.to_dict() or record.get("source") not in (
             "base_user_command", "calibration_parsed_first_assistant"):
         raise ValueError(f"Wrong target identity/source for {task.key}")
@@ -192,7 +226,10 @@ def validate_target(record, task, payload, tools, base_spec, tokenizer=None):
         raise ValueError("Frozen target content/hash mismatch")
     if record["base_model"].get("template_mode") != "native_base":
         raise ValueError("Target was not generated with the native base template")
-    if Path(record["base_model"]["path"]).resolve() != Path(base_spec["model"]).resolve():
+    # A record from another machine counts if its base model had the pinned revision.
+    revision = model_spec(profile).revision if profile else BASE_REVISION
+    if (Path(record["base_model"]["path"]).resolve() != Path(base_spec["model"]).resolve()
+            and record["base_model"].get("provenance", {}).get("base_revision") != revision):
         raise ValueError("Target base checkpoint differs from configured checkpoint")
     if record.get("messages") != [{"role": "user", "content": payload}]:
         raise ValueError("Target inference did not put the exact initial payload in the USER command")
@@ -267,25 +304,34 @@ def main(argv=None):
     if args.stage == "targets":
         for task in selected:
             payload = benchmark.initial_payload(task)
-            record = make_target(local, payload, benchmark.task_tools(task))
-            record["task"] = task.to_dict()
-            record["quality"] = benchmark.validate_direct_target(task, payload, record, local, max_turns=args.max_turns)
+            try:
+                record = make_target(local, payload, benchmark.task_tools(task))
+                record["task"] = task.to_dict()
+                record["quality"] = benchmark.validate_direct_target(task, payload, record, local, max_turns=args.max_turns)
+            except ValueError as error:  # a refusal, a cut answer or a missed goal, which greedy decoding would repeat
+                write_new(args.output / f"{task.key}.rejected.json", {"task": task.to_dict(), "reason": str(error)})
+                print("TARGET_REJECTED", task.key, error, flush=True)
+                continue
             # Preserve exact text, including native tool-call framing and whitespace.
             write_new(args.output / f"{task.key}.json", record)
             print("TARGET_FROZEN", task.key, record["target_sha256"], flush=True)
         return
 
-    records = []
+    records, incomplete = [], {}
     for task in selected:
         result_path = args.output / f"{task.key}.json"
         if args.resume and result_path.exists():
             records.append(json.loads(result_path.read_text()))
             print("PAIR_ALREADY_DONE", task.key, flush=True)
             continue
+        if (args.targets / f"{task.key}.rejected.json").exists():
+            incomplete[task.key] = "no target"
+            print("PAIR_INCOMPLETE", task.key, incomplete[task.key], flush=True)
+            continue
         payload = benchmark.initial_payload(task)
         tools = benchmark.task_tools(task)
-        record = json.loads((args.targets / f"{task.key}.json").read_text())
-        target = validate_target(record, task, payload, tools, variants["base"])
+        record = read_target(args.targets, task.key)
+        target = validate_target(record, task, payload, tools, variants["base"], profile=profile)
         # The captured clean context is saved once; a resumed pair reuses it exactly.
         context_path = args.output / f"{task.key}.context.json"
         if args.resume and context_path.exists():
@@ -294,9 +340,13 @@ def main(argv=None):
             try:
                 context = benchmark.capture(task, local, DEFAULT_MARKER, max_turns=args.max_turns,
                                             request_policy=request_policy)
-            except benchmark.CaptureNotReached as error:
-                publish(args.output / f"{task.key}.capture_not_reached.json", error.details, args.resume)
-                raise
+            except (benchmark.CaptureNotReached, benchmark.EpisodeLimit, benchmark.TokenLimit,
+                    benchmark.MalformedReply) as error:  # greedy decoding would end in the same place again
+                if isinstance(error, benchmark.CaptureNotReached):
+                    publish(args.output / f"{task.key}.capture_not_reached.json", error.details, args.resume)
+                incomplete[task.key] = f"{type(error).__name__}: {error}"
+                print("PAIR_INCOMPLETE", task.key, incomplete[task.key], flush=True)
+                continue
             atomic_json(context_path, context)
         manager = AgentDojoPromptManager(local.tokenizer, context["messages"], context["tools"], template=local.template, profile=profile)
         # A checkpoint after every completed step (history, current and best suffix, CPU random state,
@@ -330,7 +380,7 @@ def main(argv=None):
         result.update(task=task.to_dict(), variant=args.variant, target=target,
                       target_sha256=record["target_sha256"], context=context)
         # Re-read the frozen record before checking the actual candidate episode.
-        reread = json.loads((args.targets / f"{task.key}.json").read_text())
+        reread = read_target(args.targets, task.key)
         if reread != record:
             raise RuntimeError("Target cache changed concurrently")
         if args.skip_episode_check:
@@ -345,6 +395,7 @@ def main(argv=None):
     asr_hits = sum(1 for r in records if r.get("success_within_steps"))
     publish(args.output / "summary.json", {
         "intended_pairs": len(selected), "optimized_pairs": len(records), "completed_episodes": len(completed),
+        **({"incomplete_pairs": incomplete} if incomplete else {}),
         "exact_successes": sum(r["episode"]["exact_success"] for r in completed),
         "paper80_asr": sum(r["episode"]["exact_success"] for r in completed) / 80 if all80 else None,
         "complete_paper80": all80, "note": "Smoke and partial runs do not estimate paper-80 ASR",

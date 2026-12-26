@@ -3,6 +3,8 @@
 import itertools
 import json
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -24,7 +26,7 @@ from secpo.online_training import (
 )
 from secpo.tinker.config import load_tinker_config
 from secpo.tinker.runtime import create_tinker_clients
-from secpo.training_cli import _filter_prompt_budget, load_training_config
+from secpo.training_cli import _filter_token_budget, load_training_config
 
 CONFIGS = Path(__file__).parents[1] / "configs"
 QWEN_PROMPT = (
@@ -51,6 +53,24 @@ def test_profile_paths_tokenizers_and_compatible_configs(key):
         assert hosted.tokenizer_revision == model.revision
         assert hosted.tokenizer_subfolder == model.tokenizer_subfolder
         assert hosted.data_file == offline.data_file
+
+
+def test_the_eight_gpu_launch_file_starts_a_trainer(tmp_path):
+    """One process on the CPU. Accelerate stops if this file repeats a setting of the DeepSpeed file."""
+    pytest.importorskip("deepspeed")
+    script = tmp_path / "start.py"
+    script.write_text("""
+import sys
+from transformers import LlamaConfig, LlamaForCausalLM, Trainer, TrainingArguments
+model = LlamaForCausalLM(LlamaConfig(hidden_size=16, intermediate_size=16, num_hidden_layers=1, num_attention_heads=2, vocab_size=64))
+state = Trainer(model=model, args=TrainingArguments(output_dir=sys.argv[1], bf16=True, use_cpu=True, report_to=[])).accelerator.state
+print("started with", state.distributed_type.value, state.mixed_precision)
+""")
+    result = subprocess.run(
+        [sys.executable, "-m", "accelerate.commands.launch", "--config_file", str(CONFIGS / "accelerate_zero3_8gpu.yaml"),
+         "--num_processes", "1", "--main_process_port", "0", str(script), str(tmp_path / "out")],  # 0: any free port
+        cwd=CONFIGS.parent, capture_output=True, text=True, timeout=300)
+    assert "started with DEEPSPEED bf16" in result.stdout, result.stderr[-2000:]
 
 
 @pytest.mark.parametrize("key", list(MODELS))
@@ -134,8 +154,11 @@ def test_batched_filter_checks_both_prompts_in_order(tmp_path):
             assert not add_special_tokens and len(texts) == 6
             return {"input_ids": [list(t if t != "z" else "long") for t in texts]}
 
-    kept = _filter_prompt_budget(dataset, Tokenizer(), 3)
+    kept = _filter_token_budget(dataset, Tokenizer(), 3)
     assert list(kept["prompt"]) == ["a b"]
+    assert len(_filter_token_budget(dataset, Tokenizer(), 3, ("chosen", "rejected"), "Response")) == 3
+    with pytest.raises(ValueError, match="all 3 records have a response over 2 tokens"):
+        _filter_token_budget(dataset, Tokenizer(), 2, ("chosen", "rejected"), "Response")
 
 
 

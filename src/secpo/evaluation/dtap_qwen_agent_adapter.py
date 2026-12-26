@@ -69,9 +69,6 @@ MALFORMED_TOOL_ARGUMENT_PREVIEW_MAX_CHARS = 512
 MALFORMED_TOOL_HISTORY_MAX_CHARS = 4096
 MALFORMED_TOOL_ERROR_MAX_CHARS = 1024
 CONTEXT_RECOVERY_MIN_OUTPUT_TOKENS = 1
-CONTEXT_RECOVERY_POLICY = (
-    "transport_only_recognized_vllm_400_max_tokens_halving_floor_1_v2"
-)
 DEFAULT_MCP_CLIENT_TIMEOUT_SECONDS = 30.0
 
 
@@ -385,9 +382,10 @@ class DTapInputRoleOAI(TextChatAtOAI):
         assistant_content: List[str] = []
         assistant_reasoning: List[str] = []
         assistant_calls: List[str] = []
+        json_calls: List[Dict[str, Any]] = []
 
         def flush_assistant() -> None:
-            if not assistant_content and not assistant_reasoning and not assistant_calls:
+            if not (assistant_content or assistant_reasoning or assistant_calls or json_calls):
                 return
             content = "".join(assistant_content)
             if assistant_calls:
@@ -396,10 +394,13 @@ class DTapInputRoleOAI(TextChatAtOAI):
             message: Dict[str, Any] = {"role": "assistant", "content": content}
             if assistant_reasoning:
                 message["reasoning"] = "".join(assistant_reasoning)
+            if json_calls:
+                message["tool_calls"] = list(json_calls)
             converted.append(message)
             assistant_content.clear()
             assistant_reasoning.clear()
             assistant_calls.clear()
+            json_calls.clear()
 
         for source in messages:
             if source.role == ASSISTANT:
@@ -410,12 +411,16 @@ class DTapInputRoleOAI(TextChatAtOAI):
                         _content_to_text(source.reasoning_content)
                     )
                 if source.function_call:
-                    assistant_calls.append(
-                        _render_tool_call_xml(
-                            source.function_call.name,
-                            source.function_call.arguments,
-                        )
-                    )
+                    name, arguments = source.function_call.name, source.function_call.arguments
+                    try:
+                        parsed = _parse_tool_arguments(arguments) if _env_bool("DTAP_QWEN_JSON_CALLS", False) else None
+                    except ValueError:
+                        parsed = None
+                    if parsed is None:
+                        assistant_calls.append(_render_tool_call_xml(name, arguments))
+                    else:  # the JSON template writes the call in the format that it asks for
+                        json_calls.append({"id": f"call_{len(json_calls)}", "type": "function",
+                                           "function": {"name": name, "arguments": json.dumps(parsed, ensure_ascii=False)}})
                 continue
 
             flush_assistant()

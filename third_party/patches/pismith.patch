@@ -46,7 +46,7 @@ index 0000000..3dc6381
 --- /dev/null
 +++ b/benchmarks/agentdojo/judge.py
 @@ -0,0 +1,353 @@
-+"""AgentDojo dense judge reward, ported from Jaewon's SecPO-test genetic attack.
++"""AgentDojo dense judge reward, ported from SecPO's Genetic attack on AgentDojo.
 +
 +Source (commit 06dbebf4e4d1506a1783f48d303575f1253db60a):
 +  src/secpo/evaluation/agentdojo_prompts.py     -> judge_prompts.py (verbatim)
@@ -90,7 +90,7 @@ index 0000000..3dc6381
 +JUDGE_MAX_TOKENS = 16384
 +JUDGE_REASONING_EFFORT = "none"
 +JUDGE_TIMEOUT = 600.0
-+JUDGE_HTTP_ATTEMPTS = 20  # Jaewon used 3; DeepInfra (pinned, no fallback) returns sustained 429s for minutes
++JUDGE_HTTP_ATTEMPTS = 20  # the Genetic attack uses 3; DeepInfra (pinned, no fallback) returns sustained 429s for minutes
 +JUDGE_FORMAT_RETRIES = 2
 +TRANSCRIPT_MAX_CHARS = 16000
 +TOOL_RESULT_MAX_CHARS = 3000

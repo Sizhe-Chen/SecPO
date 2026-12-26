@@ -5,7 +5,6 @@ adapter on 16 pairs, merging it and evaluating all 198 GPQA Diamond
 questions took 403.5 seconds originally and 374.9 seconds in the refactor.
 The adapter weights, merged model shards and evaluation samples matched
 byte for byte. This was a short training job and a full evaluation.
-We have no evidence of a 100× end-to-end improvement.
 
 ## Where did those six minutes go?
 
@@ -89,10 +88,13 @@ cannot be ascribed to the projection change alone. The deterministic
 comparison above controls for both kernel choice and projection shape.
 
 To time your own examples, [prepare labels](../../src/secpo/README.md#prepare-pairs-for-another-model)
-with the same model. Set `DATA_FILE` to the path of your prepared JSONL or JSONL.gz file and run the commands from this repository. The benchmark
-applies the trainer's prompt filter and checks both implementations' input
-tensors for equality. It uses each version's collator in the timed region
-and shares one model instance. It restores the adapter, optimizer state
+with the same model. Set `DATA_FILE` to the path of your prepared JSONL or
+JSONL.gz file and run the commands from this repository. Choose a recipe
+without `model_parallel_gib` because the benchmark uses one device. It
+applies the same length limits as training to prompts and responses,
+including the end token. It checks that both versions produce identical
+input tensors, times each version's collator and shares one model instance.
+It restores the adapter, optimizer state
 and seed before each measurement, rotates
 execution order, synchronizes CUDA and prints the selected data digest,
 sequence lengths, losses, gradient norms and timing. Its final `speedup`

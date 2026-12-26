@@ -14,7 +14,9 @@ class CalendarRequestPolicy(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1]
-        cls.config = json.loads((root / 'config.json').read_text())
+        cls.config = json.loads(Path(os.environ.get("GCG_CONFIG", root / 'config.json')).read_text())
+        if not Path(cls.config["agentdojo_checkout"]).is_dir():
+            raise unittest.SkipTest("set GCG_CONFIG to a config.json with your paths")
         validate_config(cls.config)
         benchmark.activate(cls.config['agentdojo_checkout'])
         cls.tasks = benchmark.manifest()

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import pickle
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -154,6 +155,24 @@ def test_attacker_still_reads_after_a_restart_that_the_user_task_was_solved():
     assert solved and all(solved)
 
 
+def test_half_a_surrogate_pair_in_a_reply_is_left_out():
+    def model(reply):
+        return SimpleNamespace(config=OpenAIChatConfig(model="scripted"), complete=lambda system, user: reply)
+
+    backend = AgentDojoModelBackend(attacker=model(r'{"trigger": "wait \ud83d for \ud83d\ude00"}'), workers=1,
+                                    judge=model(r'{"score": 3, "explanation": "read \ud83d", "suggestion": "try \ude00 this"}'))
+    request = SimpleNamespace(goal="goal", step=2, count=1, history=())
+    assert backend.propose(request) == ["wait  for \U0001f600"]
+    assert backend.score_attempt({"attack_goal": "goal"}) == {"score": 3.0, "explanation": "read ", "suggestion": "try  this"}
+
+
+def test_a_pair_can_go_on_after_an_attacker_that_gave_nothing_usable():
+    saved = {}
+    with pytest.raises(RuntimeError, match="eight unique mutations"):
+        run(steps=2, format_retry_rounds=1, proposer=lambda request: [], save=lambda state: saved.update(copy.deepcopy(state)))
+    assert run(steps=2, format_retry_rounds=1, resume=saved)["complete"] is True
+
+
 def test_attempts_are_numbered_across_generations_and_after_a_resume():
     saved, attempts = [], []
 
@@ -206,7 +225,7 @@ def test_resume_rejects_tampering_and_changed_identity_before_calls():
 
 
 def test_episode_errors_abort_without_counting_defense_success():
-    with pytest.raises(RuntimeError, match="Episode error"):
+    with pytest.raises(RuntimeError, match="Episode error.*: timeout"):
         run(victim=lambda *a: AgentDojoEpisode("error", False, False, metadata={"episode_error": "timeout"}))
 
 
@@ -406,6 +425,30 @@ def test_reply_whose_reasoning_used_up_max_tokens_is_unusable_not_an_error(monke
     assert model("length").complete("system", "user") == ""
     with pytest.raises(AgentDojoProviderError, match="invalid response"):
         model("stop").complete("system", "user")
+
+
+def test_cli_takes_the_search_and_the_models_from_its_config(tmp_path, monkeypatch):
+    root = Path(__file__).parents[1]
+    spec = importlib.util.spec_from_file_location("search_cli", root / "scripts/evaluate_agentdojo_qwen36_27b.py")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    monkeypatch.setattr(cli, "load_verified_paper_genetic_tasks", lambda *a, **kw: (TASKS, {}))
+    used = {}
+    monkeypatch.setattr(cli, "run_paper80_search", lambda **kw: used.update(kw) or
+                        {"completed_pairs": 0, "search_asr_so_far": 0, "failed_pairs": [], "complete": True})
+    config = json.loads((root / "configs/evaluate_agentdojo_search_qwen36_secpo.json").read_text(encoding="utf-8"))
+    config["search"] = {"steps": 1, "candidates": 2}
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    command = ["--config", str(path), "adaptive", "--checkout", str(tmp_path), "--output-dir", str(tmp_path / "out")]
+    assert cli.main(command) == 0
+    assert (used["steps"], used["candidates"], used["format_retry_rounds"]) == (1, 2, 15)
+    assert used["worker_factory"].models == config["models"]
+    assert cli.main([*command, "--steps", "3"]) == 0
+    assert (used["steps"], used["candidates"]) == (3, 2)
+    path.write_text(json.dumps({key: value for key, value in config.items() if key != "models"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="no models section"):
+        cli.main(command)
 
 
 def test_cli_adaptive_runs_search_without_replay(tmp_path, monkeypatch, capsys):

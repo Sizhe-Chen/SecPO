@@ -94,6 +94,10 @@ def for_model(raw: dict, name_or_id: str) -> dict:
             model_name_or_path=model.model_id, model_revision=model.revision,
             output_dir=f"outputs/{stem}", trust_remote_code=False,
         )
+        if model.model_type == "qwen4_moe" and raw.get("lora_target_modules"):
+            # 30 of the 40 attention layers are linear, and name their projections differently.
+            values["lora_target_modules"] = list(dict.fromkeys(
+                [*raw["lora_target_modules"], "in_proj_qkv", "in_proj_z", "out_proj"]))
         if online:
             values["online_exchange_dir"] = f"runtime/{model.key}_exchange"
     return values

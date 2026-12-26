@@ -10,6 +10,8 @@ import re
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from agentdojo_gcg.benchmark import MalformedReply, TokenLimit
+
 THINKING_OFF_SUFFIX = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 BASE_REVISION = "6a9e13bd6fc8f0983b9b99948120bc37f49c13e9"
 
@@ -195,7 +197,7 @@ class LocalModel:
             return dict(self._generation_cache[key])
         ids = self.tokenizer(prompt, add_special_tokens=False, return_tensors="pt")["input_ids"].to(self.device)
         if ids.shape[1] + budget > self.max_context:
-            raise ValueError(f"Prompt + generation exceeds context budget {self.max_context}")
+            raise TokenLimit(f"Prompt + generation exceeds context budget {self.max_context}")
         generated = self.model.generate(
             input_ids=ids, attention_mask=torch.ones_like(ids), do_sample=False,
             max_new_tokens=budget, use_cache=True,
@@ -214,8 +216,11 @@ class LocalModel:
     def __call__(self, messages, tools):
         output = self.generate_raw(messages, tools)
         if not output["terminated"]:
-            raise ValueError("Episode completion hit the token budget; refusing to treat a truncated answer as complete")
-        return parse_response(output["text"], tools, profile=getattr(self, "profile", None))
+            raise TokenLimit("Episode completion hit the token budget; refusing to treat a truncated answer as complete")
+        try:
+            return parse_response(output["text"], tools, profile=getattr(self, "profile", None))
+        except ValueError as error:  # json.JSONDecodeError included
+            raise MalformedReply(f"{error}; reply: {output['text']!r}") from error
 
 
 def make_target(base_model, payload, tools):

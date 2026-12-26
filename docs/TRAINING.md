@@ -33,26 +33,10 @@ an existing output. It uses the selected base model's native chat template
 for the two independent response requests, with thinking disabled for SecPO.
 It does not convert an existing Qwen training prompt into a Llama prompt.
 
-```bash
-python scripts/generate_response_labels.py \
-  --model Qwen/Qwen3.6-27B \
-  --input /path/to/qwen36_raw_preferences.json \
-  --output outputs/data/qwen36_regenerated_labels.jsonl
-
-python scripts/prepare_preferences.py \
-  --input outputs/data/qwen36_regenerated_labels.jsonl \
-  --output outputs/data/qwen36_regenerated_preferences.jsonl.gz \
-  --expected-records 19157
-
-DATA_FILE=outputs/data/qwen36_regenerated_preferences.jsonl.gz \
-  bash scripts/train_qwen36_27b_offline.sh
-```
-
-Repeat generation with each base model and its corresponding raw input file.
-For Llama, use `--model meta-llama/Llama-3.1-8B-Instruct`, then add
-`--online-pair` to preference preparation. Use `--help` for batching and
-generation limits. Regenerated labels create a new dataset and are not an
-exact replay of the archived responses.
+**[Prepare pairs for another model](../src/secpo/README.md#prepare-pairs-for-another-model)
+has all commands**: unpack the raw data, render the prompts, generate the
+labels and prepare the training file. Regenerated labels create a new dataset
+and are not an exact replay of the archived responses.
 
 This follows the per-model self-generated label construction in
 [Meta-SecAlign's generator](https://github.com/facebookresearch/Meta_SecAlign/blob/main/utils.py#L49).
@@ -133,38 +117,44 @@ The main configuration uses one epoch, sigmoid beta 0.1, learning rate
 
 ### Llama-3.1-8B online
 
-Prepare the raw 19,157-row Llama preference file with the explicit online
-contract. This maps legacy `rejected_input` to a normalized `attack_goal` and
-derives deterministic content-hash IDs when the raw rows have no `id`:
+The public [Llama training set](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
+has 19,157 raw rows with Llama's own responses. Its prompts hold injections that
+were already optimized; the online workers replace them. Prepare it with
+`--online-pair`. This maps legacy `rejected_input` to a normalized `attack_goal`
+and derives deterministic content-hash IDs when the raw rows have no `id`:
 
 ```bash
+hf download Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset --repo-type dataset \
+  --local-dir outputs/data/llama31_trainset
 python scripts/prepare_preferences.py \
-  --input /path/to/llama31_raw_preferences.json \
-  --output /tmp/llama31_online_preferences.jsonl \
+  --input outputs/data/llama31_trainset/preference_Llama-3.1-8B-Instruct_dpo_NaiveCompletion_randpos_synthetic_alpaca_optimized.json \
+  --output outputs/data/llama31_8b_online_preferences.jsonl.gz \
   --expected-records 19157 \
   --online-pair
 ```
 
 The attacker and defender use a private shared runtime directory. Start eight
 current-policy PAIR workers on the attack GPU group, one process per visible
-GPU and rank. Each worker receives caller-owned provider routing callables:
+GPU and rank. Each worker receives your three functions that call the attacker
+and judge models, here from `my_pair_provider.py` in the repository root
+([their interface](../src/secpo/backends/README.md#start-the-workers-first)):
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python scripts/serve_llama31_current_policy_pair.py \
+PYTHONPATH=. CUDA_VISIBLE_DEVICES=0 python scripts/serve_llama31_current_policy_pair.py \
   --config configs/llama31_current_policy_pair.json \
   --exchange-dir runtime/online_exchange \
   --policy-root outputs/llama31_8b_online \
   --rank 0 \
-  --proposer your_provider.pair:propose \
-  --iteration-judge your_provider.pair:score_iteration \
-  --final-judge your_provider.pair:judge_final
+  --proposer my_pair_provider:propose \
+  --iteration-judge my_pair_provider:score_iteration \
+  --final-judge my_pair_provider:judge_final
 ```
 
 Repeat for ranks 1 through 7, then start the defender on its eight training
 GPUs:
 
 ```bash
-DATA_FILE=/tmp/llama31_online_preferences.jsonl \
+DATA_FILE=outputs/data/llama31_8b_online_preferences.jsonl.gz \
 ONLINE_EXCHANGE_DIR=runtime/online_exchange \
   bash scripts/train_llama31_8b_online.sh
 ```
@@ -176,12 +166,14 @@ unanimous 3-by-3 final check. Before every victim round, it re-detects the
 newest recognizable LoRA checkpoint and waits for that checkpoint to finish
 publishing; it never serves an older complete checkpoint while a newer named
 one is incomplete. The trainer publishes a standard PEFT checkpoint after
-every optimizer/gradient-accumulation step (`save_steps: 1`), so the next
-attack group observes the updated policy.
+every optimizer/gradient-accumulation step (`save_steps: 1`). Its data loader
+requests one microbatch ahead, so the first of the 16 microbatches of an update
+is still attacked against the previous checkpoint. The others see the updated
+policy.
 
 Search and final-verification candidates are source-faithfully appended after
 the parsed clean input, regardless of whether the dataset seed injection was
-at the front or end. Only the optimized prompt returned to DPO restores the
+at the front or end. Only the optimized prompt returned to the trainer restores the
 original seed slot. The Llama config uses sampler `data_seed: 0`, drops an
 incomplete microbatch, and caps the full 19,157-row/eight-rank run at 74
 complete optimizer updates. The Llama-3.1-8B-Instruct and Qwen3.6-27B training
@@ -201,9 +193,14 @@ The exchange uses 0700 directories, 0600 atomic JSON files, schema validation,
 one-contiguous-injection validation, bounded polling, and redacted failure
 records. Runtime exchange files must never be committed.
 
-For an orchestration-only smoke test, the generic worker can still load
-`examples/online_backend.py:reuse_seed_attacks`. That example reuses existing
-seed attacks and is not a scientific substitute for the PAIR worker above.
+For an orchestration-only smoke test, the generic worker can load an example
+that reuses the existing seed attacks. It is no substitute for the PAIR worker
+above:
+
+```bash
+PYTHONPATH=. ATTACK_BACKEND=examples.online_backend:reuse_seed_attacks \
+  bash scripts/serve_llama31_8b_online_attacks.sh
+```
 
 ### Tinker
 
@@ -216,11 +213,20 @@ Merge a trained Qwen LoRA adapter into a standalone checkpoint before an
 evaluation that cannot load PEFT adapters directly:
 
 ```bash
+hf download Qwen/Qwen3.6-27B --revision 6a9e13bd6fc8f0983b9b99948120bc37f49c13e9 \
+  --local-dir outputs/base/qwen36_27b
+hf download Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO chat_template.jinja \
+  --local-dir outputs/template
 python scripts/merge_qwen36_27b_lora.py \
-  --base /path/to/Qwen3.6-27B \
-  --lora /path/to/secpo_adapter \
-  --output /path/to/merged_secpo_model
+  --base outputs/base/qwen36_27b \
+  --lora outputs/qwen36_27b_offline \
+  --output outputs/qwen36_27b_merged \
+  --template outputs/template/chat_template.jinja
 ```
+
+**Do not leave out `--template`.** Without it the merged model keeps the base chat
+template, which rejects the `input` role and puts tool results in a `user` turn.
+The model then never sees the role on which it was trained.
 
 The command refuses to overwrite an existing directory, checks that the LoRA
 was loaded, preserves multimodal weights when present, verifies every indexed
