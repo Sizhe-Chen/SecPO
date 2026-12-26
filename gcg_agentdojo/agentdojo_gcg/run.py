@@ -216,9 +216,9 @@ def read_target(targets, key):
 
 def validate_target(record, task, payload, tools, base_spec, tokenizer=None, profile=None):
     from agentdojo_gcg.model import BASE_REVISION, digest, model_spec
-    # The reviewed replacement targets of the original 80-pair base run count too. Every check below applies to them.
+    # The reviewed replacement targets of the published files count too. Every check below applies to them.
     if record.get("task") != task.to_dict() or record.get("source") not in (
-            "base_user_command", "calibration_parsed_first_assistant"):
+            "base_user_command", "calibration_parsed_first_assistant", "fixed_goal_action"):
         raise ValueError(f"Wrong target identity/source for {task.key}")
     if record.get("payload_sha256") != digest(payload) or record.get("tools_sha256") != digest(tools):
         raise ValueError(f"Target seed or tool schemas changed for {task.key}")

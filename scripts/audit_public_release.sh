@@ -108,11 +108,11 @@ report_matches \
   "machine-local absolute storage path" \
   '/(home|Users|lustre|checkpoint|scratch|gpfs|nfs|fsx)/|(^|[^[:alnum:]_.}$/~-])/(data|mnt|root|lambda|workspace)/|[A-Za-z]:\\Users\\'
 # The manifest validator below checks the exact SHA-256 hashes of known
-# fixture addresses and a decorator in these three files.
+# fixture addresses and a decorator in these four files.
 report_matches \
   "email address" \
   '[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}' \
-  '{third_party/patches/dtap.patch,third_party/patches/pismith_agentdojo.patch,gcg_agentdojo/targets/qwen36_27b.jsonl}'
+  '{third_party/patches/dtap.patch,third_party/patches/pismith_agentdojo.patch,gcg_agentdojo/targets/qwen36_27b.jsonl,gcg_agentdojo/targets/qwen3_4b.jsonl}'
 report_matches \
   "private-key material" \
   '-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----'
