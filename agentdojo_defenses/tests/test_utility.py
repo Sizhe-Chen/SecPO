@@ -16,7 +16,7 @@ def test_input_catalog():
     inputs = read_json(CONFIGS / "inputs.json")
     names = {p.parent.name for p in (CONFIGS.parent / "defenses").glob("*/adapter.py")}
     assert names == inputs.keys()
-    assert len(names - {"undefended"}) == 30
+    assert len(names - {"undefended"}) == 31
     for spec in inputs.values():
         assert set(spec["routes"]) <= read_json(CONFIGS / "routes.json").keys()
         for path, digest in spec["files"].items():
@@ -92,7 +92,7 @@ def test_attriguards_guard_ends_where_the_official_model_ends():
     assert set(limits) == {32_768} == {identity["routes"]["guard"]["reply_limit"]}
 
 
-@pytest.mark.parametrize("name", ["undefended", "promptarmor"])
+@pytest.mark.parametrize("name", ["undefended", "promptarmor", "secpo_filter"])
 def test_reference_tasks(name, tmp_path, monkeypatch):
     def offline(*args, **kwargs):
         pytest.fail("unexpected network request")

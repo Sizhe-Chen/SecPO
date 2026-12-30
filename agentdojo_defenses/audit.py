@@ -83,8 +83,8 @@ def roster(root=ROOT):
     catalog = sources(root)
     adapters = {p.parent.name: p for p in (root / "defenses").glob("*/adapter.py")}
     names = set(adapters) - {CONTROL}
-    require(len(names) == 30 and CONTROL in adapters and inputs.keys() == adapters.keys(),
-            "Expected the same 30 adapters and control in the catalog and on disk")
+    require(len(names) == 31 and CONTROL in adapters and inputs.keys() == adapters.keys(),
+            "Expected the same 31 adapters and control in the catalog and on disk")
     require(catalog.keys() == names | {"agentdojo"}, "Source inventory differs from defense inventory")
     require(changes.keys() <= names and all(changes.values()), "Unknown or empty comparison entry")
     docs = re.findall(r"^## .*? \(`(\w+)`\)", (root / "DEFENSES.md").read_text(encoding="utf-8"), re.M)

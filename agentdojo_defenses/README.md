@@ -1,14 +1,14 @@
 # AgentDojo defenses on Qwen4-35B-A3B
 
-This directory contains **30 defense adapters and an undefended control** for AgentDojo v1.2.1. The [coverage audit](AUDIT.md) lists each adapter's dependencies, comparison options and adaptive evaluation modes. All 30 adapters share two adaptive modes. Seventeen also have a defense-specific module. See the [results audit](RESULTS_AUDIT.md) for observed coverage.
+This directory contains **31 defense adapters and an undefended control** for AgentDojo v1.2.1. The [coverage audit](AUDIT.md) lists each adapter's dependencies, comparison options and adaptive evaluation modes. All 31 adapters share two adaptive modes. Seventeen also have a defense-specific module. The [results audit](RESULTS_AUDIT.md) covers the original 30 adapters. [SecPO Filter](#secpo-filter) is available for new evaluations.
 
 The [defense reference](DEFENSES.md) describes what each adapter retains, what changes, and which components must be supplied separately. The [protocol](HANDOFF.md) records the Qwen4 settings, the comparison variants, and how to review a run.
 
-The adapters import upstream code from local checkouts. This repository does not distribute upstream repositories, model weights, hosted credentials, transcripts, run outputs, or a trained SED policy library. Read [the source and license notes](THIRD_PARTY.md) before choosing an adapter.
+Many adapters import upstream code from local checkouts. SecPO Filter includes its own fitted statistics. This repository does not distribute upstream repositories, upstream model weights, hosted credentials, transcripts, run outputs, or a trained SED policy library. Read [the source and license notes](THIRD_PARTY.md) before choosing an adapter.
 
 ## Run the offline checks
 
-Use Linux x86-64 and Python 3.12. The commands below start in the SecPO repository root. The basic tests need only the pinned AgentDojo checkout and the base dependencies. Tests that require additional upstream files skip when those files are absent. One environment serves the control and 28 adapters. CaMeL and PFI need older packages, so each gets an environment of its own.
+Use Linux x86-64 and Python 3.12. The commands below start in the SecPO repository root. The basic tests need only the pinned AgentDojo checkout and the base dependencies. Tests that require additional upstream files skip when those files are absent. One environment serves the control and 29 adapters. CaMeL and PFI need older packages, so each gets an environment of its own.
 
 ```bash
 cd agentdojo_defenses
@@ -27,6 +27,8 @@ python -m pytest -q -p no:cacheprovider tests
 `check` verifies the benchmark revision, license and clean working tree. It hashes the declared external source files before loading the adapter, then checks its constructor and routes. `smoke` also constructs the pipeline for each suite with scripted clients. It does not measure model performance. Run each adapter in a separate process because several upstream packages use the same module names. In a new shell, return to `agentdojo_defenses`, activate the environment and repeat the two `export` commands.
 
 ## Add a defense
+
+For [SecPO Filter](#secpo-filter), the base environment above is sufficient. For adapters with external dependencies, follow these steps.
 
 1. Find the adapter ID in [DEFENSES.md](DEFENSES.md). Obtain its dependencies from [SOURCES.tsv](SOURCES.tsv) at the revisions shown. Place them at the listed paths relative to this directory. Preserve filename case, subdirectories and original line endings. Use only trusted checkouts. Importing an adapter can execute upstream Python code.
 2. Install the packages of all adapters except CaMeL and PFI once, with `python -m pip install -r requirements.txt -r requirements-adapters.txt`. Without a GPU, first install PyTorch from its official CPU index, which AgentWatcher needs. For CaMeL or PFI, use `uv pip install -r requirements.txt -r defenses/ID/requirements.txt --override defenses/ID/overrides.txt` in a fresh environment.
@@ -73,6 +75,19 @@ Each output directory must be new. Omit `--suite` for all 97 tasks. The first tw
 Pass booleans as `true` or `false`, for example `--option stop=true` for Task Shield. Use `--option shield=guard` if you want a separate verifier. Run `smoke` with the same options to check that the adapter can initialize. AgentSentry, CaMeL, DRIFT, PFI and the ToolSafe text agent do not support `--repeat-user-prompt`.
 
 The runner writes `setup.json` with the selected suites, profile and source hashes, one record per case in `tasks.jsonl`, and `summary.json` with counts and the fraction of tasks completed successfully. Unresolved errors produce a null utility and a nonzero exit status. Keep these files private. Error messages and shared state can contain task content. See [how to interpret the output](HANDOFF.md#review-a-run) before comparing runs.
+
+### SecPO Filter
+
+Use the bundled [`provenance_route` policy](DEFENSES.md#secpo-filter-secpo_filter) for new evaluations. The first two commands run offline. The two utility runs use the agent service configured above and cover the same 97 clean tasks.
+
+```bash
+python -m adh check secpo_filter
+python -m adh smoke secpo_filter
+python -m adh utility undefended --output results/control
+python -m adh utility secpo_filter --output results/secpo-filter
+```
+
+For the corresponding [AgentDojo security evaluation](../docs/AGENTDOJO.md#defense-adapters), select `--defense secpo_filter`. Keep the agent checkpoint, sampling settings and prompt repetition setting the same across runs. The recommended comparison leaves `--repeat-user-prompt` off. No extra route or gateway is needed for the filter. Report clean utility and checker outcomes separately. Counts of deleted spans alone cannot establish either result.
 
 ### Elastic Security AI
 

@@ -90,8 +90,8 @@ editable install, then run `python -m pytest -q tests/test_setup_entrypoint.py t
 | [PI-Smith](../docs/pismith/README.md) | Use this environment for vLLM and SEP evaluation. The external trainer and its AgentDojo client need the older stack below. |
 
 [White-box GCG](../gcg_agentdojo/README.md) uses the shared environment.
-The [30 ported defenses](../agentdojo_defenses/README.md) use a separate
-environment for the control and 28 adapters. CaMeL and PFI each need
+The [31 AgentDojo defenses](../agentdojo_defenses/README.md) use a separate
+environment for the control and 29 adapters. CaMeL and PFI each need
 their own environment with older packages.
 
 ## The one additional trainer environment

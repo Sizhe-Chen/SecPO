@@ -21,6 +21,7 @@ progent	official/progent	https://github.com/sunblaze-ucb/progent	3e797539fbcd55b
 promptarmor		https://arxiv.org/abs/2507.15219	arXiv 2507.15219	unverified	Implemented from the paper. No upstream source checkout is required.
 ration	official/ration	https://github.com/perplexityai/RATION	1ebbd9c7e6ee815e56eb9cb4ce7d148d2fe96540	MIT	RATION implementation and benchmark configuration.
 rope	official/rope	https://github.com/xhOwenMa/ROPE	ffe27c4d6b33cd6bbe23143abec9a92bfe4e3b22	MIT	Upstream covers Banking, Slack and Travel. The Workspace policies are an extension of the port.
+secpo_filter	defenses/secpo_filter	https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset	95ac32475ce15a657c2210391fe8385abd6f56f2	Apache-2.0 (adapter)	Native SecPO code and bundled lexical parameters. The URL and revision identify the training data. No external checkout at inference.
 secureclaw	official/secureclaw	https://github.com/ponyyuhan/SecureClaw	7898482e388eb9320e9b8aa79d4139fa30f314fe	MIT	Includes experiments/patches/ipiguard.patch. See the separate IPIGuard dependency below.
 secureclaw	official/ipiguard	https://github.com/Greysahy/ipiguard	4e686ed2f62c135cb12564a4466daa95f3ace878	Apache-2.0	Additional upstream dependency. Reuse the IPIGuard checkout at this revision.
 sed	official/sed	https://github.com/Infini-AI-Lab/SED	7cda0834511df386b9e1c57632dfa537e1d0fdab	MIT	SED implementation and benchmark configuration.

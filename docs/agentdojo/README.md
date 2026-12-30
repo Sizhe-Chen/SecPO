@@ -96,4 +96,4 @@ For the paper-size run omit `--task-index 0 --steps 2`, choose a fresh output di
 
 Rerun with `--resume` and unchanged settings after an interruption. A different task list, budget, model, defense or source identity requires a separate directory. Inspect `summary.json` for `failed_pairs` and `complete_paper80`. Only when the latter is true is `search_asr_so_far` the full paper-80 score. Each `tasks/NN` directory contains a checkpoint and, on completion, the pair result. Treat transcripts as sensitive experiment data.
 
-See [the launcher and resume reference](../AGENTDOJO.md#run-the-search) for replica routing and recovery. The search can also put [one of 30 defenses](../AGENTDOJO.md#the-30-ported-defenses) around the victim.
+See [the launcher and resume reference](../AGENTDOJO.md#run-the-search) for replica routing and recovery. The search can also put [one of 31 defenses](../AGENTDOJO.md#defense-adapters) around the victim.

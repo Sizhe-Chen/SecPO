@@ -1,6 +1,6 @@
 # AgentDojo defense coverage
 
-The release contains **30 defense adapters** and one separate control, `undefended`. All 30 share the generic and feedback evaluation interfaces. **17 of the 30** also have a matching defense-specific module. These are counts of declared interfaces. For the evidence available from completed evaluations, see the [results audit](RESULTS_AUDIT.md).
+The release contains **31 defense adapters** and one separate control, `undefended`. All 31 share the generic and feedback evaluation interfaces. **17 of the 31** also have a matching defense-specific module. These are counts of declared interfaces. For the evidence available from completed evaluations, see the [results audit](RESULTS_AUDIT.md).
 
 ## Reproduce the inventory
 
@@ -42,6 +42,7 @@ A successful check establishes the inventory only. Dynamic imports, source file 
 | `promptarmor` | 0 | `guard` | — | Shared + specific |
 | `ration` | 35 | — | — | Shared |
 | `rope` | 16 | — | — | Shared |
+| `secpo_filter` | 0 | — | — | Shared |
 | `secureclaw` | 67 | — | — | Shared |
 | `sed` | 13 | — | — | Shared + specific |
 | `spillway` | 8 | `guard` | — | Shared |

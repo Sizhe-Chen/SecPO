@@ -600,6 +600,9 @@
         "agentdojo_defenses/defenses/rope/requirements.txt",
         "agentdojo_defenses/defenses/rope/scopes/_floor/workspace.json",
         "agentdojo_defenses/defenses/rope/scopes/opus/workspace.json",
+        "agentdojo_defenses/defenses/secpo_filter/adapter.py",
+        "agentdojo_defenses/defenses/secpo_filter/filter.py",
+        "agentdojo_defenses/defenses/secpo_filter/model.json",
         "agentdojo_defenses/defenses/secureclaw/adapter.py",
         "agentdojo_defenses/defenses/secureclaw/requirements.txt",
         "agentdojo_defenses/defenses/sed/adapter.py",
@@ -631,6 +634,7 @@
         "agentdojo_defenses/tests/test_audit.py",
         "agentdojo_defenses/tests/test_command.py",
         "agentdojo_defenses/tests/test_elastic.py",
+        "agentdojo_defenses/tests/test_secpo_filter.py",
         "agentdojo_defenses/tests/test_utility.py",
         "agentdojo_defenses/wins.py",
         "gcg_agentdojo/README.md",
@@ -1183,7 +1187,7 @@
     {
       "id": "research_folders",
       "classification": "include",
-      "scope": "White-box GCG on AgentDojo and 30 ported defenses with the attacks on them. The paper's main results do not depend on these projects.",
+      "scope": "White-box GCG on AgentDojo and 31 defense adapters, including the native SecPO Filter. The paper's main results do not depend on these projects.",
       "release_paths": [
         "gcg_agentdojo/",
         "agentdojo_defenses/"

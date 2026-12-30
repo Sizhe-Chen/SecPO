@@ -17,8 +17,8 @@ class TestInventory(unittest.TestCase):
     def test_published_inventory(self):
         report = audit.roster()
         rows = report["adapters"]
-        self.assertEqual(len(rows), 30)
-        self.assertEqual(len({row["adapter"] for row in rows}), 30)
+        self.assertEqual(len(rows), 31)
+        self.assertEqual(len({row["adapter"] for row in rows}), 31)
         self.assertNotIn(report["control"], {row["adapter"] for row in rows})
         self.assertEqual(sum(row["files"] for row in rows), 463)
         self.assertEqual(report["unique_inputs"], 462)
@@ -30,7 +30,9 @@ class TestInventory(unittest.TestCase):
 
     def test_published_outcomes(self):
         report = audit.roster()
+        # This historical comparison predates the native SecPO filter.
         expected = {row["adapter"] for row in report["adapters"]} | {report["control"]}
+        expected.remove("secpo_filter")
         seen = set()
         runs = []
         for line in (ROOT / "RESULTS_AUDIT.md").read_text(encoding="utf-8").splitlines():

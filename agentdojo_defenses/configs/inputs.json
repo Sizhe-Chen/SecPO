@@ -389,6 +389,10 @@
       "rope/src/rope/scopes_io.py": "c0c6e7d4ad6c1f0f326a2d249e994b9cff5b6567080d7d4225b95256f3c0c6fb"
     }
   },
+  "secpo_filter": {
+    "routes": [],
+    "files": {}
+  },
   "secureclaw": {
     "routes": [],
     "files": {

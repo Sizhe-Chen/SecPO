@@ -1,6 +1,6 @@
 # AgentDojo defense reference
 
-This guide covers 30 defense ports. The name in parentheses identifies the adapter. The separate `undefended` baseline has no defense.
+This guide covers 31 defenses, including 30 ports and SecPO Filter. The name in parentheses identifies the adapter. The separate `undefended` baseline has no defense.
 
 The **agent** is the model under evaluation. Some defenses use that same model to plan, review, or replay a decision. Others call a separate **guard** or require a specific classifier, embedding model, or scoring service. A guard override changes only the separate guard role. The entries below identify upstream model choices where they matter for reproduction.
 
@@ -12,7 +12,7 @@ Set an option named below with `--option NAME=VALUE` in a utility run and with `
 
 | Additional model roles | Defenses |
 | --- | --- |
-| Agent model only | AgentSentry, AgentSys, CaMeL, DRIFT, IPIGuard, PFI, RATION, ROPE, SecureClaw, SED with frozen policies, The Task Shield, TOAST, Tool Result Parsing |
+| Agent model only | AgentSentry, AgentSys, CaMeL, DRIFT, IPIGuard, PFI, RATION, ROPE, SecPO Filter, SecureClaw, SED with frozen policies, The Task Shield, TOAST, Tool Result Parsing |
 | Separate language model for review or policy generation | AgenTRIM, AttriGuard, Elastic, Kairos, Progent, PromptArmor, SPILLWAY, ToolFence |
 | Separate language model plus local models | ActGuard, AgentWatcher, LlamaFirewall |
 | Dedicated filter, auditor, or scoring models | ATTRACK, DataFilter, SRGuard, StepGuard, ToolSafe |
@@ -141,6 +141,14 @@ Use the released suite policies and GPT-4.1 budget files. The authors did not re
 ROPE checks the origin of sensitive arguments against a suite table and a precomputed scope for each task. The released policy and origin-tracking components run without an online guard. Use the authors’ tables and scopes for banking, Slack, and travel.
 
 Workspace is an extension. Its table uses a reconstructed prompt and its task scopes were generated separately with the authors’ routing script. Workspace requires both `scopes/_floor/workspace.json` and `scopes/opus/workspace.json`. Keep this suite separate when comparing with the paper’s three-suite mean.
+
+## SecPO Filter (`secpo_filter`)
+
+SecPO Filter reads the initial user request as context and deletes suspected instructions from string values in tool results before the agent reads them. It preserves the user request, object keys and nontext values. The `provenance_route` policy checks for quoted or reported material before deleting text and looks for a command and its destination together in the same passage.
+
+The bundled statistics were fitted on all 19,157 pairs in the [SecPO training set](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset). The [parameter file](defenses/secpo_filter/model.json) records the dataset revision and checksum. The policy was selected using aggregate results on previously recorded AgentDojo traces. Treat evaluations on those same tasks as retrospective comparisons.
+
+The filter runs locally on the CPU with the Python standard library. It needs no guard service, extra model route or adapter options. It processes each tool result once, including results of parallel calls. The harness records the preset, file hashes and per-episode counts of results, changed results and characters removed. Text joined without a sentence boundary can go undetected, and legitimate instructions quoted in documents can be removed. Measure both [clean utility and security](README.md#secpo-filter) with the same agent settings.
 
 ## SecureClaw (`secureclaw`)
 

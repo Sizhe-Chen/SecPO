@@ -6,7 +6,7 @@ one, start with its guide: [static SEP](sep_static/README.md),
 [AgentDojo](agentdojo/README.md), [AgentDyn](agentdyn/README.md),
 [DTaP](dtap/README.md) or [benign utility](utility/README.md). Separate from the
 paper's main results are [white-box GCG on AgentDojo](../gcg_agentdojo/README.md)
-and [30 other defenses](../agentdojo_defenses/README.md).
+and [31 AgentDojo defenses](../agentdojo_defenses/README.md).
 
 ## Security evaluation
 
