@@ -29,6 +29,16 @@ def _sequence_limit(model: ModelSpec, *, hosted: bool, online: bool) -> int:
     return 2_048 if online else 4_608
 
 
+def _lora_targets(model: ModelSpec, *, online: bool) -> list[str]:
+    """Recognize the unmodified local recipes, including generated Qwen4 ones."""
+    attention = ["q_proj", "v_proj"] if online else ["q_proj", "k_proj", "v_proj", "o_proj"]
+    targets = [*attention, "gate_proj", "up_proj", "down_proj"]
+    if model.model_type == "qwen4_moe":
+        # Qwen4's 30 linear attention layers use different projection names.
+        targets.extend(["in_proj_qkv", "in_proj_z", "out_proj"])
+    return targets
+
+
 def read_config(path: str | Path, model: str | None) -> dict:
     path = Path(path).expanduser()
     if not path.is_file():
@@ -96,7 +106,7 @@ def for_model(raw: dict, name_or_id: str) -> dict:
     values = raw.copy()
     hosted = "model_name" in raw
     online = not hosted and raw.get("online_exchange_dir") is not None
-    # Replace inherited defaults only. Retain custom limits and count overrides
+    # Replace inherited defaults only. Retain custom limits, counts and targets
     # when selecting a different profile through the generator or --model.
     source_id = raw.get("model_name" if hosted else "model_name_or_path")
     source = known_model(source_id.split(":", 1)[0]) if isinstance(source_id, str) else None
@@ -105,6 +115,8 @@ def for_model(raw: dict, name_or_id: str) -> dict:
             values["max_length"] = _sequence_limit(model, hosted=hosted, online=online)
         if hosted and raw.get("expected_records") == _EXPECTED_RECORDS.get(source.key):
             values["expected_records"] = _EXPECTED_RECORDS.get(model.key)
+        if not hosted and raw.get("lora_target_modules") == _lora_targets(source, online=online):
+            values["lora_target_modules"] = _lora_targets(model, online=online)
     mode = "online" if online else "offline"
     stem = f"{model.key}_{mode}"
     values["data_file"] = f"outputs/data/{stem}_preferences.jsonl.gz"
@@ -123,10 +135,6 @@ def for_model(raw: dict, name_or_id: str) -> dict:
             model_name_or_path=model.model_id, model_revision=model.revision,
             output_dir=f"outputs/{stem}", trust_remote_code=False,
         )
-        if model.model_type == "qwen4_moe" and raw.get("lora_target_modules"):
-            # 30 of the 40 attention layers are linear, and name their projections differently.
-            values["lora_target_modules"] = list(dict.fromkeys(
-                [*raw["lora_target_modules"], "in_proj_qkv", "in_proj_z", "out_proj"]))
         if online:
             values["online_exchange_dir"] = f"runtime/{model.key}_exchange"
     return values

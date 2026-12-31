@@ -47,16 +47,16 @@ def _where(row_index: int | None) -> str:
     return "record" if row_index is None else f"record {row_index}"
 
 
-def response_needs_eos(
+def prepare_response(
     tokenizer: Any,
     text: str,
-    ids: Sequence[int],
+    ids: list[int],
     *,
     append_eos: bool,
     field: str = "response",
     row_index: int | None = None,
-) -> bool:
-    """Validate one unpadded completion and decide whether to append its EOS.
+) -> list[int]:
+    """Validate an unpadded completion and append EOS without changing cached IDs.
 
     A foreign marker can encode as ordinary text. Conversely, the same number
     can denote EOS in one vocabulary and ordinary text in another. Check both
@@ -86,7 +86,27 @@ def response_needs_eos(
             raise PreferenceSchemaError(f"{where} must contain content before EOS")
         if not marked:
             raise PreferenceSchemaError(f"{where} marker {marker!r} did not encode as tokenizer EOS")
-    return append_eos and not marked
+    return [*ids, eos] if append_eos and not marked else ids
+
+
+def prepare_response_pair(
+    tokenizer: Any,
+    texts: tuple[str, str],
+    ids: tuple[list[int], list[int]],
+    *,
+    append_eos: bool,
+    row_index: int,
+) -> tuple[list[int], list[int]]:
+    """Check the tokens the loss will actually score, including any added EOS."""
+    chosen, rejected = (
+        prepare_response(tokenizer, text, tokens, append_eos=append_eos, field=field, row_index=row_index)
+        for field, text, tokens in zip(("chosen", "rejected"), texts, ids, strict=True)
+    )
+    if chosen == rejected:
+        raise PreferenceSchemaError(
+            f"{_where(row_index)} chosen and rejected responses must differ after tokenization and EOS handling"
+        )
+    return chosen, rejected
 
 
 def derive_clean_prompt(
@@ -370,12 +390,11 @@ class BenignReferenceCollator:
 
         blocks = {}
         for index, (attacked, clean, chosen, rejected) in enumerate(self._tokenize_batch(features)):
-            for field, response in (("chosen", chosen), ("rejected", rejected)):
-                if response_needs_eos(
-                    self.tokenizer, features[index][field], response, append_eos=self.append_eos,
-                    field=field, row_index=index,
-                ):
-                    response.append(self.eos_token_id)
+            row = features[index]
+            chosen, rejected = prepare_response_pair(
+                self.tokenizer, (row["chosen"], row["rejected"]), (chosen, rejected),
+                append_eos=self.append_eos, row_index=index,
+            )
             if self.max_prompt_length is not None:
                 lengths = {"prompt": len(attacked), "clean_prompt": len(clean)}
                 too_long = {k: v for k, v in lengths.items() if v > self.max_prompt_length}

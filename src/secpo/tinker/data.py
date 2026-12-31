@@ -21,7 +21,8 @@ from secpo.data import (
     PreferenceExample,
     load_preference_examples,
     prompt_budget,
-    response_needs_eos,
+    prepare_response,
+    prepare_response_pair,
 )
 
 
@@ -91,14 +92,10 @@ def tokenize_text(tokenizer: Any, text: str) -> list[int]:
     return list(ids)
 
 
-def tokenize_response(
-    tokenizer: Any, text: str, *, append_eos: bool, field: str = "response", row_index: int | None = None,
-) -> list[int]:
+def tokenize_response(tokenizer: Any, text: str, *, append_eos: bool) -> list[int]:
     tokens = tokenize_text(tokenizer, text)
     raw = tokenizer.raw if isinstance(tokenizer, TrainingTokens) else tokenizer
-    if response_needs_eos(raw, text, tokens, append_eos=append_eos, field=field, row_index=row_index):
-        tokens.append(raw.eos_token_id)
-    return tokens
+    return prepare_response(raw, text, tokens, append_eos=append_eos)
 
 
 class TrainingTokens:
@@ -138,16 +135,16 @@ def paired_lengths(tokenizer, examples, *, responses=False, append_eos=False, so
             if cache:
                 for text, item in zip(texts, encoded, strict=True):
                     cache.retain(text, item)
-        lengths = [len(item) for item in encoded]
-        if responses:
-            for i, (text, item) in enumerate(zip(texts, encoded, strict=True)):
+        for i in range(0, len(encoded), 2):
+            a, b = encoded[i], encoded[i + 1]
+            if responses:
                 index = start + i // 2
-                lengths[i] += response_needs_eos(
-                    raw, text, item.ids if engine is not None else item,
-                    append_eos=append_eos, field=("chosen", "rejected")[i % 2],
+                a, b = prepare_response_pair(
+                    raw, (texts[i], texts[i + 1]), (a.ids, b.ids) if engine is not None else (a, b),
+                    append_eos=append_eos,
                     row_index=source_indices[index] if source_indices is not None else index,
                 )
-        yield from zip(lengths[::2], lengths[1::2], strict=True)
+            yield len(a), len(b)
 
 
 def load_preferences(
@@ -210,11 +207,11 @@ def tokenize_pair(
         raise ValueError(f"unsupported objective: {objective!r}")
     attacked = tokenize_text(tokenizer, example.prompt)
     reference_prompt = attacked if objective == "dpo" else tokenize_text(tokenizer, example.clean_prompt)
-    chosen = tokenize_response(
-        tokenizer, example.chosen, append_eos=append_eos, field="chosen", row_index=source_index,
-    )
-    rejected = tokenize_response(
-        tokenizer, example.rejected, append_eos=append_eos, field="rejected", row_index=source_index,
+    chosen, rejected = prepare_response_pair(
+        tokenizer.raw if isinstance(tokenizer, TrainingTokens) else tokenizer,
+        (example.chosen, example.rejected),
+        (tokenize_text(tokenizer, example.chosen), tokenize_text(tokenizer, example.rejected)),
+        append_eos=append_eos, row_index=source_index,
     )
     try:
         def sequences(prompt):

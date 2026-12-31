@@ -48,6 +48,19 @@ def test_training_profile_switch_preserves_custom_budgets():
                 assert config["expected_records"] == 87
 
 
+@pytest.mark.parametrize("key", ["qwen36_27b", "qwen38_27b"])
+def test_switching_qwen4_lora_targets_matches_fresh_recipes(key):
+    qwen4 = "qwen4_35b_a3b"
+    original = dict(recipes(MODELS[key]))
+    moe = dict(recipes(MODELS[qwen4]))
+    for name in ("offline", "online"):
+        for source, target, expected in ((moe, key, original), (original, qwen4, moe)):
+            switched = for_model(source[name], target)
+            assert switched["lora_target_modules"] == expected[name]["lora_target_modules"]
+            custom = dict(source[name], lora_target_modules=["q_proj", "out_proj"])
+            assert for_model(custom, target)["lora_target_modules"] == ["q_proj", "out_proj"]
+
+
 @pytest.mark.parametrize("key", MODELS)
 def test_profile_recipes(key, tmp_path):
     spec = MODELS[key]

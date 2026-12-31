@@ -183,7 +183,13 @@ def _validate_record(
         fail(f"{where}: schema mismatch; missing={sorted(missing)}, unknown={sorted(unknown)}")
 
     prompt = require_text(record, "prompt", number)
-    if require_text(record, "chosen", number) == require_text(record, "rejected", number):
+    chosen = require_text(record, "chosen", number)
+    rejected = require_text(record, "rejected", number)
+    try:
+        preferences._check_response_endings(prompt, chosen, rejected, where)
+    except preferences.PreferenceDataError as error:
+        fail(str(error))
+    if chosen == rejected:
         fail(f"{where}: chosen and rejected must differ")
     if schema == "prepared":
         clean = require_text(record, "clean_prompt", number)

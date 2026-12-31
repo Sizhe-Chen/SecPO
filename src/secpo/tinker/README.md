@@ -57,8 +57,9 @@ secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
 
 The Qwen4 recipes expect 19,089 pairs with a 9,216-token limit. Use
 `MODEL=qwen38_27b` above to select 18,951 pairs and a 6,144-token limit.
-For the published Qwen3.8 training rate, set `learning_rate` to 0.00008 in
-a copy of the generated recipe. The generator keeps the source rate of 0.00006.
+For the published Qwen3.8 SecPO rate, set `learning_rate` to 0.00008 in a
+copy of `tinker_secpo.json`. Keep the generated rate of 0.00006 in
+`tinker_dpo.json` for Qwen3.8 MetaSecAlign.
 
 You can also use `--model "$MODEL"` directly on either original
 [SecPO](../../../configs/train_qwen4_35b_a3b_secpo_tinker.json) or

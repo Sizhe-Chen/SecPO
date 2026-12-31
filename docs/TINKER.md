@@ -11,7 +11,8 @@ clean prompt for SecPO and the attacked prompt for DPO.
 
 - Tinker's LoRA has a rank but no alpha or dropout, and its learning rate does
   not transfer from PEFT settings. The example configs use 6e-5, the rate of our
-  released Qwen4-35B-A3B SecPO model. Our Qwen3.8-27B runs on Tinker used 8e-5.
+  released Qwen4-35B-A3B SecPO model. On Qwen3.8-27B, SecPO used 8e-5
+  and MetaSecAlign (DPO) used 6e-5.
   Treat these rates as starting points for other models.
 - `batch_size` is the number of preference pairs per optimizer step (the GPU
   recipe's per-device batch times accumulation times processes).
@@ -72,8 +73,8 @@ done
 
 Both recipes use a 9,216-token limit for Qwen4. Passing `--model qwen38_27b`
 selects the Qwen3.8 data path, 18,951 pairs and a 6,144-token limit.
-The published Qwen3.8 run used a peak learning rate of 8e-5. Set it in a
-copy of the recipe to reproduce that setting.
+For Qwen3.8, set `learning_rate` to 0.00008 in a copy of the SecPO recipe
+to match the release. Keep the default 0.00006 for MetaSecAlign (DPO).
 
 For a paid run, use the [single-step check](../src/secpo/tinker/README.md#start-training-with-qwen4)
 with the exact account model ID and a fresh output directory. The example

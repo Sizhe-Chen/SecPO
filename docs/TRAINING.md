@@ -109,8 +109,10 @@ Each response must contain a nonempty answer. If an EOS marker is present,
 it must be the model's own marker, exactly once at the very end. Trailing
 whitespace after EOS, foreign markers and internal stops are invalid.
 For an unmarked answer, `append_eos: true` adds one native EOS and
-`append_eos: false` leaves the answer unchanged. These checks apply only to
-the responses, so marker text inside the prompts remains intact.
+`append_eos: false` leaves the answer unchanged. Both trainers reject pairs
+whose chosen and rejected token sequences are identical after this step.
+These checks apply only to the responses, so marker text inside the prompts
+remains intact.
 
 ## Training
 

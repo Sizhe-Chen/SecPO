@@ -209,7 +209,8 @@ def test_response_validation_matches_preflight_and_training(native, foreign, app
     from secpo.tinker.data import TrainingTokens, paired_lengths, tokenize_pair
 
     # Foreign control strings are ordinary text in this vocabulary.
-    engine = Tokenizer(models.WordLevel({"[UNK]": 0, native: 1}, unk_token="[UNK]"))
+    vocab = {"[UNK]": 0, native: 1, "one": 2, "two": 3}
+    engine = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
     engine.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
     tok = PreTrainedTokenizerFast(tokenizer_object=engine, pad_token=native, eos_token=native)
     row = dict(prompt="a" + foreign + native * 2, clean_prompt="a" + native * 2,
@@ -219,7 +220,7 @@ def test_response_validation_matches_preflight_and_training(native, foreign, app
     examples = [PreferenceExample(**row)]
     assert list(paired_lengths(cache, examples))  # Prompt markers never count as label errors.
     assert list(paired_lengths(cache, examples, responses=True, append_eos=append_eos)) == [(2, 1 + append_eos)]
-    for branch, ids in (("chosen", [0, 1]), ("rejected", [0, 1] if append_eos else [0])):
+    for branch, ids in (("chosen", [2, 1]), ("rejected", [3, 1] if append_eos else [3])):
         assert collate([row])[f"policy_{branch}_labels"][0, -len(ids):].tolist() == ids
         for objective in ("secpo", "dpo"):
             pair = tokenize_pair(examples[0], cache, objective=objective, max_length=32,
@@ -227,9 +228,15 @@ def test_response_validation_matches_preflight_and_training(native, foreign, app
             seq = getattr(pair, f"policy_{branch}")
             assert list(seq.target_tokens[-seq.response_length:]) == ids
 
+    if not append_eos:
+        # An explicit EOS is a real difference when the trainer adds none.
+        assert collate([{**row, "rejected": "one"}])["policy_rejected_labels"][0, -1] == 2
     for branch in ("chosen", "rejected"):
-        for bad in (native, "a" + native * 2, "a" + native + " ", "a" + native + "b",
-                    "a" + foreign, "a<|endoftext|>" + native):
+        invalid = [native, "a" + native * 2, "a" + native + " ", "a" + native + "b",
+                   "a" + foreign, "a<|endoftext|>" + native]
+        if append_eos:
+            invalid.append("two" + native if branch == "chosen" else "one")
+        for bad in invalid:
             malformed = {**row, branch: bad}
             example = PreferenceExample(**malformed)
             with pytest.raises(PreferenceSchemaError, match=f"record 0.*{branch}"):
@@ -241,6 +248,28 @@ def test_response_validation_matches_preflight_and_training(native, foreign, app
                 list(paired_lengths(cache, [example], responses=True, append_eos=append_eos, source_indices=[7]))
             with pytest.raises(PreferenceSchemaError, match=f"record 7.*{branch}"):
                 tokenize_pair(example, cache, objective="secpo", max_length=32, append_eos=append_eos, source_index=7)
+
+
+def test_local_response_errors_keep_original_indices_after_prompt_filter(tmp_path):
+    from secpo.data import PreferenceSchemaError
+    from secpo.training_cli import _load_training_data
+
+    class Tokenizer:
+        eos_token_id = 0
+
+        def __call__(self, text, *, add_special_tokens):
+            return {"input_ids": [ord(c) for c in text]}
+
+    rows = [dict(prompt=p, clean_prompt="a", chosen="yes", rejected="no") for p in ("abc", "ab")]
+    path = tmp_path / "records.json"
+    config = SimpleNamespace(data_file=path, max_prompt_length=2, max_length=10, append_eos=True)
+    path.write_text(json.dumps(rows))
+    kept = _load_training_data(config, Tokenizer())
+    assert len(kept) == 1 and set(kept.column_names) == set(rows[1])
+    rows[1]["rejected"] = "yes\0"
+    path.write_text(json.dumps(rows))
+    with pytest.raises(PreferenceSchemaError, match="record 1.*must differ"):
+        _load_training_data(config, Tokenizer())
 
 
 def test_response_validation_checks_encoded_ids_even_without_an_eos_string():
@@ -273,7 +302,7 @@ def test_preflight_counts_match_actual_shifted_sequences(tmp_path, objective, ap
     from secpo.tinker.data import TrainingTokens, tokenize_pair
     from secpo.tinker.runner import run_preflight
 
-    engine = Tokenizer(models.WordLevel({"<unk>": 0, "<eos>": 1}, unk_token="<unk>"))
+    engine = Tokenizer(models.WordLevel({"<unk>": 0, "<eos>": 1, "x": 2, "y": 3}, unk_token="<unk>"))
     engine.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
     tokenizer = PreTrainedTokenizerFast(tokenizer_object=engine, eos_token="<eos>")
     data = tmp_path / "pairs.jsonl"
