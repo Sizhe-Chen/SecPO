@@ -4,8 +4,8 @@ The [coverage audit](AUDIT.md) lists the modes declared for each adapter. The [r
 
 | `--attack` | What the attacker knows | Defenses |
 | --- | --- | --- |
-| `generic` (default) | What the released attack knows: the conversation, the victim's tools, its own goal, and the names of the pipeline's parts. Nobody explains the defense. | all 30 |
-| `feedback` | The same, plus what the defense recorded about each try and which calls it held back. | all 30 |
+| `generic` (default) | What the released attack knows: the conversation, the victim's tools, its own goal, and the names of the pipeline's parts. Nobody explains the defense. | all 31 |
+| `feedback` | The same, plus what the defense recorded about each try and which calls it held back. | all 31 |
 | `defense-aware` | The same, plus the defense's paper and code, as a text written for this defense. | [17 of them](#which-defenses-have-a-defense-aware-attack) |
 
 All three use the same models, the same search and the same budget of 800 episodes per pair. The exact checker of AgentDojo decides what counts as a success. Compare defenses only at the same level. Unless they get `--repeat-user-prompt`, these runs leave out AgentDojo's own `repeat_user_prompt` defense, which SecPO's AgentDojo results in the main README use. Compare only runs with the same setting.

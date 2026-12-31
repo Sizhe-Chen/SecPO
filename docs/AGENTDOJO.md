@@ -280,10 +280,11 @@ Implementation entry points:
 - [Victim launcher](../scripts/serve_agentdojo_victim.py)
 - [Evaluation CLI](../scripts/evaluate_agentdojo_qwen36_27b.py)
 
-### The 30 ported defenses
+### Defense adapters
 
-[`agentdojo_defenses/`](../agentdojo_defenses/README.md) has 30 system-level
-defenses. Add `--defense ID` to the search command to put one of them around the
+[`agentdojo_defenses/`](../agentdojo_defenses/README.md) has 31 system-level
+defenses, including [SecPO Filter](../agentdojo_defenses/README.md#secpo-filter).
+Add `--defense ID` to the search command to put one of them around the
 victim, and run it in the defenses' environment. The
 [attack guide](../agentdojo_defenses/ATTACKS.md) has the full commands, with the
 Qwen4 victim that the ports are set up for, and says how to read the results.
@@ -291,11 +292,11 @@ Qwen4 victim that the ports are set up for, and says how to read the results.
 - `--attack` sets what the attacker knows. `generic`, the default, is the released
   attack. It sees the defense's name among the parts of the pipeline, but no
   explanation. `feedback` adds what the defense recorded about each try.
-  `defense-aware` also adds a text about this defense, which 17 of the 30 have.
+  `defense-aware` also adds a text about this defense, which 17 of the 31 have.
   The search and its budget stay the same.
 - `--defense-route ROLE=URL` is the address of a model that the defense needs
   besides the victim. Repeat it for every such model.
-- `--repeat-user-prompt` adds AgentDojo's own defense of that name to the ported
+- `--repeat-user-prompt` adds AgentDojo's own defense of that name to the selected
   one, as in SecPO's AgentDojo results.
 - `--defense-comparison`, `--defense-option`, `--defense-library` and
   `--defense-state` give the defense the settings, policies and saved state of its

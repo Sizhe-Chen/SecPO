@@ -1,7 +1,8 @@
 # AgentDojo outcome audit
 
-All 30 adapters and the undefended control have complete clean-task records in
-the Qwen4 archive we reviewed. Only two adapters have a complete 80-pair
+The Qwen4 archive we reviewed has complete clean-task records for the original
+30 adapters and the undefended control. It predates SecPO Filter, so it has
+no results for `secpo_filter`. Only two adapters have a complete 80-pair
 adaptive record in that archive. Both used an additional prompt setting.
 The [interface inventory](AUDIT.md) reports which configurations the release
 declares. The table here counts observed outcomes.

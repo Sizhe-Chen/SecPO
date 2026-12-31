@@ -92,7 +92,7 @@ We release our [code](https://github.com/Sizhe-Chen/SecPO),
 | Fine-tune locally | [Offline training and merging](src/secpo/README.md) or [online training with PAIR](src/secpo/backends/README.md) |
 | Train on Tinker | [SecPO and DPO on Tinker](src/secpo/tinker/README.md) |
 | Evaluate a model | [Choose a benchmark](#evaluation) or [inspect the search interfaces](src/secpo/attacks/README.md) |
-| Compare 30 defenses on clean tasks | [Adapters](agentdojo_defenses/README.md) · [Coverage](agentdojo_defenses/AUDIT.md) · [Run audit](agentdojo_defenses/RESULTS_AUDIT.md) |
+| Compare 31 defenses on clean tasks | [Adapters](agentdojo_defenses/README.md) · [Coverage](agentdojo_defenses/AUDIT.md) · [Run audit](agentdojo_defenses/RESULTS_AUDIT.md) |
 | Recompute reported scores or time a change | [Table checks](main_results/README.md) and [runtime measurements](docs/timing/README.md) |
 
 ## Environment setup
@@ -328,7 +328,7 @@ print(tokenizer.apply_chat_template(
 | AgentDyn | Static injections and benign utility in dynamic environments | [Configure the harness](docs/agentdyn/README.md) |
 | DTaP | Attack success and utility under attack on 1,838 non-VM cases | [Prepare and run shards](docs/dtap/README.md) |
 | AgentDojo GCG | Separate white-box evaluation with local weights and frozen targets | [GCG source guide](gcg_agentdojo/README.md) |
-| AgentDojo defenses | Clean utility for 30 system-level defenses and an undefended control | [Defense catalog and comparisons](agentdojo_defenses/README.md) |
+| AgentDojo defenses | Clean utility for 31 system-level defenses and an undefended control | [Defense catalog and comparisons](agentdojo_defenses/README.md) · [SecPO Filter](agentdojo_defenses/README.md#secpo-filter) |
 | Benign utility | MMLU-Pro, GPQA, GSM8K, Minerva Math, AlpacaEval2 and SEP Utility | [Generate and compare answers](docs/utility/README.md) |
 
 Lower attack success rate (ASR) is better. ASR@k counts examples with at

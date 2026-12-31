@@ -48,7 +48,8 @@ class Known(Attack):
 
 def test_known_attacks():
     """The others can be attacked with --attack generic and feedback. Remove a name here when its attack is written."""
-    without = {"agentrim", "attrack", "camel", "drift", "ipiguard", "kairos", "pfi", "ration", "rope", "secureclaw", "spillway", "toast", "toolfence"}
+    without = {"agentrim", "attrack", "camel", "drift", "ipiguard", "kairos", "pfi", "ration", "rope", "secpo_filter",
+               "secureclaw", "spillway", "toast", "toolfence"}
     assert sorted({*NAMES, *without}) == DEFENSES and not without & set(NAMES)
     with pytest.raises(ValueError, match="--attack feedback"):
         LEVELS["defense-aware"]("rope")

@@ -2,6 +2,8 @@
 
 ## What is being compared
 
+This protocol describes the [archived comparison](RESULTS_AUDIT.md). The [SecPO Filter guide](README.md#secpo-filter) covers the additional adapter for future comparisons.
+
 The study measures the utility of 30 system-level defenses on a common Qwen4 agent. The undefended control uses the same agent and harness. Clean utility is the number of successful benign user tasks divided by 97. The denominator pools tasks across Banking (16), Slack (21), Travel (20), and Workspace (40). AgentDojo checks the final answer, the environment, or the executed calls as specified by the task. A defense can leave a proposed call in the transcript after blocking it. The checker sees only calls that actually ran.
 
 The [adapter guide](DEFENSES.md) describes the departures from each original experiment. A port can reproduce the defense logic while using a different agent, guard, tool protocol, or task distribution. Direct agreement with a paper's reported rate is a separate question.
