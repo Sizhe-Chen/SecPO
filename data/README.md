@@ -18,7 +18,7 @@ below are for the published files before the trainer applies length limits.
 
 | Base model | Published rows |
 | --- | ---: |
-| [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) | 19,157 |
+| [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset) | 19,143 |
 | [Qwen3.6-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO-trainset) | 19,157 |
 | [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset) | 18,951 |
 | [Qwen4-35B-A3B](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset) | 19,089 |

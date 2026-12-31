@@ -11,7 +11,8 @@ clean prompt for SecPO and the attacked prompt for DPO.
 
 - Tinker's LoRA has a rank but no alpha or dropout, and its learning rate does
   not transfer from PEFT settings. The example configs use 6e-5, the rate of our
-  released Qwen4-35B-A3B SecPO model. Our Qwen3.8-27B runs on Tinker used 8e-5.
+  released Qwen4-35B-A3B SecPO model. On Qwen3.8-27B, SecPO used 8e-5
+  and MetaSecAlign (DPO) used 6e-5.
   Treat these rates as starting points for other models.
 - `batch_size` is the number of preference pairs per optimizer step (the GPU
   recipe's per-device batch times accumulation times processes).
@@ -60,16 +61,20 @@ or response.
 The recipes read the file that the preparation guide writes,
 `outputs/data/qwen4_35b_a3b_offline_preferences.jsonl.gz`. Both commands below
 stop before creating a hosted job. They check the 19,089 pairs in the
-published Qwen4 file. For regenerated labels, set `ROWS` to the count
-reported by `prepare_preferences.py` before prompt filtering.
+published Qwen4 file. For regenerated labels, pass `--expected-records`
+with the count reported by `prepare_preferences.py` before prompt filtering.
 
 ```bash
-ROWS=19089
 for objective in secpo metasecalign; do
-  secpo-train-tinker --preflight-only --expected-records "$ROWS" \
+  secpo-train-tinker --preflight-only \
     --config "configs/train_qwen4_35b_a3b_${objective}_tinker.json"
 done
 ```
+
+Both recipes use a 9,216-token limit for Qwen4. Passing `--model qwen38_27b`
+selects the Qwen3.8 data path, 18,951 pairs and a 6,144-token limit.
+For Qwen3.8, set `learning_rate` to 0.00008 in a copy of the SecPO recipe
+to match the release. Keep the default 0.00006 for MetaSecAlign (DPO).
 
 For a paid run, use the [single-step check](../src/secpo/tinker/README.md#start-training-with-qwen4)
 with the exact account model ID and a fresh output directory. The example

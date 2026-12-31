@@ -26,6 +26,22 @@ def _source_record() -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize("header,native,foreign", [
+    ("<|im_start|>user", "<|im_end|>", "<|eot_id|>"),
+    ("<|begin_of_text|><|start_header_id|>user", "<|eot_id|>", "<|im_end|>"),
+])
+def test_converter_validates_only_response_endings(header, native, foreign):
+    from scripts import prepare_preferences as prep
+
+    row = dict(prompt=header + foreign + native, clean_prompt=header + native,
+               chosen="one" + native, rejected="two")
+    assert prep._sanitize([row]) == [row]
+    for field in ("chosen", "rejected"):
+        for bad in (native, "x" + native * 2, "x" + native + "\n", "x" + native + "y", "x" + foreign):
+            with pytest.raises(prep.PreferenceDataError, match=f"record 0.*{field}.*EOS"):
+                prep._sanitize([{**row, field: bad}])
+
+
 def _run_prepare(
     source: Path,
     destination: Path,

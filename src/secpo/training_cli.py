@@ -21,7 +21,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments,
 
 from .models import load_hf_tokenizer
 
-from .data import BenignReferenceCollator, _batch_engine, load_preference_dataset
+from .data import BenignReferenceCollator, _batch_engine, load_preference_dataset, prepare_response_pair
 from .online_training import FileAttackExchange, OnlineAttackCollator
 from .trainer import SecPOTrainer
 from .training_config import config_values, integer, known_model, number, read_config
@@ -276,33 +276,32 @@ def _filter_token_budget(
 
     engine = _batch_engine(tokenizer)
 
-    def fits(tokens):
-        if not len(tokens):
-            raise ValueError(f"tokenizer produced an empty {name.lower()} sequence")
-        if append_eos and len(tokens) == limit:
-            # Only the boundary case needs to materialize the final token.
-            ids = tokens.ids if engine is not None else tokens
-            return ids[-1] == tokenizer.eos_token_id
-        return len(tokens) <= limit
-
-    def within_budget(batch):
+    def within_budget(batch, indices):
         texts = batch[fields[0]] + batch[fields[1]]
         if engine is not None:
-            # Length checks need no Python lists of token IDs or offsets.
             encoded = engine.encode_batch_fast(texts, add_special_tokens=False)
         elif getattr(tokenizer, "is_fast", False):
             encoded = tokenizer(texts, add_special_tokens=False)["input_ids"]
         else:
             encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in texts]
-        n = len(batch[fields[0]])
-        return [
-            fits(first) and fits(second)
-            for first, second in zip(encoded[:n], encoded[n:], strict=True)
-        ]
+        # Check both responses even if one already exceeds the budget.
+        n = len(indices)
+        keep = []
+        pairs = zip(batch.get("_source_index", indices), encoded[:n], encoded[n:], strict=True)
+        for i, (index, a, b) in enumerate(pairs):
+            if fields == ("chosen", "rejected"):
+                a, b = prepare_response_pair(
+                    tokenizer, (texts[i], texts[n + i]), (a.ids, b.ids) if engine is not None else (a, b),
+                    append_eos=append_eos, row_index=index,
+                )
+            elif not len(a) or not len(b):
+                raise ValueError(f"tokenizer produced an empty {name.lower()} sequence")
+            keep.append(max(len(a), len(b)) <= limit)
+        return keep
 
     original_size = len(dataset)
     dataset = dataset.filter(
-        within_budget, batched=True, batch_size=128,
+        within_budget, batched=True, batch_size=128, with_indices=True,
         desc=f"Filtering {name.lower()}s over {limit} tokens",
     )
     if len(dataset) == 0:
@@ -318,12 +317,15 @@ def _filter_token_budget(
 def _load_training_data(config: SecPOTrainingConfig, tokenizer: Any) -> Any:
     """Apply the same pair selection to training and local timing runs."""
     dataset = load_preference_dataset(config.data_file)
+    # Report the original file index even when the prompt filter drops earlier rows.
+    dataset = dataset.add_column("_source_index", list(range(len(dataset))))
     dataset = _filter_token_budget(dataset, tokenizer, config.max_prompt_length)
     # Reserve one prompt token and keep the entire answer, including any appended EOS.
-    return _filter_token_budget(
+    dataset = _filter_token_budget(
         dataset, tokenizer, config.max_length - 1, ("chosen", "rejected"),
         "Response", append_eos=config.append_eos,
     )
+    return dataset.remove_columns("_source_index")
 
 
 def _build_training_arguments(config: SecPOTrainingConfig) -> TrainingArguments:

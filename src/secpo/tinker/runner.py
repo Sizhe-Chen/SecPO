@@ -121,6 +121,7 @@ def run_preflight(
     )
     responses = paired_lengths(
         tokenizer, preferences.examples, responses=True, append_eos=config.append_eos,
+        source_indices=preferences.source_indices,
     )
     # Each sequence length is exactly the retained prompt plus its response.
     # Share truncation rules with the actual collator and keep only counts.

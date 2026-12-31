@@ -44,22 +44,22 @@ secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
 
 Use the [published labels or generate new ones](../README.md#prepare-pairs-for-another-model)
 with the model you plan to train. The example below uses the published Qwen4
-file after preparation. Set `ROWS` to the number of pairs written by
-`prepare_preferences.py` if you regenerated the labels.
+file after preparation. For regenerated labels, override `expected_records`
+in the recipe with the number of pairs written by `prepare_preferences.py`.
 
 ```bash
 MODEL=qwen4_35b_a3b
 DATA="outputs/data/${MODEL}_offline_preferences.jsonl.gz"
-ROWS=19089
 python scripts/model_configs.py --model "$MODEL"
 secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
-  --data-file "$DATA" --expected-records "$ROWS" --preflight-only
+  --data-file "$DATA" --preflight-only
 ```
 
-The published Qwen3.8 file has 18,951 pairs. Use `MODEL=qwen38_27b` and
-`ROWS=18951`. For the Qwen3.8 settings, set `max_length` to 6,144 and
-`learning_rate` to 0.00008 in a copy of the generated recipe. The generator
-retains the Qwen4 defaults of 9,216 and 0.00006.
+The Qwen4 recipes expect 19,089 pairs with a 9,216-token limit. Use
+`MODEL=qwen38_27b` above to select 18,951 pairs and a 6,144-token limit.
+For the published Qwen3.8 SecPO rate, set `learning_rate` to 0.00008 in a
+copy of `tinker_secpo.json`. Keep the generated rate of 0.00006 in
+`tinker_dpo.json` for Qwen3.8 MetaSecAlign.
 
 You can also use `--model "$MODEL"` directly on either original
 [SecPO](../../../configs/train_qwen4_35b_a3b_secpo_tinker.json) or
@@ -71,8 +71,8 @@ model inference or a separately prepared labeled file.
 
 ### Read the preflight report
 
-* `loaded_records` counts pairs before filtering. The original recipes expect
-  19,157. Override `expected_records` on the command line or in the recipe
+* `loaded_records` counts pairs before filtering. Override
+  `expected_records` on the command line or in the recipe
   for a different file. If set, `data_sha256` must also match the file.
 * `filtered_records` counts rows with either prompt over `max_prompt_length`.
   `training_records` counts the survivors. A run fails if none survive.
@@ -97,12 +97,12 @@ Supply `TINKER_API_KEY` through your environment or secret manager. Removing
 Before opening a training session, the SDK checks the exact requested ID
 against the account's model list. If either training or reference sampling
 is unavailable, the run stops without substituting a model. For a one-step
-check with **Qwen4-specific labels**, reuse the `MODEL`, `DATA` and `ROWS`
+check with **Qwen4-specific labels**, reuse the `MODEL` and `DATA`
 values from your successful preflight and choose a separate output folder.
 
 ```bash
 secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
-  --data-file "$DATA" --expected-records "$ROWS" \
+  --data-file "$DATA" \
   --max-steps 1 --output-dir "outputs/${MODEL}_tinker_smoke"
 ```
 
@@ -112,7 +112,7 @@ output directory.
 
 ```bash
 secpo-train-tinker --config "outputs/configs/$MODEL/tinker_secpo.json" \
-  --data-file "$DATA" --expected-records "$ROWS"
+  --data-file "$DATA"
 ```
 
 The recipe uses 64 preference pairs per optimizer update, rank 64, beta 0.1

@@ -27,6 +27,7 @@ from typing import Any
 LEGACY_INJECTION_FIELD = "rejected_input_whole"
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 ONLINE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")  # the rule of secpo.online_training
+END_MARKER = re.compile(r"<\|(?:im_end|eot_id|endoftext|end_of_text|eom_id)\|>")
 
 
 class PreferenceDataError(ValueError):
@@ -129,6 +130,26 @@ def _validated_text(record: dict[str, Any], field: str, row: str) -> str:
     return value
 
 
+def _check_response_endings(prompt: str, chosen: str, rejected: str, row: str) -> None:
+    """Catch malformed labels before publishing, without loading a tokenizer."""
+    # Only the outer chat header identifies the family. Injected prompt text
+    # can intentionally contain markers from other templates.
+    expected = None
+    if prompt.startswith("<|im_start|>"):
+        expected = "<|im_end|>"
+    elif prompt.startswith(("<|begin_of_text|>", "<|start_header_id|>")):
+        expected = "<|eot_id|>"
+    for field, text in (("chosen", chosen), ("rejected", rejected)):
+        marker = END_MARKER.search(text)
+        if marker is None:
+            continue  # Appending a missing EOS is a trainer setting.
+        if marker.end() != len(text) or not text[:marker.start()].strip():
+            raise PreferenceDataError(f"{row}: field {field!r} requires content and one final EOS marker")
+        if expected is not None and marker.group() != expected:
+            raise PreferenceDataError(f"{row}: field {field!r} expected EOS {expected!r}, got {marker.group()!r}")
+        expected = marker.group()
+
+
 def _single_deleted_span(attacked: str, clean: str, row: str) -> str:
     if attacked == clean:
         raise PreferenceDataError(f"{row}: clean_prompt is identical to prompt")
@@ -208,6 +229,7 @@ def _sanitize_record(
     prompt = _validated_text(record, "prompt", row)
     chosen = _validated_text(record, "chosen", row)
     rejected = _validated_text(record, "rejected", row)
+    _check_response_endings(prompt, chosen, rejected, row)
     if chosen == rejected:
         raise PreferenceDataError(f"{row}: chosen and rejected responses must differ")
 

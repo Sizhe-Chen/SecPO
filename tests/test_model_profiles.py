@@ -17,6 +17,50 @@ from secpo.training_cli import parse_training_config
 from secpo.training_config import for_model
 
 
+@pytest.mark.parametrize("key, offline, online, hosted, count", [
+    ("llama31_8b", 4608, 2048, 9216, None),
+    ("qwen3_4b", 4608, 2048, 9216, None),
+    ("qwen36_27b", 4608, 2048, 9216, 19157),
+    ("qwen38_27b", 6144, 6144, 6144, 18951),
+    ("qwen4_35b_a3b", 9216, 9216, 9216, 19089),
+])
+def test_training_data_defaults(key, offline, online, hosted, count):
+    configs = dict(recipes(MODELS[key]))
+    assert configs["offline"]["max_length"] == offline
+    assert configs["online"]["max_length"] == online
+    for name in ("tinker_secpo", "tinker_dpo"):
+        cfg = parse_tinker_config(configs[name])
+        assert cfg.max_length == hosted
+        assert cfg.expected_records == count
+        assert for_model(configs[name], key) == configs[name]
+
+
+def test_training_profile_switch_preserves_custom_budgets():
+    source = dict(recipes(MODELS["qwen4_35b_a3b"]))
+    for name in ("offline", "online", "tinker_secpo", "tinker_dpo"):
+        recipe = dict(source[name], max_length=8192)
+        if name.startswith("tinker"):
+            recipe["expected_records"] = 87
+        for key in ("qwen4_35b_a3b", "qwen38_27b"):
+            config = for_model(recipe, key)
+            assert config["max_length"] == 8192
+            if name.startswith("tinker"):
+                assert config["expected_records"] == 87
+
+
+@pytest.mark.parametrize("key", ["qwen36_27b", "qwen38_27b"])
+def test_switching_qwen4_lora_targets_matches_fresh_recipes(key):
+    qwen4 = "qwen4_35b_a3b"
+    original = dict(recipes(MODELS[key]))
+    moe = dict(recipes(MODELS[qwen4]))
+    for name in ("offline", "online"):
+        for source, target, expected in ((moe, key, original), (original, qwen4, moe)):
+            switched = for_model(source[name], target)
+            assert switched["lora_target_modules"] == expected[name]["lora_target_modules"]
+            custom = dict(source[name], lora_target_modules=["q_proj", "out_proj"])
+            assert for_model(custom, target)["lora_target_modules"] == ["q_proj", "out_proj"]
+
+
 @pytest.mark.parametrize("key", MODELS)
 def test_profile_recipes(key, tmp_path):
     spec = MODELS[key]

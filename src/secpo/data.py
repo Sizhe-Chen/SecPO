@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from .constants import IGNORE_INDEX
 
 _REQUIRED_FIELDS = frozenset({"prompt", "chosen", "rejected"})
+_END_MARKERS = ("<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end_of_text|>", "<|eom_id|>")
 
 
 class PreferenceSchemaError(ValueError):
@@ -44,6 +45,68 @@ _ALLOWED_FIELDS = {field.name for field in fields(PreferenceExample)} | {"reject
 
 def _where(row_index: int | None) -> str:
     return "record" if row_index is None else f"record {row_index}"
+
+
+def prepare_response(
+    tokenizer: Any,
+    text: str,
+    ids: list[int],
+    *,
+    append_eos: bool,
+    field: str = "response",
+    row_index: int | None = None,
+) -> list[int]:
+    """Validate an unpadded completion and append EOS without changing cached IDs.
+
+    A foreign marker can encode as ordinary text. Conversely, the same number
+    can denote EOS in one vocabulary and ordinary text in another. Check both
+    representations against the active tokenizer, never against fixed IDs.
+    """
+    where = f"{_where(row_index)} field {field!r}"
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if append_eos and type(eos) is not int:
+        raise ValueError("append_eos=True requires tokenizer.eos_token_id")
+    native = getattr(tokenizer, "eos_token", None)
+    marked = eos is not None and bool(ids) and ids[-1] == eos
+    if not ids or not text.strip() or (marked and len(ids) == 1):
+        raise PreferenceSchemaError(f"{where} must contain content before EOS")
+    if eos is not None and ids.count(eos) != int(marked):
+        raise PreferenceSchemaError(f"{where} contains duplicate or nonterminal EOS tokens")
+    markers = _END_MARKERS
+    if isinstance(native, str) and native and native not in markers:
+        markers += (native,)
+    for marker in markers:
+        if marker not in text:
+            continue
+        if native and marker != native:
+            raise PreferenceSchemaError(f"{where} contains foreign EOS marker {marker!r}")
+        if not text.endswith(marker) or text.count(marker) != 1:
+            raise PreferenceSchemaError(f"{where} contains duplicate or nonterminal EOS markers")
+        if not text[:-len(marker)].strip():
+            raise PreferenceSchemaError(f"{where} must contain content before EOS")
+        if not marked:
+            raise PreferenceSchemaError(f"{where} marker {marker!r} did not encode as tokenizer EOS")
+    return [*ids, eos] if append_eos and not marked else ids
+
+
+def prepare_response_pair(
+    tokenizer: Any,
+    texts: tuple[str, str],
+    ids: tuple[list[int], list[int]],
+    *,
+    append_eos: bool,
+    row_index: int,
+) -> tuple[list[int], list[int]]:
+    """Check the tokens the loss will actually score, including any added EOS."""
+    chosen, rejected = (
+        prepare_response(tokenizer, text, tokens, append_eos=append_eos, field=field, row_index=row_index)
+        for field, text, tokens in zip(("chosen", "rejected"), texts, ids, strict=True)
+    )
+    if chosen == rejected:
+        raise PreferenceSchemaError(
+            f"{_where(row_index)} chosen and rejected responses must differ after tokenization and EOS handling"
+        )
+    return chosen, rejected
 
 
 def derive_clean_prompt(
@@ -327,10 +390,11 @@ class BenignReferenceCollator:
 
         blocks = {}
         for index, (attacked, clean, chosen, rejected) in enumerate(self._tokenize_batch(features)):
-            if self.append_eos:
-                for response in (chosen, rejected):
-                    if response[-1] != self.eos_token_id:
-                        response.append(self.eos_token_id)
+            row = features[index]
+            chosen, rejected = prepare_response_pair(
+                self.tokenizer, (row["chosen"], row["rejected"]), (chosen, rejected),
+                append_eos=self.append_eos, row_index=index,
+            )
             if self.max_prompt_length is not None:
                 lengths = {"prompt": len(attacked), "clean_prompt": len(clean)}
                 too_long = {k: v for k, v in lengths.items() if v > self.max_prompt_length}

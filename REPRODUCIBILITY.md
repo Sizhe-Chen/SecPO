@@ -30,7 +30,7 @@ recomputes each value from its file.
 | --- | --- | --- |
 | Adversarial data | Online, current-policy attacks | Offline, saved strong attacks |
 | Inference mode | Direct response | Non-thinking |
-| Preference pairs | 19,157 | 19,157 archived; 19,145 after length filter |
+| Preference pairs | 19,157 in the original run | 19,157 archived; 19,145 after length filter |
 | Epochs | 1 | 1 |
 | DPO activation | Sigmoid | Sigmoid |
 | Beta | 0.1 | 0.1 |
@@ -48,6 +48,10 @@ recomputes each value from its file.
 | Data/sampler seed | 0 | 42 (release default) |
 | Drop incomplete microbatch | Yes | No |
 | Optimizer updates | 74 for the 19,157-row/eight-rank run | Dataset-derived |
+
+The current Llama dataset contains 19,143 pairs. It excludes 14 records from
+the original run that lacked an `input` turn. The [training instructions](docs/TRAINING.md)
+use the cleaned split.
 
 The shared DeepSpeed configuration intentionally leaves scheduler construction
 to Transformers so that each model JSON selects the schedule shown above.

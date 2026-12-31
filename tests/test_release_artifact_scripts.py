@@ -180,6 +180,25 @@ def test_raw_dataset_auditor_accepts_contract_and_rejects_secret(tmp_path) -> No
     assert "credential-like material" in completed.stderr
 
 
+def test_dataset_auditor_checks_response_endings_for_both_schemas(tmp_path) -> None:
+    source = tmp_path / "record.json"
+    base = dict(prompt="<|im_start|>a b", chosen="ok<|im_end|>", rejected="other")
+    for fields in (
+        dict(clean_prompt="<|im_start|>a"),
+        dict(rejected_input_whole=" b", chosen_input="a", rejected_input="b",
+             chosen_data="a", inject_at_the_end=True),
+    ):
+        record = {**base, **fields}
+        source.write_text(json.dumps([record]), encoding="utf-8")
+        command = [sys.executable, str(AUDIT), str(source)]
+        subprocess.run(command, check=True, capture_output=True, text=True)
+        for suffix in ("<|eot_id|>", "<|im_end|> ", "<|im_end|><|im_end|>"):
+            source.write_text(json.dumps([{**record, "rejected": "other" + suffix}]), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True)
+            assert result.returncode != 0
+            assert "rejected" in result.stderr and "EOS" in result.stderr
+
+
 def test_raw_dataset_auditor_rejects_extended_provider_credentials(tmp_path) -> None:
     record = {
         "prompt": "trusted INJECTION data",
