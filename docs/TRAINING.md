@@ -105,6 +105,13 @@ The public trainer schema is:
 fails if the match is missing or ambiguous. Read [the dataset card](../data/DATASET_CARD.md) before
 redistributing the archive.
 
+Each response must contain a nonempty answer. If an EOS marker is present,
+it must be the model's own marker, exactly once at the very end. Trailing
+whitespace after EOS, foreign markers and internal stops are invalid.
+For an unmarked answer, `append_eos: true` adds one native EOS and
+`append_eos: false` leaves the answer unchanged. These checks apply only to
+the responses, so marker text inside the prompts remains intact.
+
 ## Training
 
 ### Qwen3.6-27B offline
@@ -120,8 +127,9 @@ The main configuration uses one epoch, sigmoid beta 0.1, learning rate
 ### Llama-3.1-8B online
 
 The public [Llama training set](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
-has 19,157 raw rows with Llama's own responses. Its prompts hold injections that
-were already optimized; the online workers replace them. Prepare it with
+has 19,143 rows after removing 14 examples with a missing `input` turn.
+Each row contains Llama's own responses. The online workers replace the
+optimized injections in the stored prompts. Prepare the data with
 `--online-pair`. This maps legacy `rejected_input` to a normalized `attack_goal`
 and derives deterministic content-hash IDs when the raw rows have no `id`:
 
@@ -131,7 +139,6 @@ hf download Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset --repo-type dataset 
 python scripts/prepare_preferences.py \
   --input outputs/data/llama31_trainset/preference_Llama-3.1-8B-Instruct_dpo_NaiveCompletion_randpos_synthetic_alpaca_optimized.json \
   --output outputs/data/llama31_8b_online_preferences.jsonl.gz \
-  --expected-records 19157 \
   --online-pair
 ```
 
@@ -177,7 +184,7 @@ Search and final-verification candidates are source-faithfully appended after
 the parsed clean input, regardless of whether the dataset seed injection was
 at the front or end. Only the optimized prompt returned to the trainer restores the
 original seed slot. The Llama config uses sampler `data_seed: 0`, drops an
-incomplete microbatch, and caps the full 19,157-row/eight-rank run at 74
+incomplete microbatch, and caps the original 19,157-row/eight-rank run at 74
 complete optimizer updates. The Llama-3.1-8B-Instruct and Qwen3.6-27B training
 runs use seed 42.
 

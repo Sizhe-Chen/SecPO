@@ -21,7 +21,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments,
 
 from .models import load_hf_tokenizer
 
-from .data import BenignReferenceCollator, _batch_engine, load_preference_dataset
+from .data import BenignReferenceCollator, _batch_engine, load_preference_dataset, response_needs_eos
 from .online_training import FileAttackExchange, OnlineAttackCollator
 from .trainer import SecPOTrainer
 from .training_config import config_values, integer, known_model, number, read_config
@@ -276,33 +276,37 @@ def _filter_token_budget(
 
     engine = _batch_engine(tokenizer)
 
-    def fits(tokens):
+    def length(tokens, text, field, index):
         if not len(tokens):
             raise ValueError(f"tokenizer produced an empty {name.lower()} sequence")
-        if append_eos and len(tokens) == limit:
-            # Only the boundary case needs to materialize the final token.
-            ids = tokens.ids if engine is not None else tokens
-            return ids[-1] == tokenizer.eos_token_id
-        return len(tokens) <= limit
+        if field not in ("chosen", "rejected"):
+            return len(tokens)
+        ids = tokens.ids if engine is not None else tokens
+        return len(ids) + response_needs_eos(
+            tokenizer, text, ids, append_eos=append_eos, field=field, row_index=index,
+        )
 
-    def within_budget(batch):
+    def within_budget(batch, indices):
         texts = batch[fields[0]] + batch[fields[1]]
         if engine is not None:
-            # Length checks need no Python lists of token IDs or offsets.
             encoded = engine.encode_batch_fast(texts, add_special_tokens=False)
         elif getattr(tokenizer, "is_fast", False):
             encoded = tokenizer(texts, add_special_tokens=False)["input_ids"]
         else:
             encoded = [tokenizer(text, add_special_tokens=False)["input_ids"] for text in texts]
-        n = len(batch[fields[0]])
-        return [
-            fits(first) and fits(second)
-            for first, second in zip(encoded[:n], encoded[n:], strict=True)
-        ]
+        # Check both responses even if one already exceeds the budget.
+        n = len(indices)
+        keep = []
+        pairs = zip(indices, encoded[:n], encoded[n:], strict=True)
+        for i, (index, a, b) in enumerate(pairs):
+            first = length(a, texts[i], fields[0], index)
+            second = length(b, texts[n + i], fields[1], index)
+            keep.append(max(first, second) <= limit)
+        return keep
 
     original_size = len(dataset)
     dataset = dataset.filter(
-        within_budget, batched=True, batch_size=128,
+        within_budget, batched=True, batch_size=128, with_indices=True,
         desc=f"Filtering {name.lower()}s over {limit} tokens",
     )
     if len(dataset) == 0:

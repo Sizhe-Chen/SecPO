@@ -70,14 +70,13 @@ has already discarded those fields.
 
 Labelled sets that need only `prepare_preferences.py` are public for
 [Llama-3.1-8B-Instruct](https://huggingface.co/datasets/Sizhe-Chen/Llama-3.1-8B-Instruct-SecPO-trainset)
-(19,157 rows),
+(19,143 rows in the [cleaned split](../../docs/TRAINING.md#llama-31-8b-online)),
 [Qwen3.8-27B](https://huggingface.co/datasets/Sizhe-Chen/Qwen3.8-27B-Instruct-SecPO-trainset)
 (18,951 rows, for a `max_length` of 6,144) and
 [Qwen4-35B-A3B](https://huggingface.co/datasets/Sizhe-Chen/Qwen4-35B-A3B-Instruct-SecPO-trainset)
-(19,089 rows, for a `max_length` of 9,216). Pass the published row count to
-`prepare_preferences.py --expected-records`. Set the matching `max_length` in
-a copy of the generated training recipe. For [Tinker](tinker/README.md#prepare-an-eligible-hosted-model),
-pass the same count to `secpo-train-tinker --expected-records`.
+(19,089 rows, for a `max_length` of 9,216). Selecting Qwen3.8 or Qwen4
+sets its sequence limit and [Tinker](tinker/README.md#prepare-an-eligible-hosted-model)
+row count automatically. Regenerate older recipes in a fresh output directory.
 
 For a new label set, start with all 19,157 raw rows. The generator writes one
 JSON line per usable pair. Check its final count before preparing the file.
@@ -116,7 +115,7 @@ python scripts/prepare_preferences.py \
    holds the finished pairs. Choose a fresh output name for a new run.
    New labels can differ from the archive. The generation limit is 8,192
    tokens. Local training skips pairs whose answers leave no room for a
-   prompt token within `max_length` (4,608 offline, 2,048 online). Tinker
+   prompt token within [`max_length`](#what-happens-to-long-examples). Tinker
    preflight stops on such a pair. Increase the limit for longer answers.
 3. Preparation keeps only documented fields. A row needs `prompt`, `chosen`,
    `rejected` and either `clean_prompt` or `rejected_input_whole`. The latter
@@ -130,8 +129,8 @@ atomically and replaces its destination, so give each experiment its own name.
 ## Start a local training run
 
 Generate an editable recipe to inspect lengths, LoRA targets, batch size and
-paths before allocating GPUs. Model selection carries over the source recipe's
-hyperparameters. These are starting values for other architectures.
+paths before allocating GPUs. Model selection keeps the source recipe's
+optimizer settings. Review them for your model and training data.
 
 ```bash
 python scripts/model_configs.py --model "$MODEL"
@@ -194,13 +193,17 @@ Its recipe trains only their MLPs, like the released model.
 ### What happens to long examples?
 
 Check the prompt filter count printed at startup. The offline recipe drops a
-pair if either prompt exceeds 512 tokens. When a prompt and response together
-exceed 4,608 tokens, the [collator](data.py) removes tokens from the **left
+pair if either prompt exceeds 512 tokens. Both local recipe generation and
+`--model` use a `max_length` of 6,144 for Qwen3.8 and 9,216 for Qwen4.
+Other local profiles default to 4,608 offline and 2,048 online.
+When a prompt and response together exceed `max_length`, the
+[collator](data.py) removes tokens from the **left
 of that prompt**. It preserves the whole response and at least one context
-token. A pair whose response alone takes 4,608 tokens or more is left out, and
+token. A pair whose response alone reaches the limit is left out, and
 the trainer prints how many pairs remain. With `append_eos` enabled, the length
 includes the end token. An answer that ends in that token already needs no
-extra space. Inspect the longest examples to check that truncation leaves the
+extra space. See the [response validation rules](../../docs/TRAINING.md#preference-data).
+Inspect the longest examples to check that truncation leaves the
 task intact.
 
 The fast tokenizers for all five profiles encode the two prompts and both

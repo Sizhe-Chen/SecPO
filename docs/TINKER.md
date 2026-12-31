@@ -60,16 +60,20 @@ or response.
 The recipes read the file that the preparation guide writes,
 `outputs/data/qwen4_35b_a3b_offline_preferences.jsonl.gz`. Both commands below
 stop before creating a hosted job. They check the 19,089 pairs in the
-published Qwen4 file. For regenerated labels, set `ROWS` to the count
-reported by `prepare_preferences.py` before prompt filtering.
+published Qwen4 file. For regenerated labels, pass `--expected-records`
+with the count reported by `prepare_preferences.py` before prompt filtering.
 
 ```bash
-ROWS=19089
 for objective in secpo metasecalign; do
-  secpo-train-tinker --preflight-only --expected-records "$ROWS" \
+  secpo-train-tinker --preflight-only \
     --config "configs/train_qwen4_35b_a3b_${objective}_tinker.json"
 done
 ```
+
+Both recipes use a 9,216-token limit for Qwen4. Passing `--model qwen38_27b`
+selects the Qwen3.8 data path, 18,951 pairs and a 6,144-token limit.
+The published Qwen3.8 run used a peak learning rate of 8e-5. Set it in a
+copy of the recipe to reproduce that setting.
 
 For a paid run, use the [single-step check](../src/secpo/tinker/README.md#start-training-with-qwen4)
 with the exact account model ID and a fresh output directory. The example

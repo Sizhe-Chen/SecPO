@@ -9,6 +9,26 @@ from typing import Any
 from .models import ModelSpec, resolve_model
 
 
+# Counts apply before prompt filtering. Llama's cleaned split and locally
+# generated Qwen3-4B labels do not require a fixed row count.
+_EXPECTED_RECORDS = {
+    "qwen36_27b": 19_157,
+    "qwen38_27b": 18_951,
+    "qwen4_35b_a3b": 19_089,
+}
+
+
+def _sequence_limit(model: ModelSpec, *, hosted: bool, online: bool) -> int:
+    """Budget a full prompt and completion for the selected training data."""
+    if model.key == "qwen38_27b":
+        return 6_144
+    if model.key == "qwen4_35b_a3b":
+        return 9_216
+    if hosted:
+        return 9_216
+    return 2_048 if online else 4_608
+
+
 def read_config(path: str | Path, model: str | None) -> dict:
     path = Path(path).expanduser()
     if not path.is_file():
@@ -63,7 +83,7 @@ def number(name: str, value: Any, *, allow_zero: bool = False, upper: float | No
 
 
 def for_model(raw: dict, name_or_id: str) -> dict:
-    """Apply model-specific paths and tokenizer settings to a training recipe.
+    """Apply model-specific paths, tokenizer and data defaults to a training recipe.
 
     Config and CLI callers use this same function. Never inherit another
     model's data digest, tokenizer, weights revision or runtime directory.
@@ -76,6 +96,15 @@ def for_model(raw: dict, name_or_id: str) -> dict:
     values = raw.copy()
     hosted = "model_name" in raw
     online = not hosted and raw.get("online_exchange_dir") is not None
+    # Replace inherited defaults only. Retain custom limits and count overrides
+    # when selecting a different profile through the generator or --model.
+    source_id = raw.get("model_name" if hosted else "model_name_or_path")
+    source = known_model(source_id.split(":", 1)[0]) if isinstance(source_id, str) else None
+    if source and source != model:
+        if raw.get("max_length") == _sequence_limit(source, hosted=hosted, online=online):
+            values["max_length"] = _sequence_limit(model, hosted=hosted, online=online)
+        if hosted and raw.get("expected_records") == _EXPECTED_RECORDS.get(source.key):
+            values["expected_records"] = _EXPECTED_RECORDS.get(model.key)
     mode = "online" if online else "offline"
     stem = f"{model.key}_{mode}"
     values["data_file"] = f"outputs/data/{stem}_preferences.jsonl.gz"

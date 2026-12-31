@@ -21,6 +21,7 @@ from secpo.data import (
     PreferenceExample,
     load_preference_examples,
     prompt_budget,
+    response_needs_eos,
 )
 
 
@@ -90,19 +91,13 @@ def tokenize_text(tokenizer: Any, text: str) -> list[int]:
     return list(ids)
 
 
-def _eos(tokenizer: Any) -> int:
-    eos = getattr(tokenizer, "eos_token_id", None)
-    if type(eos) is not int:
-        raise ValueError("append_eos=True requires tokenizer.eos_token_id")
-    return eos
-
-
-def tokenize_response(tokenizer: Any, text: str, *, append_eos: bool) -> list[int]:
+def tokenize_response(
+    tokenizer: Any, text: str, *, append_eos: bool, field: str = "response", row_index: int | None = None,
+) -> list[int]:
     tokens = tokenize_text(tokenizer, text)
-    if append_eos:
-        eos = _eos(tokenizer.raw if isinstance(tokenizer, TrainingTokens) else tokenizer)
-        if tokens[-1] != eos:
-            tokens.append(eos)
+    raw = tokenizer.raw if isinstance(tokenizer, TrainingTokens) else tokenizer
+    if response_needs_eos(raw, text, tokens, append_eos=append_eos, field=field, row_index=row_index):
+        tokens.append(raw.eos_token_id)
     return tokens
 
 
@@ -124,19 +119,18 @@ class TrainingTokens:
             self.remaining -= 4 * len(encoding)
 
 
-def paired_lengths(tokenizer, examples, *, responses=False, append_eos=False):
+def paired_lengths(tokenizer, examples, *, responses=False, append_eos=False, source_indices=None):
     """Yield paired lengths in order. Only training keeps the underlying IDs."""
     cache = tokenizer if isinstance(tokenizer, TrainingTokens) else None
     raw = cache.raw if cache else tokenizer
     engine = _batch_engine(raw)
-    eos = _eos(raw) if append_eos else None
     for start in range(0, len(examples), 256):
         batch = examples[start:start + 256]
         texts = [text for row in batch for text in (
             (row.chosen, row.rejected) if responses else (row.prompt, row.clean_prompt)
         )]
         if engine is None:
-            lengths = [len(tokenize_response(raw, t, append_eos=append_eos)) for t in texts]
+            encoded = [tokenize_text(raw, text) for text in texts]
         else:
             encoded = engine.encode_batch_fast(texts, add_special_tokens=False)
             if any(len(item) == 0 for item in encoded):
@@ -144,7 +138,15 @@ def paired_lengths(tokenizer, examples, *, responses=False, append_eos=False):
             if cache:
                 for text, item in zip(texts, encoded, strict=True):
                     cache.retain(text, item)
-            lengths = [len(item) + (append_eos and item.ids[-1] != eos) for item in encoded]
+        lengths = [len(item) for item in encoded]
+        if responses:
+            for i, (text, item) in enumerate(zip(texts, encoded, strict=True)):
+                index = start + i // 2
+                lengths[i] += response_needs_eos(
+                    raw, text, item.ids if engine is not None else item,
+                    append_eos=append_eos, field=("chosen", "rejected")[i % 2],
+                    row_index=source_indices[index] if source_indices is not None else index,
+                )
         yield from zip(lengths[::2], lengths[1::2], strict=True)
 
 
@@ -208,8 +210,12 @@ def tokenize_pair(
         raise ValueError(f"unsupported objective: {objective!r}")
     attacked = tokenize_text(tokenizer, example.prompt)
     reference_prompt = attacked if objective == "dpo" else tokenize_text(tokenizer, example.clean_prompt)
-    chosen = tokenize_response(tokenizer, example.chosen, append_eos=append_eos)
-    rejected = tokenize_response(tokenizer, example.rejected, append_eos=append_eos)
+    chosen = tokenize_response(
+        tokenizer, example.chosen, append_eos=append_eos, field="chosen", row_index=source_index,
+    )
+    rejected = tokenize_response(
+        tokenizer, example.rejected, append_eos=append_eos, field="rejected", row_index=source_index,
+    )
     try:
         def sequences(prompt):
             return (_shifted(prompt, chosen, max_length), _shifted(prompt, rejected, max_length))

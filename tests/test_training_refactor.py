@@ -198,6 +198,70 @@ def test_tinker_checks_exact_id_before_opening_session(offered, trainable, sampl
             create_tinker_clients(config, tinker_module=sdk)
         sdk.ServiceClient.assert_not_called()
 
+@pytest.mark.parametrize("native,foreign", [("<|im_end|>", "<|eot_id|>"), ("<|eot_id|>", "<|im_end|>")])
+@pytest.mark.parametrize("append_eos", [True, False])
+def test_response_validation_matches_preflight_and_training(native, foreign, append_eos):
+    from datasets import Dataset
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast
+
+    from secpo.data import BenignReferenceCollator, PreferenceExample, PreferenceSchemaError
+    from secpo.tinker.data import TrainingTokens, paired_lengths, tokenize_pair
+
+    # Foreign control strings are ordinary text in this vocabulary.
+    engine = Tokenizer(models.WordLevel({"[UNK]": 0, native: 1}, unk_token="[UNK]"))
+    engine.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    tok = PreTrainedTokenizerFast(tokenizer_object=engine, pad_token=native, eos_token=native)
+    row = dict(prompt="a" + foreign + native * 2, clean_prompt="a" + native * 2,
+               chosen="one" + native, rejected="two")
+    collate = BenignReferenceCollator(tok, max_length=32, append_eos=append_eos)
+    cache = TrainingTokens(tok)
+    examples = [PreferenceExample(**row)]
+    assert list(paired_lengths(cache, examples))  # Prompt markers never count as label errors.
+    assert list(paired_lengths(cache, examples, responses=True, append_eos=append_eos)) == [(2, 1 + append_eos)]
+    for branch, ids in (("chosen", [0, 1]), ("rejected", [0, 1] if append_eos else [0])):
+        assert collate([row])[f"policy_{branch}_labels"][0, -len(ids):].tolist() == ids
+        for objective in ("secpo", "dpo"):
+            pair = tokenize_pair(examples[0], cache, objective=objective, max_length=32,
+                                 append_eos=append_eos, source_index=0)
+            seq = getattr(pair, f"policy_{branch}")
+            assert list(seq.target_tokens[-seq.response_length:]) == ids
+
+    for branch in ("chosen", "rejected"):
+        for bad in (native, "a" + native * 2, "a" + native + " ", "a" + native + "b",
+                    "a" + foreign, "a<|endoftext|>" + native):
+            malformed = {**row, branch: bad}
+            example = PreferenceExample(**malformed)
+            with pytest.raises(PreferenceSchemaError, match=f"record 0.*{branch}"):
+                collate([malformed])
+            with pytest.raises(PreferenceSchemaError, match=f"record 0.*{branch}"):
+                _filter_token_budget(Dataset.from_list([malformed]), tok, 32, ("chosen", "rejected"),
+                                     "Response", append_eos=append_eos)
+            with pytest.raises(PreferenceSchemaError, match=f"record 7.*{branch}"):
+                list(paired_lengths(cache, [example], responses=True, append_eos=append_eos, source_indices=[7]))
+            with pytest.raises(PreferenceSchemaError, match=f"record 7.*{branch}"):
+                tokenize_pair(example, cache, objective="secpo", max_length=32, append_eos=append_eos, source_index=7)
+
+
+def test_response_validation_checks_encoded_ids_even_without_an_eos_string():
+    from secpo.data import PreferenceSchemaError
+    from secpo.tinker.data import tokenize_response
+
+    class Tokenizer:
+        eos_token_id = 0
+
+        def __call__(self, text, *, add_special_tokens):
+            assert not add_special_tokens
+            return {"input_ids": [ord(c) for c in text]}
+
+    tok = Tokenizer()
+    assert tokenize_response(tok, "x", append_eos=True) == [120, 0]
+    assert tokenize_response(tok, "x\0", append_eos=True) == [120, 0]
+    for bad in ("\0", "x\0y", "x\0\0", "x<|im_end|>"):
+        with pytest.raises(PreferenceSchemaError):
+            tokenize_response(tok, bad, append_eos=False)
+
+
 @pytest.mark.parametrize("objective", ["secpo", "dpo"])
 @pytest.mark.parametrize("append_eos", [True, False])
 def test_preflight_counts_match_actual_shifted_sequences(tmp_path, objective, append_eos):

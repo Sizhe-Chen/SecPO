@@ -27,7 +27,7 @@ python scripts/model_configs.py --model "$MODEL"
 python scripts/prepare_preferences.py \
   --input "outputs/data/${MODEL}_labels.jsonl" \
   --output "outputs/data/${MODEL}_online_preferences.jsonl.gz" \
-  --expected-records 19157 --online-pair
+  --online-pair
 ```
 
 Each record needs a stable ID and `attack_goal`. Online preparation derives a
@@ -85,11 +85,12 @@ accelerate launch --config_file configs/accelerate_zero3_8gpu.yaml \
 ```
 
 The default update consumes 2 pairs × 16 gradient accumulation steps × 8
-defender ranks = **256 pairs**. The shipped schedule stops at 74 updates on
-19,157 rows. Adjust `max_steps` if you change the data or batch layout.
-Every generated online recipe has Llama's `max_length` of 2,048 tokens, and
-training leaves out pairs with a longer answer. Raise it for a model that writes
-more, such as the Qwen models with 4,608 in their offline recipes.
+defender ranks = **256 pairs**. The original eight-rank run used 19,157 rows
+and 74 updates. The [cleaned Llama split](../../../docs/TRAINING.md#llama-31-8b-online)
+has 19,143 rows. Adjust `max_steps` if you change the data or batch layout.
+Online `max_length` defaults to 6,144 for Qwen3.8 and 9,216 for Qwen4.
+Other online profiles use 2,048. Each answer must leave room for at least
+one prompt token.
 
 Keep `save_strategy` set to `steps` and `save_steps` set to 1 so the workers
 can observe each updated adapter. The data loader requests one microbatch ahead:

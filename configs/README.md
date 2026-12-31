@@ -2,8 +2,9 @@
 
 These recipes include both experiment settings and examples. The two local
 training configs point to a [one-row fixture](../data/README.md). Supply the
-full preference file for training. For the published Qwen4 file, follow the
-[Tinker instructions](../docs/TINKER.md) for the 19,089-row count. See the
+full preference file for training. The generated Qwen3.8 and Qwen4 recipes
+use 6,144 and 9,216 tokens respectively. Their [Tinker recipes](../docs/TINKER.md)
+expect 18,951 and 19,089 published pairs respectively. See the
 [reproduction notes](../REPRODUCIBILITY.md) for differences from earlier runs.
 
 For a new model, generate a separate copy in `outputs/configs`.

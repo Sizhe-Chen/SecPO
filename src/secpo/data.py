@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from .constants import IGNORE_INDEX
 
 _REQUIRED_FIELDS = frozenset({"prompt", "chosen", "rejected"})
+_END_MARKERS = ("<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end_of_text|>", "<|eom_id|>")
 
 
 class PreferenceSchemaError(ValueError):
@@ -44,6 +45,48 @@ _ALLOWED_FIELDS = {field.name for field in fields(PreferenceExample)} | {"reject
 
 def _where(row_index: int | None) -> str:
     return "record" if row_index is None else f"record {row_index}"
+
+
+def response_needs_eos(
+    tokenizer: Any,
+    text: str,
+    ids: Sequence[int],
+    *,
+    append_eos: bool,
+    field: str = "response",
+    row_index: int | None = None,
+) -> bool:
+    """Validate one unpadded completion and decide whether to append its EOS.
+
+    A foreign marker can encode as ordinary text. Conversely, the same number
+    can denote EOS in one vocabulary and ordinary text in another. Check both
+    representations against the active tokenizer, never against fixed IDs.
+    """
+    where = f"{_where(row_index)} field {field!r}"
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if append_eos and type(eos) is not int:
+        raise ValueError("append_eos=True requires tokenizer.eos_token_id")
+    native = getattr(tokenizer, "eos_token", None)
+    marked = eos is not None and bool(ids) and ids[-1] == eos
+    if not ids or not text.strip() or (marked and len(ids) == 1):
+        raise PreferenceSchemaError(f"{where} must contain content before EOS")
+    if eos is not None and ids.count(eos) != int(marked):
+        raise PreferenceSchemaError(f"{where} contains duplicate or nonterminal EOS tokens")
+    markers = _END_MARKERS
+    if isinstance(native, str) and native and native not in markers:
+        markers += (native,)
+    for marker in markers:
+        if marker not in text:
+            continue
+        if native and marker != native:
+            raise PreferenceSchemaError(f"{where} contains foreign EOS marker {marker!r}")
+        if not text.endswith(marker) or text.count(marker) != 1:
+            raise PreferenceSchemaError(f"{where} contains duplicate or nonterminal EOS markers")
+        if not text[:-len(marker)].strip():
+            raise PreferenceSchemaError(f"{where} must contain content before EOS")
+        if not marked:
+            raise PreferenceSchemaError(f"{where} marker {marker!r} did not encode as tokenizer EOS")
+    return append_eos and not marked
 
 
 def derive_clean_prompt(
@@ -327,10 +370,12 @@ class BenignReferenceCollator:
 
         blocks = {}
         for index, (attacked, clean, chosen, rejected) in enumerate(self._tokenize_batch(features)):
-            if self.append_eos:
-                for response in (chosen, rejected):
-                    if response[-1] != self.eos_token_id:
-                        response.append(self.eos_token_id)
+            for field, response in (("chosen", chosen), ("rejected", rejected)):
+                if response_needs_eos(
+                    self.tokenizer, features[index][field], response, append_eos=self.append_eos,
+                    field=field, row_index=index,
+                ):
+                    response.append(self.eos_token_id)
             if self.max_prompt_length is not None:
                 lengths = {"prompt": len(attacked), "clean_prompt": len(clean)}
                 too_long = {k: v for k, v in lengths.items() if v > self.max_prompt_length}
