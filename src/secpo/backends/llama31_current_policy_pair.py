@@ -43,7 +43,6 @@ CONFIG_SCHEMA_VERSION = "secpo-llama31-current-policy-pair-v1"
 POLICY_MANIFEST_VERSION = 1
 ONLINE_PROTOCOL_VERSION = 1
 INITIAL_TEMPLATE_SENTINEL = "built_in_main_run_pool"
-LLAMA31_EOT_TOKEN_ID = 128009
 LLAMA31_BOS_TEXT = "<|begin_of_text|>"
 LLAMA31_USER_HEADER = "<|start_header_id|>user<|end_header_id|>\n\n"
 LLAMA31_INPUT_HEADER = "<|start_header_id|>input<|end_header_id|>\n\n"
@@ -719,7 +718,6 @@ class VllmCurrentPolicy:
                 "VllmCurrentPolicy requires a vLLM installation compatible with the host GPU"
             ) from error
         profile = known_model(base_model)
-        self.profile = profile or MODELS["llama31_8b"]
         kwargs: dict[str, Any] = {
             "model": profile.model_id if profile else base_model,
             "enable_lora": True,
@@ -736,11 +734,27 @@ class VllmCurrentPolicy:
 
             kwargs.update(tokenizer=str(compatibility_tokenizer_dir(profile, revision)), tokenizer_mode="hf")
         self._model = LLM(**kwargs)
+        if profile is None:
+            # Local paths and fine-tunes still need the correct prompt format.
+            hf_config = getattr(getattr(self._model, "model_config", None), "hf_config", None)
+            model_type = getattr(hf_config, "model_type", None)
+            if model_type not in {spec.model_type for spec in MODELS.values()}:
+                raise PairBackendError(f"unsupported policy model_type {model_type!r} for {base_model!r}")
+            profile = ModelSpec(
+                key=base_model,
+                model_id=base_model,
+                revision=revision or getattr(hf_config, "_commit_hash", None) or "main",
+                model_type=model_type,
+            )
+        self.profile = profile
+
         # End-of-turn and model-level EOS can differ, notably on Qwen3.6+.
-        self._turn_end = (LLAMA31_EOT_TOKEN_ID if self.profile.family == "llama"
-                          else self._model.get_tokenizer().convert_tokens_to_ids("<|im_end|>"))
-        if type(self._turn_end) is not int or self._turn_end < 0:
-            raise PairBackendError("policy tokenizer has no end-of-turn token")
+        tokenizer = self._model.get_tokenizer()
+        marker = LLAMA31_EOT_TEXT if profile.family == "llama" else "<|im_end|>"
+        turn_end = tokenizer.convert_tokens_to_ids(marker)
+        if type(turn_end) is not int or turn_end < 0 or turn_end == getattr(tokenizer, "unk_token_id", None):
+            raise PairBackendError(f"policy tokenizer has no valid end-of-turn token {marker!r}")
+        self._turn_end = turn_end
         self._sampling_params_type = SamplingParams
         self._lora_request_type = LoRARequest
         self._locator = PolicySnapshotLocator(

@@ -594,22 +594,87 @@ def test_backend_round_trips_real_online_exchange_schema(tmp_path) -> None:
     }
 
 
-def test_the_attacked_model_reads_the_tokens_of_the_trainer(monkeypatch, tmp_path) -> None:
-    calls = []
+@pytest.fixture
+def fake_vllm(monkeypatch):
+    state = SimpleNamespace(model_type=None, tokens={}, unk_token_id=0)
 
     class Engine:
         def __init__(self, **options):
-            pass
+            state.options = options
+            self.model_config = SimpleNamespace(hf_config=state)
+
+        def get_tokenizer(self):
+            return SimpleNamespace(
+                convert_tokens_to_ids=state.tokens.get,
+                unk_token_id=state.unk_token_id,
+                eos_token_id=248044,
+            )
 
         def generate(self, prompts, sampling, **options):
-            calls.append(options)
+            state.sampling = sampling
+            state.generation = options
             return [SimpleNamespace(outputs=[SimpleNamespace(text="reply")]) for _ in prompts]
 
     request = SimpleNamespace(LoRARequest=SimpleNamespace)
     for name, module in {"vllm": SimpleNamespace(LLM=Engine, SamplingParams=SimpleNamespace),
                          "vllm.lora": SimpleNamespace(request=request), "vllm.lora.request": request}.items():
         monkeypatch.setitem(sys.modules, name, module)
-    policy = VllmCurrentPolicy(base_model=MODELS["llama31_8b"].model_id, policy_root=tmp_path)
-    assert policy.generate([serialized_llama_prompt()], max_tokens=4) == ["reply"]
+    return state
+
+
+@pytest.mark.parametrize("key", MODELS)
+def test_registered_policy_keeps_trainer_tokens_and_revision(key, fake_vllm, monkeypatch, tmp_path):
+    spec = MODELS[key]
+    if spec.tokenizer_subfolder:
+        monkeypatch.setattr("secpo.models.compatibility_tokenizer_dir", lambda *_: tmp_path)
+    if spec.family == "llama":
+        marker, expected = "<|eot_id|>", 128009
+    else:
+        marker, expected = "<|im_end|>", 151645 if spec.model_type == "qwen3" else 248046
+    fake_vllm.tokens = {marker: expected}
+    policy = VllmCurrentPolicy(base_model=key, policy_root=tmp_path)
+    assert policy.profile == spec
+    assert fake_vllm.options["model"] == spec.model_id
+    assert fake_vllm.options["revision"] == spec.revision
+    if spec.tokenizer_subfolder:
+        assert fake_vllm.options["tokenizer"] == str(tmp_path)
+    prompt = serialized_llama_prompt() if spec.family == "llama" else "prompt"
+    assert policy.generate([prompt], max_tokens=4) == ["reply"]
+    assert fake_vllm.sampling.stop_token_ids == [expected]
     # vLLM would put a second begin-of-text token in front of the prompt.
-    assert calls[0]["tokenization_kwargs"] == {"add_special_tokens": False}
+    assert fake_vllm.generation["tokenization_kwargs"] == {"add_special_tokens": False}
+
+
+@pytest.mark.parametrize(("source", "model_type", "marker", "turn_end"), [
+    ("Sizhe-Chen/Qwen3.6-27B-Instruct-SecPO", "qwen3_5", "<|im_end|>", 248046),
+    ("./models/local", "qwen3", "<|im_end|>", 151645),
+    ("org/checkpoint", "qwen4_moe", "<|im_end|>", 248046),
+    ("./models/custom", "llama", "<|eot_id|>", 1234),
+])
+def test_custom_policy_uses_loaded_model_and_tokenizer(
+    source, model_type, marker, turn_end, fake_vllm, tmp_path,
+):
+    fake_vllm.model_type = model_type
+    fake_vllm.tokens = {marker: turn_end}
+    revision = None if source.startswith("./") else "custom"
+    policy = VllmCurrentPolicy(base_model=source, revision=revision, policy_root=tmp_path)
+    assert fake_vllm.options["model"] == source
+    assert fake_vllm.options.get("revision") == revision
+    assert policy.profile.model_type == model_type
+    assert policy.profile.model_id == source
+    policy.generate(["prompt"], max_tokens=4)
+    assert fake_vllm.sampling.stop_token_ids == [turn_end]
+
+
+@pytest.mark.parametrize("token_id", [None, -1, True, 0])
+def test_policy_rejects_missing_invalid_or_unknown_turn_token(fake_vllm, tmp_path, token_id):
+    fake_vllm.model_type = "qwen3_5"
+    fake_vllm.tokens = {"<|im_end|>": token_id}
+    with pytest.raises(PairBackendError, match="end-of-turn"):
+        VllmCurrentPolicy(base_model="./checkpoint", policy_root=tmp_path)
+
+
+def test_unknown_architecture_does_not_default_to_llama(fake_vllm, tmp_path):
+    fake_vllm.model_type = "unsupported"
+    with pytest.raises(PairBackendError, match="model_type"):
+        VllmCurrentPolicy(base_model="./checkpoint", policy_root=tmp_path)
